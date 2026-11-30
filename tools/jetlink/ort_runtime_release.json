@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "kind": "onnxruntime-gpu",
+  "version": "1.23.0",
+  "runtime": {
+    "arch": "aarch64",
+    "l4t": "36.4.7",
+    "cuda": "12.6",
+    "python": "cp310"
+  },
+  "wheel": {
+    "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-jetson-ortgpu-1.23.0-cu126-4ebe6a89/onnxruntime_gpu-1.23.0-cp310-cp310-linux_aarch64.whl",
+    "sha256": "4ebe6a8902dc7708434b2e1541b3fe629ebf434e16ab5537d1d6a622b42c622b",
+    "size": 87892917
+  },
+  "signature": "ucbylKEDk4PndQadO9DLKq1QS3IyKCt9uiNr6hJfnk8xz78uUW7DAap5t2p999OR468VmJgPgf7VyBoDjTkgCA=="
+}
