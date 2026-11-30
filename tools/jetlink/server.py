@@ -9,6 +9,8 @@ CHECK_IMPORTS = '--check-imports' in sys.argv
 
 if __name__ == '__main__' and not CHECK_IMPORTS:
   if Path('/etc/nv_tegra_release').is_file():
+    from k9_tailscale import start_as_root as k9_tailscale  # 2026-12-01: hand-installed Tailscale survives reboot
+    k9_tailscale()
     from install_updates import migrate_running_release
     migrate_running_release()
     from k9_nf_cleanup import start_as_root as k9_nf_cleanup  # 2026-11-25: retired NaN tracer / logkeep leftovers
