@@ -1,15 +1,15 @@
 {
   "format": 1,
-  "source_commit": "5da57620cdcc13dd48d8ac4d68f0c57c613aeace",
+  "source_commit": "b0d2e2ac0310d8ebaf8bc85e073f4b5ac486718a",
   "runtime": {
     "arch": "aarch64",
     "l4t": "36.4.7",
     "tensorrt": "10.3.0"
   },
   "bundle": {
-    "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-jetlink-host-5da57620cdcc13dd48d8ac4d68f0c57c613aeace/precompiled-runtime.tar.gz",
-    "sha256": "bcfac3ec140eef5ce44515e1f7bf2913a892c10538b9690a27d732a41a632a2a",
-    "size": 71227211
+    "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-jetlink-host-b0d2e2ac0310d8ebaf8bc85e073f4b5ac486718a/precompiled-runtime.tar.gz",
+    "sha256": "62278cc67a7e1ff515622c437d07b488b89dd093c990c03c5160d383e359f09c",
+    "size": 71237776
   },
   "model": {
     "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-jetson-jcd210-f73a9e53/big_driving_supercombo.onnx",
@@ -17,5 +17,5 @@
     "size": 60792584
   },
   "storage_format": 1,
-  "signature": "BgbFyIn1N3RXQFvpi1JUfnzfbpQqywh/xYun8kzmFBo/GcfN8CK7/LCSUzJhM2YN+zAo/vETwR1mjaj0oRHyCg=="
+  "signature": "gwiUROYOZjEYqAITGQSVeSLA0hpAcvwNI9HSn8cM/BPvVAHKn/+CUuyCodN+SzGPZwKb71hy2b7OOcA3UegxAg=="
 }
