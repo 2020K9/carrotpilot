@@ -82,7 +82,7 @@ SERVICE_FIELDS = {
   'navInstructionCarrot': ('lanes', 'speedLimit'),
   'navRoute': ('coordinates',),
   'carrotMan': ('remote', 'desiredSpeed', 'desiredSource', 'xPosLat', 'xPosLon', 'xPosAngle', 'trafficState',
-                'vehicleNaviAvailable'),
+                'vehicleNaviAvailable', 'atcType'),
   'carrotNavi': ('schemaVersion', 'generation', 'sessionId', 'connected', 'vehicle', 'guidanceCurrent', 'guidanceNext',
                  'laneCurrent', 'laneAhead', 'speed', 'trafficSignal', 'crossroad', 'route', 'navigationStatus'),
 }
@@ -274,6 +274,7 @@ class SnapshotBuilder:
     from hud_signal import signal_packet
     record['signal_display'] = signal_packet(now)
     record['jetlink_roundtrip_ms'] = jetlink_roundtrip_ms()   # K9HudNavdy 2, comma clock; None = comma's own model
+    record['jetlink_nav_model_active'] = jetlink_nav_model_active()   # 12/02 NOO badge, comma's modeld status
     from openpilot.common.indicator_display import current
     record['indicator_display'] = current()
     if self.nav_map is not None:
@@ -400,6 +401,14 @@ def jetlink_roundtrip_ms():
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
   except Exception:
     return None
+
+
+def jetlink_nav_model_active():
+  try:
+    from openpilot.selfdrive.navigation.jetlink_demand import jetlink_map_demand
+    return jetlink_map_demand()   # active + nav_model + fresh (< 2.5 s), the rule k9_drive_badges.nav_model_running uses
+  except Exception:
+    return False
 
 
 def encode_snapshot(record):

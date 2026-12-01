@@ -215,6 +215,19 @@ def jetlink_roundtrip_ms(params=None) -> float | None:
     return value if value is not None and 0.0 < value < 10000.0 else None
 
 
+def jetlink_nav_model_running(params=None) -> bool:
+    """12/02 NOO: the Jetson nav model runs now (comma: modeld's fresh Jetlink status; a Jetson panel: the comma value
+    carried in its snapshot, params.jetlink_nav_model_active)."""
+    try:
+        if callable(getattr(params, "jetlink_nav_model_active", None)):
+            return params.jetlink_nav_model_active() is True
+        from openpilot.common.jetlink_status import MODEL_STATUS, _read
+        from k9_drive_badges import nav_model_running
+        return nav_model_running(_read(MODEL_STATUS))
+    except Exception:
+        return False
+
+
 class TaxiSpeedSampleReader:
     """Every carState (not the conflated latest) for the K9ExtHud=1 taxi meter: a separate
     non-conflated socket, opened on first use (K9ExtHud=1 only) and closed when the meter is off."""
@@ -564,6 +577,7 @@ class OpenpilotLiveSource:
             except Exception:
                 pass
             self._k9_roundtrip_ms = jetlink_roundtrip_ms(params)
+            self._k9_nav_model_on = jetlink_nav_model_running(params)
             self._next_egpu_param_read_t = now + 1.0
 
         device_state = self._service_data("deviceState")
@@ -652,6 +666,10 @@ class OpenpilotLiveSource:
             carrot_navi_connected or bool(navi_dashboard is not None and navi_dashboard.connected),
         )
 
+        try:
+            k9_noo_on, k9_atc_on = self._live_drive_badges(carrot_man, state)
+        except Exception:
+            k9_noo_on, k9_atc_on = False, False
         speed_limit_kph, speed_limit_source = resolve_navi_speed_limit(
             state.speed_limit_kph,
             state.speed_limit_source,
@@ -714,6 +732,8 @@ class OpenpilotLiveSource:
             comma_diag=comma_diag,
             external_compute_label=getattr(self, '_external_compute_label', ''),
             external_nav_active=external_nav_active,
+            k9_noo_active=k9_noo_on,
+            k9_atc_active=k9_atc_on,
             vehicle_navi_available=vehicle_navi_available,
             speed_limit_kph=speed_limit_kph,
             speed_limit_source=speed_limit_source,
@@ -747,6 +767,26 @@ class OpenpilotLiveSource:
             k9_lane_gap_left_m=k9_gap_l,
             k9_lane_gap_right_m=k9_gap_r,
         )
+
+    def _live_drive_badges(self, carrot_man, state) -> tuple[bool, bool]:
+        """12/02 NOO / ATC badges: acting now, not merely switched on (k9_drive_badges)."""
+        from k9_drive_badges import atc_active, noo_active
+        car_control = self._service_data("carControl") if self._service_alive("carControl") else None
+        lat_active = bool(safe_get(car_control, "latActive", False)) if car_control is not None else False
+        enabled = bool(safe_get(car_control, "enabled", False)) if car_control is not None else False
+        nav_instruction = self._service_alive("navInstructionCarrot") and self._service_valid("navInstructionCarrot")
+        route = self._service_data("navRoute") if self._service_alive("navRoute") and self._service_valid("navRoute") else None
+        try:
+            route_live = route is not None and len(safe_get(route, "coordinates", ()) or ()) > 0
+        except TypeError:
+            route_live = False
+        noo = noo_active(bool(getattr(self, "_k9_nav_model_on", False)), nav_instruction, route_live, lat_active)
+        if carrot_man is None or not self._service_alive("carrotMan"):
+            return noo, False
+        atc = atc_active(safe_get(carrot_man, "atcType", ""), safe_get(carrot_man, "desiredSource", ""),
+                         safe_get(carrot_man, "desiredSpeed", None), getattr(state, "cruise_kph", None),
+                         lat_active, enabled)
+        return noo, atc
 
     def _live_lane_values(self, now: float) -> tuple[float | None, int | None, float | None, float | None, float | None]:
         """치우침 / 보정 / 좌·우 차선 간격 for the lines above SR / SAD (display only, see cluster_lat_values)."""

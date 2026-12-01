@@ -8821,6 +8821,23 @@ class ClusterUiRenderer:
             self._k9l_draw_left(state)
         with self._k9_shift(K9L_SWAP_RIGHT_DX):
             self._k9l_draw_right(state)
+        self._k9l_draw_drive_badges(state)
+
+    def _k9l_draw_drive_badges(self, state: ClusterUiState) -> None:
+        """12/02 (대감님 07:26 B안, 07:30): NOO / ATC at the left info column bottom; green fill + white text only while
+        acting (state.k9_noo_active / k9_atc_active), else grey edge + grey text. K9HudNavdy 0 and 1 (this scene)."""
+        import k9_drive_badges as b
+        for (x, y), (label, on) in zip(b.BADGE_SPOTS, (("NOO", bool(getattr(state, "k9_noo_active", False))),
+                                                        ("ATC", bool(getattr(state, "k9_atc_active", False))))):
+            rect = rl.Rectangle(x, y, b.BADGE_W, b.BADGE_H)
+            roundness = 2.0 * b.BADGE_R / b.BADGE_H
+            if on:
+                rl.draw_rectangle_rounded(rect, roundness, 8, rl_color(b.BADGE_ON_FILL))
+                color = b.BADGE_ON_TEXT
+            else:
+                rl.draw_rectangle_rounded_lines_ex(rect, roundness, 8, 2.0, rl_color(b.BADGE_OFF_EDGE))
+                color = b.BADGE_OFF_TEXT
+            self._draw_text(label, x + b.BADGE_W * 0.5, y + b.BADGE_H * 0.5, b.BADGE_TEXT_SIZE, color, anchor="center")
 
     def _draw_alert_overlay(self, alert: ClusterAlert | None, center: tuple[float, float] | None = None,
                             max_w: float | None = None) -> None:

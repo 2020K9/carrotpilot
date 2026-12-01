@@ -128,6 +128,10 @@ class DisplayParams:
     snapshot = read_snapshot()   # comma clock value carried as is; never mixed with Jetson times
     return snapshot[1].get('jetlink_roundtrip_ms') if snapshot else None
 
+  def jetlink_nav_model_active(self):
+    snapshot = read_snapshot()   # 12/02 NOO badge: the comma's own judgement, False without a snapshot
+    return snapshot[1].get('jetlink_nav_model_active') is True if snapshot else False
+
   def get_int(self, key, *args, **kwargs):
     try:
       return int(self.get(key) or 0)

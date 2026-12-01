@@ -512,6 +512,8 @@ class ClusterUiState:
     egpu_active: bool = False
     external_compute_label: str = ''
     external_nav_active: bool = False
+    k9_noo_active: bool = False   # 12/02: NOO acting now (k9_drive_badges.noo_active)
+    k9_atc_active: bool = False   # 12/02: AutoTurnControl acting now (k9_drive_badges.atc_active)
     vehicle_navi_available: bool = False
     steering_output: float | None = None
     steering_output_normalized: float | None = None
