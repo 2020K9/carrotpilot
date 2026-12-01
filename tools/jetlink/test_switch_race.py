@@ -586,10 +586,10 @@ def race_expect(k):
 
 
 def test_race_expect_matches_payload():
-  # 2026-11 carrot-wip changed finalize_sd_image.py, hud_protocol.py and the
-  # signing key, so with k=1 three files land old in the new updater.
-  assert race_expect(1) == 'MIXED old-in-new=hud_protocol.py,release-signing-public.pem,update_host.py marker'
-  assert race_expect(4) == 'MIXED old-in-new=update_host.py marker'
+  # 2026-11 carrot-wip changed (2026-12-02 also boot_update.py) finalize_sd_image.py, hud_protocol.py and the
+  # signing key, so with k=1 these files land old in the new updater.
+  assert race_expect(1) == 'MIXED old-in-new=boot_update.py,hud_protocol.py,release-signing-public.pem,update_host.py marker'
+  assert race_expect(4) == 'MIXED old-in-new=boot_update.py,update_host.py marker'
 
 
 @pytest.mark.parametrize('k', [1, 4])

@@ -35,7 +35,10 @@ def main():
     spec = release_spec(ROOT, {'sha256': sys.argv[2], 'size': int(sys.argv[3])})
     if spec is None:
       raise ValueError('Release has no spec for the selected model')
-  host = EngineHost(EngineCache(Path(sys.argv[1]), TrtBackend()))
+  # 2026-12-02: the candidate is probed through the same per-model routing as
+  # server.py (k9_ort_models): an onnxruntime model (Jcd210) never goes to TensorRT.
+  from k9_ort_models import engine_cache
+  host = EngineHost(engine_cache(EngineCache, Path(sys.argv[1]), TrtBackend()))
   try:
     host.request(Request(spec['sha256'], spec['nbytes'], spec['frame_skip']), None)
     deadline = time.monotonic() + 900

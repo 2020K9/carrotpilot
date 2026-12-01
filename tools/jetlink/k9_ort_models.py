@@ -270,17 +270,23 @@ def cache_arg(argv) -> Path | None:
   return None
 
 
+def engine_cache(base, root, backend=None, models=None):
+  """The server's cache for `backend`: routed per model when it is TensorRT and the
+  catalog names onnxruntime models, otherwise the plain `base` cache."""
+  models = ort_models() if models is None else frozenset(models)
+  if backend is None or getattr(backend, 'name', None) != 'trt' or not models:
+    return base(root, backend)
+  return routed_cache(base)(root, RoutedBackend(backend, Path(root)), models=models)
+
+
 def install(server_main) -> None:
   """Wrap jetlink.server.main's EngineCache so the chosen backend is routed per model."""
   base = server_main.EngineCache
   if getattr(base, '_k9_routed', False):
     return
-  routed = routed_cache(base)
 
   def make_cache(root, backend=None):
-    if backend is None or getattr(backend, 'name', None) != 'trt' or not ort_models():
-      return base(root, backend)
-    return routed(root, RoutedBackend(backend, Path(root)))
+    return engine_cache(base, root, backend)
 
   make_cache._k9_routed = True
   server_main.EngineCache = make_cache

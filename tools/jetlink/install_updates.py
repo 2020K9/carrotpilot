@@ -95,6 +95,7 @@ def configure_runtime_boot_display():
 UPDATER_NAMES = ['finalize_sd_image.py', 'hud_protocol.py', 'release-signing-public.pem',
                  'wifi_protocol.py', 'local_release.py', 'usb_release.py', 'boot_update.py', 'update_host.py']
 MODEL_SELECTION_MARK = b'\nMODEL_SELECTION = 1\n'
+REJECTED_STARTS_PREVIOUS_MARK = b'\nREJECTED_STARTS_PREVIOUS = 1\n'
 
 
 def updater_needs_refresh(runtime):
@@ -104,7 +105,14 @@ def updater_needs_refresh(runtime):
     running = (runtime / 'current/tools/jetlink/update_host.py').read_bytes()
   except OSError:
     return False
-  return MODEL_SELECTION_MARK in running and MODEL_SELECTION_MARK not in installed
+  if MODEL_SELECTION_MARK in running and MODEL_SELECTION_MARK not in installed:
+    return True
+  try:
+    installed = (runtime / 'updater/boot_update.py').read_bytes()
+    running = (runtime / 'current/tools/jetlink/boot_update.py').read_bytes()
+  except OSError:
+    return False
+  return REJECTED_STARTS_PREVIOUS_MARK in running and REJECTED_STARTS_PREVIOUS_MARK not in installed
 
 
 def refresh_updater(runtime=Path('/opt/carrot-jetlink'), wait=1200.):
