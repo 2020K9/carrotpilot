@@ -450,7 +450,7 @@ def _head_casts(g) -> list:
   if per_input:
     return per_input
 
-  # Some exports (Jcd210 f73a9e53) put an Identity between each input and
+  # Some exports put an Identity between each input and
   # its Cast: img -> Identity -> vision/img -> Cast(fp16). Identity moves
   # bytes only, so the Cast behind it is the head Cast all the same.
   aliases = _identity_aliases(g) - set(IMG_INPUTS)

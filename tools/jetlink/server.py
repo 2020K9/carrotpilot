@@ -315,9 +315,4 @@ if __name__ == '__main__':
     prepare_optional()
     health_worker()
   server.Session = CarrotSession
-  # 2026-12-01 (대감님 06:25 A): Jcd210 on onnxruntime-gpu CUDA, other models stay TensorRT
-  from k9_ort_models import install as k9_ort_install, prefetch as k9_ort_prefetch, cache_arg
-  k9_ort_install(server)
-  if Path('/etc/nv_tegra_release').is_file() and cache_arg(sys.argv) is not None:
-    k9_ort_prefetch(cache_arg(sys.argv))
   raise SystemExit(server.main())

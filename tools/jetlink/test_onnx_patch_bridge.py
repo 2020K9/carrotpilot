@@ -1,5 +1,5 @@
 """onnx_patch: an Identity bridge between an image input and its head Cast
-(Jcd210 f73a9e53 export) is patched the same way as a direct Cast."""
+is patched the same way as a direct Cast."""
 from pathlib import Path
 import sys
 

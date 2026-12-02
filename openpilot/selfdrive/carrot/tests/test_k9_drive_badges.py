@@ -27,7 +27,7 @@ def test_nav_model_running_needs_active_nav_model_and_fresh_status():
   ok = {"active": True, "nav_model": True, "updated": NOW - 1.0, "sha256": "01effc67"}
   assert b.nav_model_running(ok, NOW)
   assert not b.nav_model_running(dict(ok, active=False), NOW)          # comma's own model ran
-  assert not b.nav_model_running(dict(ok, nav_model=False), NOW)       # LS / md-v3 / Jcd210: no route input
+  assert not b.nav_model_running(dict(ok, nav_model=False), NOW)       # LS / md-v3: no route input
   assert not b.nav_model_running(dict(ok, updated=NOW - 3.0), NOW)     # modeld status stale
   assert not b.nav_model_running({}, NOW) and not b.nav_model_running(None, NOW)
 

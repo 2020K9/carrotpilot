@@ -240,11 +240,11 @@ def model_path(model):
   return ROOT / 'cache/models' / (model['sha256'][:16] + '.onnx')
 
 
-# Processes that may be building/loading an engine or unpacking onnxruntime
+# Processes that may be building/loading an engine
 # right now. While one runs, no temporary build/unpack directory is touched.
 BUILDERS = ('tools/jetlink/server.py', 'probe_release.py', 'prepare_cache.py', 'jetlink.server', 'trtexec')
 ENGINE_NAME = re.compile(r'([0-9a-f]{16})\.[A-Za-z0-9._+-]+')
-PARTIAL_DIRS = ('updates', 'cache/models', 'cache/k9_ortgpu')
+PARTIAL_DIRS = ('updates', 'cache/models')
 
 
 def open_paths(proc=Path('/proc')):
@@ -305,20 +305,17 @@ def _remove(path):
 
 
 def clean_partial(state=None):
-  """Drop half-received downloads (*.part) and interrupted unpack folders nobody holds open."""
+  """Drop half-received downloads (*.part) nobody holds open."""
   state = open_paths() if state is None else state
   if state is None:
     return []
-  used, building = state
+  used, _building = state
   removed = []
   candidates = []
   for name in PARTIAL_DIRS:
     directory = ROOT / name
     if directory.is_dir() and not directory.is_symlink():
       candidates += [(p, directory) for p in directory.glob('*.part')]
-  ort = ROOT / 'cache/k9_ortgpu'
-  if not building and ort.is_dir() and not ort.is_symlink():
-    candidates += [(p, ort) for p in ort.glob('.unpack-*') if p.is_dir()]
   for path, parent in candidates:
     if _inside(path, parent) and not _in_use(path.resolve(), used):
       _remove(path)
@@ -326,31 +323,15 @@ def clean_partial(state=None):
   return removed
 
 
-def ort_keep():
-  """(wheel sha16, ORT version) the current release uses; (None, None) without ORT; False if unreadable."""
-  release = ROOT / 'current/tools/jetlink/ort_runtime_release.json'
-  if not release.exists():
-    return None, None
-  try:
-    value = json.loads(release.read_text())
-    sha, version = value['wheel']['sha256'], value['version']
-    if re.fullmatch('[0-9a-f]{64}', sha) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
-      return sha[:16], version
-  except (OSError, ValueError, KeyError, TypeError):
-    pass
-  return False
-
-
 def prune_engines(keep_models, state=None):
   """Engines only for kept models (current/previous/preloaded/last loaded), stale build
-  folders, onnxruntime caches other than the current release's. Never anything open/mapped,
+  folders. Never anything open/mapped,
   never a symlink or a path outside the cache, no build folder while a builder runs."""
   state = open_paths() if state is None else state
   if state is None or not keep_models:
     return []
   used, building = state
   removed = []
-  ort = ort_keep()
   engines = ROOT / 'cache/engines'
   if engines.is_dir() and not engines.is_symlink():
     for path in engines.iterdir():
@@ -359,21 +340,9 @@ def prune_engines(keep_models, state=None):
       match = ENGINE_NAME.fullmatch(path.name)
       if match:
         drop = match.group(1) not in keep_models
-        if not drop and ort and ort[1] and path.name[17:].startswith('ort'):
-          drop = not path.name[17:].startswith('ort' + re.sub(r'[^A-Za-z0-9._-]', '_', ort[1]) + '.')
-        if not drop and ort == (None, None) and path.name[17:].startswith('ort'):
-          drop = True  # the current release has no onnxruntime at all
       else:
         drop = path.name.startswith('tmp') and path.is_dir() and not building
       if drop:
-        _remove(path)
-        removed.append(str(path))
-  runtimes = ROOT / 'cache/k9_ortgpu'
-  if ort is not False and runtimes.is_dir() and not runtimes.is_symlink():
-    for path in runtimes.iterdir():
-      stem = path.name[:-len('.whl')] if path.name.endswith('.whl') else path.name
-      if (re.fullmatch('[0-9a-f]{16}', stem) and stem != ort[0] and _inside(path, runtimes)
-          and not _in_use(path.resolve(), used)):
         _remove(path)
         removed.append(str(path))
   return removed
