@@ -19,7 +19,7 @@ from opendbc.car.hyundai.stop_object import signal_stop_object_requested
 from opendbc.car.volkswagen.values import MEB_CURVATURE_PID_KP, MEB_CURVATURE_PID_KI, MEB_CURVATURE_PID_KF, MEB_CURVATURE_MAX
 
 from openpilot.selfdrive.car.voice_indicator import set_lane_change_blinkers
-from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, get_lag_adjusted_curvature, is_volkswagen_meb, LatLimitUp
+from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, get_lag_adjusted_curvature, is_volkswagen_meb, LatLimitUp, laneless_curvature_smooth_tau
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_CONTROL_SPEED
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -268,7 +268,9 @@ class Controls:
         model_v2, CS.leftBlinker, CS.rightBlinker, atc_active_from_carrot_man(self.sm['carrotMan'])))
       if k9_clamp_add != 0.0:
         dc_model = dc_model + k9_clamp_add
-      new_desired_curvature = smooth_value(dc_model, self.desired_curvature, 0.1)
+      # carrot 4e9f9869: low-speed (<30 km/h) laneless damping on the (K9-adjusted) target
+      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, dc_model, self.desired_curvature)
+      new_desired_curvature = smooth_value(dc_model, self.desired_curvature, laneless_tau)
     if not k9_clamp_laneless:
       self.k9_clamp.reset()
 
