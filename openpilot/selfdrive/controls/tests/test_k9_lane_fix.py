@@ -286,7 +286,7 @@ def make_controls(path, params):
   tree.body = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
   ns = dict(math=math, np=np, car=car, log=log, Number=Number, CV=CV, LaneChangeState=log.LaneChangeState,
             LaneChangeDirection=log.LaneChangeDirection, DT_CTRL=DT_CTRL, DT_MDL=DT_MDL, CONTROL_N=CONTROL_N,
-            MIN_LATERAL_CONTROL_SPEED=0.3, clip_curvature=DH.clip_curvature, get_lag_adjusted_curvature=get_lag_adjusted_curvature,
+            MIN_LATERAL_CONTROL_SPEED=0.3, clip_curvature=DH.clip_curvature, get_lag_adjusted_curvature=get_lag_adjusted_curvature, laneless_curvature_smooth_tau=DH.laneless_curvature_smooth_tau,
             resolve_vehicle_model_steer_ratio=lambda *a: 15.0, lateral_vehicle_parameters=lambda sm, cp: sm["liveParameters"],
             inhibit_faulted_controls=inhibit_faulted_controls, set_lane_change_blinkers=set_lane_change_blinkers)
   exec(compile(tree, str(path), "exec"), ns)

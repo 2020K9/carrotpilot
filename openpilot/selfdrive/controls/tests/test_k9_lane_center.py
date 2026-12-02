@@ -62,7 +62,7 @@ def test_controlsd_off_path_is_the_old_expression():
     src = f.read()
   assert "      if k9_lane_add != 0.0:\n        dc_model = dc_model + k9_lane_add" in src   # 23:38: one mixed add (k9_lane_mix)
   assert "k9_lane_mix_step(self, k9_lc_add, k9_olh_add, CS.vEgo)" in src
-  assert "new_desired_curvature = smooth_value(dc_model, self.desired_curvature, 0.1)" in src
+  assert "new_desired_curvature = smooth_value(dc_model, self.desired_curvature, laneless_tau)" in src   # 12/03 carrot 4e9f9869 low-speed laneless smoothing
   assert "self.curvature = -self.VM.calc_curvature(" in src   # right-positive curvature, the sign the hold is written for
   assert "k9_lc_add = k9_lane_center_step(self, CS, CC, model_v2, LaneChangeState.off)" in src
   c = C.Controls.__new__(C.Controls)
