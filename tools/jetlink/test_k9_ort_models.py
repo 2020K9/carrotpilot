@@ -19,13 +19,13 @@ JCD = 'f73a9e535523d5e9acb9e642c64e33d631825dc8ba74123757d107cedd047bb5'
 OTHER = 'a' * 64
 
 
-def test_catalog_routes_only_jcd210_to_ort():
+def test_catalog_routes_no_model_to_ort():
   catalog = json.loads((K.CATALOG / 'catalog.json').read_text())
   marked = {k for k, v in catalog.items() if isinstance(v, dict) and v.get('jetson_backend')}
-  assert marked == {'jcd210'} and catalog['jcd210']['jetson_backend'] == 'ort-cuda'
-  assert K.ort_models() == frozenset({JCD})
+  assert marked == set()
+  assert K.ort_models() == frozenset()
   for key, entry in catalog.items():
-    if key != 'jcd210':
+    if entry.get('jetson_spec'):
       sha = json.loads((K.CATALOG / entry['jetson_spec']).read_text())['sha256']
       assert sha not in K.ort_models()
 
