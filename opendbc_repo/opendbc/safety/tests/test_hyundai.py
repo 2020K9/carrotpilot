@@ -192,6 +192,53 @@ class TestHyundaiLegacySafetyHEV(TestHyundaiSafety):
     values = {"CR_Vcu_AccPedDep_Pos": gas}
     return self.packer.make_can_msg_panda("E_EMS11", 0, values, fix_checksum=checksum)
 
+class TestHyundaiLegacySafetyK9SteerUnlimit(TestHyundaiSafety):
+  # K9SteerUnlimit 1 (experimental): 768, 10/10, rt 300, driver override + max torque, torque only at >= 2 km/h
+  MAX_RATE_UP = 10
+  MAX_RATE_DOWN = 10
+  MAX_TORQUE = 768
+  MAX_RT_DELTA = 300
+
+  def setUp(self):
+    self.packer = CANPackerPanda("hyundai_kia_generic")
+    self.safety = libsafety_py.libsafety
+    self.safety.set_safety_hooks(CarParams.SafetyModel.hyundaiLegacy, HyundaiSafetyFlags.K9_STEER_UNLIMIT)
+    self.safety.init_tests()
+    self._rx(self._speed_msg(320))  # 10 km/h
+
+  def test_steer_safety_check(self):
+    # LKAS11 torque is 11 bit (-1024..1023). No cruise / controls_allowed condition: above 768 is blocked either way.
+    for enabled in [0, 1]:
+      for t in range(-1024, 1024):
+        self.safety.set_controls_allowed(enabled)
+        self._set_prev_torque(t)
+        self.assertEqual(abs(t) <= self.MAX_TORQUE, self._tx(self._torque_cmd_msg(t)), (enabled, t))
+
+  def test_k9_min_speed(self):
+    # below 2 km/h (64 raw) only zero torque; at/above 2 km/h torque allowed (engaged or not)
+    for enabled in [0, 1]:
+      for raw, ok in ((0, False), (63, False), (64, True), (320, True)):
+        self.safety.set_controls_allowed(enabled)
+        self._rx(self._speed_msg(raw))
+        self._set_prev_torque(5)
+        self.assertEqual(ok, self._tx(self._torque_cmd_msg(5)), (enabled, raw))
+        self._set_prev_torque(0)
+        self.assertTrue(self._tx(self._torque_cmd_msg(0)), (enabled, raw))
+
+  def test_vehicle_moving(self):
+    self._rx(self._speed_msg(0))  # setUp drives at 10 km/h for the torque tests
+    super().test_vehicle_moving()
+
+
+class TestHyundaiSafetyK9SteerUnlimit(TestHyundaiLegacySafetyK9SteerUnlimit):
+  def setUp(self):
+    self.packer = CANPackerPanda("hyundai_kia_generic")
+    self.safety = libsafety_py.libsafety
+    self.safety.set_safety_hooks(CarParams.SafetyModel.hyundai, HyundaiSafetyFlags.K9_STEER_UNLIMIT)
+    self.safety.init_tests()
+    self._rx(self._speed_msg(320))  # 10 km/h
+
+
 class TestHyundaiLongitudinalSafety(HyundaiLongitudinalBase, TestHyundaiSafety):
   TX_MSGS = [[0x340, 0], [0x4F1, 0], [0x485, 0], [0x420, 0], [0x421, 0], [0x50A, 0], [0x389, 0], [0x4A2, 0], [0x38D, 0], [0x483, 0], [0x7D0, 0]]
 

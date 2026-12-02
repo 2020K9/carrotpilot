@@ -21,6 +21,25 @@
   .has_steer_req_tolerance = true, \
 }
 
+// K9SteerUnlimit 1 (HyundaiSafetyFlags.K9_STEER_UNLIMIT, experimental): no cruise / controls_allowed condition; torque only
+// at wheel speed >= 2 km/h, driver override and max torque 768 enforced (violations blocked); rate 10/10 and rt 300 per
+// 0.25 s follow what openpilot sends.
+#define HYUNDAI_K9_MIN_SPEED_RAW 64U  // 2 km/h in WHL_SPD11 units (0.03125 km/h)
+#define HYUNDAI_K9_UNLIMIT_LIMITS { \
+  .max_steer = 768, \
+  .max_rate_up = 10, \
+  .max_rate_down = 10, \
+  .max_rt_delta = 300, \
+  .max_rt_interval = 250000, \
+  .driver_torque_allowance = 50, \
+  .driver_torque_multiplier = 2, \
+  .type = TorqueDriverLimited, \
+  .min_valid_request_frames = 89, \
+  .max_invalid_request_frames = 2, \
+  .min_valid_request_rt_interval = 810000, \
+  .has_steer_req_tolerance = true, \
+}
+
 extern const LongitudinalLimits HYUNDAI_LONG_LIMITS;
 const LongitudinalLimits HYUNDAI_LONG_LIMITS = {
   .max_accel = 250,   // 1/100 m/s2
@@ -55,6 +74,8 @@ static const CanMsg HYUNDAI_TX_MSGS[] = {
   {.msg = {{0x421, (scc_bus), 8, .max_counter = 15U, .frequency = 50U}, { 0 }, { 0 }}}, \
 
 static bool hyundai_legacy = false;
+static bool hyundai_k9_steer_unlimit = false;  // HyundaiSafetyFlags.K9_STEER_UNLIMIT
+static bool hyundai_k9_speed_ok = false;  // wheel speed (FL+RR)/2 >= 2 km/h
 static bool hyundai_cruise_buttons_alt = false;
 static bool hyundai_pedal_interceptor = false;
 static bool hyundai_pedal_interceptor_healthy = false;
@@ -211,6 +232,7 @@ static void hyundai_rx_hook(const CANPacket_t *to_push) {
       uint32_t front_left_speed = GET_BYTES(to_push, 0, 2) & 0x3FFFU;
       uint32_t rear_right_speed = GET_BYTES(to_push, 6, 2) & 0x3FFFU;
       vehicle_moving = (front_left_speed > HYUNDAI_STANDSTILL_THRSLD) || (rear_right_speed > HYUNDAI_STANDSTILL_THRSLD);
+      hyundai_k9_speed_ok = ((front_left_speed + rear_right_speed) / 2U) >= HYUNDAI_K9_MIN_SPEED_RAW;
     }
 
     if (addr == 0x394) {
@@ -309,11 +331,20 @@ static bool hyundai_tx_hook(const CANPacket_t *to_send) {
     int desired_torque = ((GET_BYTES(to_send, 0, 4) >> 16) & 0x7ffU) - 1024U;
     bool steer_req = GET_BIT(to_send, 27U);
 
-    const TorqueSteeringLimits limits = hyundai_alt_limits_2 ? HYUNDAI_STEERING_LIMITS_ALT_2 :
-                                        hyundai_alt_limits ? HYUNDAI_STEERING_LIMITS_ALT : HYUNDAI_STEERING_LIMITS;
+    if (hyundai_k9_steer_unlimit) {
+      const TorqueSteeringLimits HYUNDAI_K9_LIMITS = HYUNDAI_K9_UNLIMIT_LIMITS;
+      bool k9_violation = steer_torque_cmd_checks(desired_torque, steer_req, HYUNDAI_K9_LIMITS);
+      k9_violation |= !hyundai_k9_speed_ok && (desired_torque != 0);
+      if (k9_violation) {
+        tx = false;
+      }
+    } else {
+      const TorqueSteeringLimits limits = hyundai_alt_limits_2 ? HYUNDAI_STEERING_LIMITS_ALT_2 :
+                                          hyundai_alt_limits ? HYUNDAI_STEERING_LIMITS_ALT : HYUNDAI_STEERING_LIMITS;
 
-    if (steer_torque_cmd_checks(desired_torque, steer_req, limits)) {
-      //tx = false;
+      if (steer_torque_cmd_checks(desired_torque, steer_req, limits)) {
+        //tx = false;
+      }
     }
   }
 
@@ -521,6 +552,8 @@ static safety_config hyundai_init(uint16_t param) {
   };
 
   hyundai_common_init(param);
+  hyundai_k9_steer_unlimit = GET_FLAG(param, 1024U);  // HyundaiSafetyFlags.K9_STEER_UNLIMIT
+  hyundai_k9_speed_ok = false;
   hyundai_legacy = false;
   hyundai_pedal_interceptor = false;
   hyundai_pedal_interceptor_healthy = false;
@@ -586,6 +619,8 @@ static safety_config hyundai_legacy_init(uint16_t param) {
   };
 
   hyundai_common_init(param);
+  hyundai_k9_steer_unlimit = GET_FLAG(param, 1024U);  // HyundaiSafetyFlags.K9_STEER_UNLIMIT
+  hyundai_k9_speed_ok = false;
   hyundai_legacy = true;
   hyundai_pedal_interceptor = false;
   hyundai_pedal_interceptor_rx = NULL;

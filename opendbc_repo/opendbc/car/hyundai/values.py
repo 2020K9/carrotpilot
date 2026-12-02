@@ -85,6 +85,7 @@ class HyundaiSafetyFlags(IntFlag):
   CANFD_LKA_STEERING_ALT = 128
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
+  K9_STEER_UNLIMIT = 1024  # K9SteerUnlimit 1 (experimental): legacy torque steer 768, 10/10, rt 300
   CANFD_CLUSTER_DIRECT_TX = 2048
   CANFD_SPAS_BLINKERS = 4096
   PEDAL_INTERCEPTOR = 8192

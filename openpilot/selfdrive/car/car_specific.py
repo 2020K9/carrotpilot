@@ -11,6 +11,7 @@ from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.carrot.bluetooth.model import BLUETOOTH_CANCEL
 
 from openpilot.common.params import Params
+from opendbc.car.hyundai.k9_steer_unlimit import K9FaultRecovery, k9_steer_unlimit_applies, read_k9_steer_unlimit
 
 ButtonType = structs.CarState.ButtonEvent.Type
 GearShifter = structs.CarState.GearShifter
@@ -55,15 +56,23 @@ class CarSpecificEvents:
     self.carrotCruise_prev = False
     self.tesla_lkas_button_prev = False
     self.tesla_standstill_steer_fault_frames = 0
+    # K9SteerUnlimit 1: MDPS 일시 고장에 개입 유지(조용한 경고), 2초 안 3번째 고장부터 기존대로
+    self.k9_fault_recovery = K9FaultRecovery(DT_CTRL) if k9_steer_unlimit_applies(CP) else None
+    self.k9_steer_unlimit = self.k9_fault_recovery is not None and read_k9_steer_unlimit(self.params)
+    self.k9_fault_recover = False
 
   def update_params(self):
     if self.frame % 100 == 0:
       self.mute_seatbelt = self.params.get_bool("MuteSeatbelt")
       self.mute_door = self.params.get_bool("MuteDoor")
+      self.k9_steer_unlimit = self.k9_fault_recovery is not None and read_k9_steer_unlimit(self.params)
 
   def update(self, CS: car.CarState, CS_prev: car.CarState, CC: car.CarControl):
     self.frame += 1
     self.update_params()
+    if self.k9_fault_recovery is not None:
+      recover = self.k9_fault_recovery.update(bool(CS.steerFaultTemporary))
+      self.k9_fault_recover = self.k9_steer_unlimit and recover
     if self.CP.brand in ('body', 'mock'):
       events = Events()
 
@@ -261,7 +270,10 @@ class CarSpecificEvents:
 
     # Handle permanent and temporary steering faults
     self.steering_unpressed = 0 if CS.steeringPressed else self.steering_unpressed + 1
-    if CS.steerFaultTemporary:
+    if CS.steerFaultTemporary and self.k9_fault_recover:
+      # K9SteerUnlimit 1: 개입 유지, 고장이 풀리는 즉시 controlsd가 조향 요청을 다시 켜고 토크 0부터 올림
+      events.add(EventName.steerTempUnavailableSilent)
+    elif CS.steerFaultTemporary:
       # Tesla EPS can briefly report an inhibited state while settling into a
       # stop before standstill has latched. Require it to persist before alerting.
       tesla_standstill_transient = (

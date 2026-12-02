@@ -419,6 +419,7 @@
           "zh": "试验中",
           "params": [
             "K9LatLimitUp",
+            "K9SteerUnlimit",
             "K9StopMode",
             "K9LaneAssist",
             "K9LaneCenterGain",
@@ -3901,6 +3902,38 @@
         "zh": [
           "0 关闭（现有）",
           "1 开启（提高限制）"
+        ]
+      },
+      "risk": "high"
+    },
+    {
+      "group": "조향튜닝",
+      "name": "K9SteerUnlimit",
+      "title": "K9 조향 제한 해제 (실험)",
+      "descr": "실험용. 0 끔(기본, 지금 그대로)\n1 켬: 조향 제한 해제(크루즈 조건 없음, 2 km/h 이상, 토크 409→768, 올림 3→10·내림 7→10, 핸들 85° 넘어도 안 끊음, 조향 한도 넓힘). 판다도 768까지(다음 시동부터), 2 km/h 미만 토크 0·운전자 손힘 우선·최대 768은 지킴. MDPS 일시 고장·끊김이 나도 해제 않고 토크 0부터 바로 다시 조향(2초에 3번 넘으면 기존대로). MDPS 일시 고장이 날 수 있음. 실차 미검증. 옛 CAN 현대 토크 조향만.",
+      "egroup": "LAT",
+      "etitle": "K9 steering limits off (experimental)",
+      "edescr": "Experimental. 0 Off (default, unchanged)\n1 On: steering limits off (no cruise condition, above 2 km/h, torque 409->768, up 3->10 / down 7->10, no cut above 85 deg, wider lateral limit). Panda also allows 768 (from next start), no torque below 2 km/h, driver override first, max 768. MDPS temporary fault or cut: stays engaged and ramps torque from 0 right away (more than 3 in 2 s: existing behaviour). MDPS temporary faults possible. Not vehicle-validated. Legacy CAN Hyundai torque steering only.",
+      "cgroup": "转向",
+      "ctitle": "K9 转向限制解除（试验）",
+      "cdescr": "试验用。0 关闭（默认，不变）\n1 开启：解除转向限制（无巡航条件，2 km/h以上，扭矩409→768，上升3→10·下降7→10，方向盘超过85°不切断，横向限制放宽）。panda也允许768（下次启动起），2 km/h以下无扭矩·驾驶员优先·最大768。MDPS临时故障或切断时不退出，从0扭矩立即重新转向（2秒内超过3次按原有处理）。可能出现MDPS临时故障。未实车验证。仅限旧CAN现代扭矩转向。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "0 끔(지금 그대로)",
+          "1 켬(제한 해제)"
+        ],
+        "en": [
+          "0 Off (unchanged)",
+          "1 On (limits off)"
+        ],
+        "zh": [
+          "0 关闭（不变）",
+          "1 开启（解除限制）"
         ]
       },
       "risk": "high"
