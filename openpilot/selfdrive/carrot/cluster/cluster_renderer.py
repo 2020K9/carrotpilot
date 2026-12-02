@@ -6890,16 +6890,24 @@ class ClusterUiRenderer:
             self._k9_bsd_moved[vehicle.label] = first_visible[0] > start
         return first_visible
 
-    def k9_road_heading_deg(self, state: ClusterUiState, forward_m: float) -> float:
-        """direction of the road (mean of the lane lines, right positive) at that distance, 0 without lane lines"""
-        hs = []
+    def k9_road_heading_deg(self, state: ClusterUiState, forward_m: float, lateral_m: float | None = None) -> float:
+        """direction of the road in data metres (right positive) at that distance: the two lane lines on both sides
+        of lateral_m (the car's own lane, 12/02), else the mean of the lane lines; 0 without lane lines"""
+        rows = []
         for lane in getattr(state, "lanes", ()) or ():
             pts = self._k9_turzx_points(lane.model_points)
             a = self._k9_turzx_lat_at(pts, forward_m - 2.0)
             b = self._k9_turzx_lat_at(pts, forward_m + 2.0)
             if a is not None and b is not None:
-                hs.append(math.degrees(math.atan2(b - a, 4.0)))
-        return sum(hs) / len(hs) if hs else 0.0
+                rows.append(((a + b) * 0.5, math.degrees(math.atan2(b - a, 4.0))))
+        if not rows:
+            return 0.0
+        if lateral_m is not None:
+            left = [r for r in rows if r[0] <= lateral_m]
+            right = [r for r in rows if r[0] > lateral_m]
+            if left and right:
+                return (max(left)[1] + min(right)[1]) * 0.5
+        return sum(h for _, h in rows) / len(rows)
 
     def k9_road_clear_of_ego(self, forward_m: float, lateral_m: float) -> float:
         """drawn distance of a car: a car in front of the ego car is moved up until its rear clears the ego roof"""
@@ -7194,6 +7202,56 @@ class ClusterUiRenderer:
         return out
 
     @staticmethod
+    def k9_path_normal(d_forward: float, d_lateral: float, fscale: float = 1.0) -> tuple[float, float]:
+        """unit normal (forward, lateral) of a path step ON THE DRAWN ROAD, pointing right; (0, 1) on a straight path.
+        fscale = drawn metres per data metre forward (K9HudNavdy 1 debug 1 camera: 0.5), the returned forward part is
+        in drawn metres (divide by fscale for data metres)"""
+        df = d_forward * fscale
+        n = math.hypot(df, d_lateral)
+        return (0.0, 1.0) if n < 1e-9 else (-d_lateral / n, df / n)
+
+    @classmethod
+    def k9_path_side(cls, path: list[tuple[float, float]], offset_m: float,
+                     fscale: float = 1.0) -> list[tuple[float, float]]:
+        """the path moved offset_m (+ = right) square to its own drawn direction (대감님 11/13 20:28 d7f65e41, 12/02
+        08:46 "검토하고 해결해"; carrot cluster_scene.strip_from_centerline): moving every point straight sideways
+        makes a bend band narrower by cos(heading) and its chevron wings lean. Straight paths are unchanged; points
+        that would fold back (inner edge of a very tight bend) are dropped so forward stays increasing."""
+        out: list[tuple[float, float]] = []
+        n = len(path)
+        for i, (f, lat) in enumerate(path):
+            a, b = path[max(0, i - 1)], path[min(n - 1, i + 1)]
+            nf, nl = cls.k9_path_normal(b[0] - a[0], b[1] - a[1], fscale)
+            q = (f + offset_m * nf / fscale, lat + offset_m * nl)
+            if not out or q[0] > out[-1][0] + 1e-3:
+                out.append(q)
+        return out
+
+    @classmethod
+    def k9_path_band_end(cls, path: list[tuple[float, float]], cars: list[tuple[float, float]], lane_w: float,
+                         fscale: float = 1.0) -> float | None:
+        """carrot cluster_scene.model_path_end_m: the path band stops PATH_BLOCKER_CLEARANCE_M (drawn) behind the
+        rear of the nearest car standing on the path (within PATH_BLOCKER_LANE_TOLERANCE lane widths of it).
+        cars = (drawn forward of the rear bumper, lateral) in data metres. None = nothing on the path."""
+        end = None
+        for f, lat in cars:
+            if f <= 0.0:
+                continue
+            pl = cls._k9_turzx_lat_at(path, f)
+            if pl is None or abs(pl - lat) > _k9_cs.PATH_BLOCKER_LANE_TOLERANCE * lane_w:
+                continue
+            stop = max(0.6, f - _k9_cs.PATH_BLOCKER_CLEARANCE_M / fscale)
+            end = stop if end is None else min(end, stop)
+        return end
+
+    def k9_drawn_fscale(self) -> float:
+        """drawn metres per data metre forward: K9HudNavdy 1 debug 1 camera squeezes forward by
+        K9_EXP1_DATA_SCALE; the camera picture and the old projection draw data metres as they are"""
+        if getattr(self, "_k9_cam_proj", None) is None and getattr(self, "_k9_exp1_cam", None) is not None:
+            return K9_EXP1_DATA_SCALE
+        return 1.0
+
+    @staticmethod
     def _k9_turzx_lat_at(points: list[tuple[float, float]], forward_m: float) -> float | None:
         if not points:
             return None
@@ -7396,6 +7454,16 @@ class ClusterUiRenderer:
         return getattr(self, "_k9_navdy_ego_tex", None)
 
     @staticmethod
+    def k9_exp1_sprite_yaw(cam: tuple, forward_m: float, lateral_m: float, heading_deg: float) -> float:
+        """K9HudNavdy 1 sprite yaw (deg, + = its left flank shows): ground-plane azimuth of the car from the debug 1
+        camera minus the drawn road direction there (data direction heading_deg through the forward squeeze)"""
+        s = K9_EXP1_DATA_SCALE
+        wy = EGO_FORWARD_M + forward_m * s - cam[0][1]
+        az = math.degrees(math.atan2(lateral_m - cam[0][0], max(0.3, wy)))
+        road = math.degrees(math.atan(math.tan(math.radians(clamp(heading_deg, -80.0, 80.0))) / s))
+        return az - road
+
+    @staticmethod
     def k9_navdy_index(forward_m: float, lateral_m: float, heading_deg: float = 0.0) -> int:
         """sprite number of a car on the road: its bearing from the road camera (forward + Z0) minus the road
         direction there (a car on a bend turns with the road), 2 deg steps"""
@@ -7410,9 +7478,15 @@ class ClusterUiRenderer:
             return None
         x, y, scale = self.k9_turzx_road_project(forward_m, lateral_m)
         cam = getattr(self, "_k9_exp1_cam", None)
-        if cam is not None:  # K9HudNavdy 1: bearing from the debug 1 camera
-            _, _, _, depth = k9_exp1_project(cam, forward_m, lateral_m, 0.0)
-            yaw = math.degrees(math.atan2(lateral_m - cam[0][0], depth)) - heading_deg
+        if getattr(self, "_k9_cam_proj", None) is not None:  # camera picture: bearing from the real camera, data metres
+            yaw = math.degrees(math.atan2(lateral_m, max(1.0, forward_m))) - heading_deg
+            idx = int(clamp(round(yaw / K9_NAVDY_YAW_STEP), -K9_NAVDY_MID, K9_NAVDY_MID)) + K9_NAVDY_MID
+        elif cam is not None:  # K9HudNavdy 1: debug 1 camera
+            # 12/02 대감님 08:46 "옆차선 차들 나오는 각도 이상": the scene squeezes forward by K9_EXP1_DATA_SCALE (0.5)
+            # but the car was turned by the road direction in DATA metres, so on a bend a car turned about half as
+            # much as the lane it sits in. Like carrot (vehicle_heading = slope of the drawn road, box seen by the
+            # camera): view azimuth on the ground plane minus the drawn road direction.
+            yaw = self.k9_exp1_sprite_yaw(cam, forward_m, lateral_m, heading_deg)
             idx = int(clamp(round(yaw / K9_NAVDY_YAW_STEP), -K9_NAVDY_MID, K9_NAVDY_MID)) + K9_NAVDY_MID
         else:
             idx = self.k9_navdy_index(forward_m, lateral_m, heading_deg)
@@ -7635,20 +7709,23 @@ class ClusterUiRenderer:
             self.k9_hud_menu = None
 
     @staticmethod
-    def k9l_ego_lane_band(path, left_pts, right_pts, lo: float = 2.4, hi: float = 4.6):
+    def k9l_ego_lane_band(path, left_pts, right_pts, lo: float = 2.4, hi: float = 4.6, fscale: float = 1.0):
         """K9HudNavdy 1 (대감님 11/18 17:35 "가운데 차선하고 경로추종하고 잘안맞음"): my-lane band edges on the two
         drawn ego lane lines (same model points / projection as the lines), the fixed path +-1.62 m only where a line
         is missing or the lane width is implausible; same forward stations as the path (band end unchanged)"""
         bl, br = [], []
         lat_at = ClusterUiRenderer._k9_turzx_lat_at
+        sl = ClusterUiRenderer.k9_path_side(path, -1.62, fscale)  # 12/02: fallback square to the path
+        sr = ClusterUiRenderer.k9_path_side(path, 1.62, fscale)
         for f, lat in path:
             ll, rr = lat_at(left_pts, f), lat_at(right_pts, f)
             if ll is not None and rr is not None and lo <= rr - ll <= hi:
                 bl.append((f, ll))
                 br.append((f, rr))
             else:
-                bl.append((f, lat - 1.62))
-                br.append((f, lat + 1.62))
+                a, b = lat_at(sl, f), lat_at(sr, f)
+                bl.append((f, lat - 1.62 if a is None else a))
+                br.append((f, lat + 1.62 if b is None else b))
         return bl, br
 
     k9_hud_res = False   # K9HudNavdy 2 (11/16 00:46): menu 1 + comma / Jetson CPU GPU memory under the right list
@@ -8193,21 +8270,32 @@ class ClusterUiRenderer:
         lead = self.k9_turzx_lead(state)
         path = self._k9_lanesm("path", self._k9_turzx_points(getattr(state, "model_path", ()), 90.0))
         end_m = None if lead is None else max(7.0, lead[0])
+        fs = self.k9_drawn_fscale()
         if len(path) >= 2:
             path = [(f, lat) for f, lat in path if f >= 0.0] or path  # ahead of my car only
             if path[0][0] > 0.0:
                 path.insert(0, (0.0, path[0][1]))
+            # 12/02 대감님 08:46: like carrot (model_path_end_m) the band stops behind the car standing on the path
+            lane_w = float(getattr(state, "lane_width_m", None) or 3.5)
+            lane_w = lane_w if math.isfinite(lane_w) and 2.5 <= lane_w <= 5.0 else 3.5
+            cars = []
+            if lead is not None and lead[0] <= K9_TURZX_ROAD_MAX_M:
+                lat_l = lead[0] * math.tan(math.radians(lead[1]))
+                cars.append((self.k9_road_clear_of_ego(lead[0], lat_l), lat_l))
+            cars += [(self.k9_road_clear_of_ego(v.longitudinal_m, v.lateral_m), v.lateral_m)
+                     for v in self.k9_road_others(state) if v.source != K9_BSD_SOURCE]
+            band_end = self.k9_path_band_end(path, cars, lane_w, fs)
             if self.k9_navdy_on():
-                bl_ = [(f, lat - 1.62) for f, lat in path]  # my lane, deep blue (same as the card style)
-                br_ = [(f, lat + 1.62) for f, lat in path]
+                bl_ = self.k9_path_side(path, -1.62, fs)  # my lane, deep blue, square to the path (12/02)
+                br_ = self.k9_path_side(path, 1.62, fs)
                 if self.k9_hud_menu == 1 and ego_l is not None and ego_r is not None:
-                    bl_, br_ = self.k9l_ego_lane_band(path, ego_l[2], ego_r[2])
+                    bl_, br_ = self.k9l_ego_lane_band(path, ego_l[2], ego_r[2], fscale=fs)
                 band = K9_NAVDY_EGO_LANE_LANEMODE if getattr(state, "active_lane_line", None) else K9_NAVDY_EGO_LANE
                 # camera picture: see-through band (the real road and cars stay visible under it)
-                self._k9_turzx_band(bl_, br_, (*band, K9_CAM_BAND_A if on_cam else 215), fade=True)
+                self._k9_turzx_band(bl_, br_, (*band, K9_CAM_BAND_A if on_cam else 215), fade=True, end_m=band_end)
             else:  # K9HudNavdy 0: ice path band before b7e81bbd4
                 self._k9_old_path_band(path, end_m, 1.05, 0.42, (*K9L_ICE, 120), (220, 240, 255, 54), K9L_ICE, 0.07, 0.95)
-            top = min(path[-1][0], end_m if end_m is not None else 1e9, 60.0)
+            top = min(path[-1][0], end_m if end_m is not None else 1e9, band_end if band_end is not None else 1e9, 60.0)
             f = 3.0
             while f < top - 2.0:
                 lat = self._k9_turzx_lat_at(path, f)
@@ -8215,8 +8303,9 @@ class ClusterUiRenderer:
                 if lat is None or lat2 is None:
                     break
                 ax, ay, sc = self.k9_turzx_road_project(f + 1.0, lat2)
-                bl = self.k9_turzx_road_project(f, lat - 0.36)
-                br = self.k9_turzx_road_project(f, lat + 0.36)
+                nf, nl = self.k9_path_normal(1.0, lat2 - lat, fs)  # 12/02: chevron wings square to the drawn path
+                bl = self.k9_turzx_road_project(f - 0.36 * nf / fs, lat - 0.36 * nl)
+                br = self.k9_turzx_road_project(f + 0.36 * nf / fs, lat + 0.36 * nl)
                 aw = max(1.0, 0.06 * sc)
                 col = rl.Color(*self.k9_look().l_arrow, int(self.k9_look().l_arrow_a * clamp(1.0 - max(0.0, f) / 60.0, 0.25, 1.0)))
                 rl.draw_line_ex(rl.Vector2(bl[0], bl[1]), rl.Vector2(ax, ay), aw, col)
@@ -8247,13 +8336,13 @@ class ClusterUiRenderer:
             else:
                 f = self.k9_road_clear_of_ego(v.longitudinal_m, v.lateral_m)
             self._k9_va = self._k9_fade(v)
-            self._k9l_vehicle(f, lat, False, self.k9_road_heading_deg(state, max(0.0, f)))
+            self._k9l_vehicle(f, lat, False, self.k9_road_heading_deg(state, max(0.0, f), lat))
         self._k9_va = la = self._k9_lead_fade(state)
         lead_drawn = None
         if lead is not None and lead[0] <= K9_TURZX_ROAD_MAX_M:
             lat = lead[0] * math.tan(math.radians(lead[1]))
             f = self.k9_road_clear_of_ego(lead[0], lat)
-            lead_drawn = self._k9l_vehicle(f, lat, True, self.k9_road_heading_deg(state, f))
+            lead_drawn = self._k9l_vehicle(f, lat, True, self.k9_road_heading_deg(state, f, lat))
         self._k9l_car_rec = None
         self._k9l_perc_pos = self._k9l_perc_layout(state)
         if lead_drawn is not None:
