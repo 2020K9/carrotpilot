@@ -10,8 +10,6 @@ from opendbc.car.hyundai import hyundaicanfd, hyundaican
 from opendbc.car.hyundai.carstate import CarState
 from opendbc.car.hyundai.k9_creep import K9Creep, MENU as K9_CREEP_MENU, k9_creep_applies, read_long_accel
 from opendbc.car.hyundai.k9_hard_brake import K9HardBrake
-from opendbc.car.hyundai.k9_steer_unlimit import (K9_UNLIMIT_DELTA_DOWN, K9_UNLIMIT_DELTA_UP, K9_UNLIMIT_MIN_SPEED_OP, K9_UNLIMIT_STEER_MAX,
-                                                  k9_steer_unlimit_applies, read_k9_steer_unlimit)
 from opendbc.car.hyundai.stopping import CanfdStopping
 from opendbc.car.hyundai.steering_handover import SteeringHandover
 from opendbc.car.carlog import carlog
@@ -298,12 +296,6 @@ class CarController(CarControllerBase):
 
     self.steerDeltaUpOrg = self.steerDeltaUp = self.steerDeltaUpLC = self.params.STEER_DELTA_UP
     self.steerDeltaDownOrg = self.steerDeltaDown = self.steerDeltaDownLC = self.params.STEER_DELTA_DOWN
-    # K9SteerUnlimit (실험중): 1 = 최대 768, 올림·내림 10(판다 실험 플래그와 같음), 85° 요청 끊기 안 함. 옛 CAN 토크 조향만.
-    # 크루즈 조건 없음(항시 조향 포함, 대감님 14:17). 2.5 km/h 미만은 토크 0(판다가 2 km/h 미만 토크를 막음)
-    self.steerMaxOrg = self.steer_max_normal = self.params.STEER_MAX
-    self.k9_unlimit_applies = k9_steer_unlimit_applies(CP)
-    self.k9_unlimit_menu = False
-    self.k9_unlimit = False
 
   def aprk_blinkers(self, CS):
     ret = []
@@ -414,9 +406,6 @@ class CarController(CarControllerBase):
       else:
         self.steerDeltaDownLC = self.steerDeltaDown
 
-      self.k9_unlimit_menu = self.k9_unlimit_applies and read_k9_steer_unlimit(params)
-      self.steer_max_normal = steerMax if steerMax > 0 else self.steerMaxOrg
-
       self.soft_hold_mode = 1 if params.get_int("AutoCruiseControl") > 1 else 2
       # CANFD_BLINKER_KICK: set at fingerprint time only for verified SPAS/stalk protocol on the camera-SCC harness, and panda admits the Kick
       # ids only with it. The setting can still switch the Kick off mid-drive; switching it on waits for the next start.
@@ -456,16 +445,6 @@ class CarController(CarControllerBase):
       self.params.STEER_DELTA_UP = self.steerDeltaUp
       self.params.STEER_DELTA_DOWN = self.steerDeltaDown
 
-    # K9SteerUnlimit 1: 768·올림/내림 10 (판다 실험 플래그와 같음). 메뉴 0이면 여기 안 들어옴
-    k9_unlimit = self.k9_unlimit_menu
-    if k9_unlimit:
-      self.params.STEER_MAX = K9_UNLIMIT_STEER_MAX
-      self.params.STEER_DELTA_UP = K9_UNLIMIT_DELTA_UP
-      self.params.STEER_DELTA_DOWN = K9_UNLIMIT_DELTA_DOWN
-    elif self.k9_unlimit:  # 풀림 -> 원래 최대(또는 CustomSteerMax)
-      self.params.STEER_MAX = self.steer_max_normal
-    self.k9_unlimit = k9_unlimit
-
     angle_control = self.CP.flags & HyundaiFlags.ANGLE_CONTROL
 
     # steering torque
@@ -476,11 +455,6 @@ class CarController(CarControllerBase):
     self.angle_limit_counter, apply_steer_req = common_fault_avoidance(abs(CS.out.steeringAngleDeg) >= MAX_ANGLE, CC.latActive,
                                                                        self.angle_limit_counter, self.max_angle_frames,
                                                                        MAX_ANGLE_CONSECUTIVE_FRAMES)
-    if self.k9_unlimit:
-      # K9SteerUnlimit 1: 85° 넘어도 요청을 끊지 않음. MDPS가 일시 고장을 내면 latActive가 꺼져 토크 0부터 다시 올림
-      # (개입 유지는 selfdrive/car/car_specific.py K9FaultRecovery)
-      self.angle_limit_counter = 0
-      apply_steer_req = CC.latActive
 
     #apply_angle = apply_std_steer_angle_limits(actuators.steeringAngleDeg, self.apply_angle_last, CS.out.vEgoRaw,
     #                                           CS.out.steeringAngleDeg, CC.latActive, self.params.ANGLE_LIMITS)
@@ -604,9 +578,6 @@ class CarController(CarControllerBase):
       if self.full_recovery_frames >= int(5.0 / DT_CTRL):
         self.full_recovery_frames = 0
         self.repeated_override_count = 0
-
-    if self.k9_unlimit and CS.out.vEgoRaw < K9_UNLIMIT_MIN_SPEED_OP:
-      apply_torque = 0  # 판다 2 km/h 문턱 아래로 안 보냄, 다시 빨라지면 0부터 올림
 
     if not CC.latActive:
       apply_torque = 0

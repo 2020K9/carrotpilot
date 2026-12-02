@@ -15,7 +15,6 @@ from opendbc.car.hyundai.values import PEDAL_INTERCEPTOR_PARAMS, get_pedal_inter
 from opendbc.car.pedal_interceptor import PEDAL_INTERCEPTOR_SENSOR_ADDR, PEDAL_INTERCEPTOR_BUS
 
 from openpilot.common.params import Params
-from opendbc.car.hyundai.k9_steer_unlimit import k9_steer_unlimit_safety_param, read_k9_steer_unlimit
 
 ButtonType = structs.CarState.ButtonEvent.Type
 Ecu = structs.CarParams.Ecu
@@ -293,10 +292,6 @@ class CarInterface(CarInterfaceBase):
       ret.minEnableSpeed = pedal_interceptor_params.min_enable_speed
       ret.safetyConfigs[-1].safetyParam |= (HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.PEDAL_INTERCEPTOR).value
       ret.safetyConfigs[-1].safetyParam |= pedal_interceptor_params.safety_profile
-
-    # K9SteerUnlimit 1 (실험중): 판다도 768·틱당 10까지 (다음 시동부터)
-    ret.safetyConfigs[-1].safetyParam = k9_steer_unlimit_safety_param(ret.flags, ret.safetyConfigs[-1].safetyParam,
-                                                                      read_k9_steer_unlimit(params))
 
     # Car specific configuration overrides
 

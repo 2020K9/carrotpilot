@@ -116,7 +116,7 @@ def _toggle_sim(req_seq, v, curv_seq):
   for frame, (r, k) in enumerate(zip(req_seq, curv_seq)):
     p.v = 1 if r else 0
     out.append(s.step(frame, v, k, 0.0))
-  assert p.reads == 2 * (1 + (len(req_seq) + 99) // 100)   # __init__ + 1 Hz only; 2 keys (K9LatLimitUp, K9SteerUnlimit 2026-12-02)
+  assert p.reads == 1 + (len(req_seq) + 99) // 100   # __init__ + 1 Hz only
   return out
 
 

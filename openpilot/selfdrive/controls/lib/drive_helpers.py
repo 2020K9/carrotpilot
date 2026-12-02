@@ -32,17 +32,11 @@ K9_UP_MAX_LATERAL_ACCEL_NO_ROLL = 4.5  # m/s^2 (120 km/h 이상)
 K9_UP_MAX_LATERAL_ACCEL_NO_ROLL_LOW_SPEED = 6.5  # m/s^2 (80 km/h 이하)
 
 
-K9_STEER_UNLIMIT_PARAM = "K9SteerUnlimit"  # 1이면 K9LatLimitUp 1과 같은 넓은 한도도 씀
-
-
 def read_lat_limit_up(params) -> bool:
-  on = False
-  for key in (K9_LAT_LIMIT_UP_PARAM, K9_STEER_UNLIMIT_PARAM):  # both read every time (1 Hz)
-    try:
-      on = (params.get_int(key) == 1) or on
-    except Exception:
-      pass
-  return on
+  try:
+    return params.get_int(K9_LAT_LIMIT_UP_PARAM) == 1
+  except Exception:
+    return False
 
 
 def lat_limit_fits_normal(v_ego, curvature, roll) -> bool:
