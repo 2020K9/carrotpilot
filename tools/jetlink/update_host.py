@@ -245,6 +245,13 @@ def model_path(model):
 BUILDERS = ('tools/jetlink/server.py', 'probe_release.py', 'prepare_cache.py', 'jetlink.server', 'trtexec')
 ENGINE_NAME = re.compile(r'([0-9a-f]{16})\.[A-Za-z0-9._+-]+')
 PARTIAL_DIRS = ('updates', 'cache/models')
+# 2026-12-03 (대감님 16:49): leftovers of the removed Jcd210 onnxruntime-gpu path
+# (85e0d80b/164f7a44). Fixed names only: never a pattern, never cache/engines
+# (01effc and other TensorRT engines), never releases/current or the signing key.
+JCD210_CLEANUP = 1
+JCD210_LEFTOVER_DIRS = ('cache/k9_ortgpu', 'cache/k9_ortgpu_1129')
+JCD210_RELEASES = ('4b400f5e2f52c5288a9f13ea6f54e4c02578034b',  # Jcd210 bundle (12/03 06:40 removed)
+                   '984b0dd7f2272cf63f5854e69feb625d75dda52a')  # 11/28 interrupted Jcd210 install
 
 
 def open_paths(proc=Path('/proc')):
@@ -320,6 +327,52 @@ def clean_partial(state=None):
     if _inside(path, parent) and not _in_use(path.resolve(), used):
       _remove(path)
       removed.append(str(path))
+  return removed
+
+
+def clean_jcd210(state=None):
+  """Drop the fixed Jcd210/onnxruntime-gpu leftovers listed above; nothing else.
+
+  Skipped entirely when the running release is one of JCD210_RELEASES. A folder is
+  removed only if it is a real directory directly in cache/, nobody holds anything in
+  it open and no builder runs. updates/interrupted.json goes only when it names a
+  JCD210_RELEASES commit; active.json previous_release is cleared only when it names one.
+  """
+  state = open_paths() if state is None else state
+  if state is None:
+    return []
+  used, building = state
+  try:
+    if (ROOT / 'current').resolve().name in JCD210_RELEASES:
+      return []
+  except OSError:
+    return []
+  removed = []
+  cache = ROOT / 'cache'
+  for name in JCD210_LEFTOVER_DIRS:
+    path = ROOT / name
+    if (not building and path.is_dir() and _inside(path, cache)
+        and not _in_use(path.resolve(), used)):
+      _remove(path)
+      removed.append(str(path))
+  interrupted = ROOT / 'updates/interrupted.json'
+  try:
+    record = json.loads(interrupted.read_text())
+  except (OSError, ValueError):
+    record = None
+  if (isinstance(record, dict) and record.get('source_commit') in JCD210_RELEASES
+      and _inside(interrupted, ROOT / 'updates')):
+    interrupted.unlink()
+    removed.append(str(interrupted))
+  active = ROOT / 'updates/active.json'
+  try:
+    record = json.loads(active.read_text())
+  except (OSError, ValueError):
+    record = None
+  if (isinstance(record, dict) and record.get('previous_release') in JCD210_RELEASES
+      and record.get('source_commit') not in JCD210_RELEASES and not active.is_symlink()):
+    atomic_json(active, dict(record, previous_release=None))
+    removed.append(str(active) + ':previous_release')
   return removed
 
 
@@ -419,6 +472,7 @@ def prune():
   state = open_paths()
   prune_engines(keep_models, state)
   clean_partial(state)
+  clean_jcd210(state)
   os.sync()
 
 

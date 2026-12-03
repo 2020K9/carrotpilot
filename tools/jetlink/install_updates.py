@@ -96,6 +96,7 @@ UPDATER_NAMES = ['finalize_sd_image.py', 'hud_protocol.py', 'release-signing-pub
                  'wifi_protocol.py', 'local_release.py', 'usb_release.py', 'boot_update.py', 'update_host.py']
 MODEL_SELECTION_MARK = b'\nMODEL_SELECTION = 1\n'
 REJECTED_STARTS_PREVIOUS_MARK = b'\nREJECTED_STARTS_PREVIOUS = 1\n'
+JCD210_CLEANUP_MARK = b'\nJCD210_CLEANUP = 1\n'  # 2026-12-03: refreshed updater prunes Jcd210 leftovers
 
 
 def updater_needs_refresh(runtime):
@@ -106,6 +107,8 @@ def updater_needs_refresh(runtime):
   except OSError:
     return False
   if MODEL_SELECTION_MARK in running and MODEL_SELECTION_MARK not in installed:
+    return True
+  if JCD210_CLEANUP_MARK in running and JCD210_CLEANUP_MARK not in installed:
     return True
   try:
     installed = (runtime / 'updater/boot_update.py').read_bytes()
