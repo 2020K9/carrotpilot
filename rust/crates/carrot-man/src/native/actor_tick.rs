@@ -203,6 +203,7 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         route_speed: preview.speed,
         gps: inputs.gps.clone(),
         nav_instruction: inputs.instruction.clone(),
+        lane_change_wait: inputs.lane_change_wait,
     });
     let remote = owner
         .peers

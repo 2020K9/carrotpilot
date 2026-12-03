@@ -238,6 +238,15 @@ impl CarrotServ {
         }) {
             atc.kind = kind.into();
         }
+        let gap = self.gap.update(&super::gap::GapInput {
+            enabled: self.settings.atc_gap_seek,
+            now: input.now,
+            kind: &atc.kind,
+            car,
+            waiting: input.lane_change_wait,
+            turn_distance: self.nav.x_turn_distance,
+            ego_kph: car.map_or(0., cluster_kph),
+        });
         let rear_holding = rear_speed < 250. && rear_speed <= sdi_speed;
         sdi_speed = sdi_speed.min(rear_speed);
         if rear_holding {
@@ -271,6 +280,7 @@ impl CarrotServ {
             (school, "school"),
             (section, "hda_section"),
             (limit_speed, "road"),
+            (gap, "gap"),
         ];
         if matches!(self.settings.turn_speed_mode, 1 | 2) {
             candidates.push((input.vision_speed.abs().max(curve_floor), "vturn"));

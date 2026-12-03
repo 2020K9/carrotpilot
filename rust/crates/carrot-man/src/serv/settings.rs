@@ -58,6 +58,10 @@ pub struct Settings {
     /// means turn::LANE_CHANGE_S.
     #[serde(default)]
     pub atc_lane_change_time: f64,
+    /// AtcGapSeek (default off): ease off while a blind-spot car blocks an
+    /// ATC lane change toward a turn; see gap.rs.
+    #[serde(default)]
+    pub atc_gap_seek: bool,
     pub curve_lower_limit: f64,
     /// AutoCurveSpeedTurnLowerLimit (km/h, 0 = off): the vision and route
     /// curve floor near an intersection turn, in place of curve_lower_limit.
@@ -157,6 +161,7 @@ impl Settings {
                 .filter(|v| v.is_finite())
                 .unwrap_or(8.)
                 .clamp(3., 15.),
+            atc_gap_seek: params.get("AtcGapSeek")?.is_some() && integer("AtcGapSeek")? == 1,
             curve_lower_limit: num_traits::ToPrimitive::to_f64(&curve_lower)
                 .ok_or(crate::Error::Contract("curve lower limit conversion"))?,
             // Unset or unreadable means off: the ordinary floor everywhere.

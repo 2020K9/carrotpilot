@@ -165,6 +165,12 @@ Seconds of travel (at the road limit) allowed per lane to cross before a turn or
 ### `AtcTurnPointShift` — ATC turn point shift
 
 TMAP's turn point is one point of the junction, not where the car turns. Over 30 logged turns a left turn's heading change began about 11 m before TMAP's point and a right turn's about 6 m after it, so a right turn's phase (blinker, turn desire) and turn slowdown came early and a left turn's late. With the default `1`, ATC takes a left turn's point 10 m earlier and a right turn's 7 m later for the start of the turn phase, the slowdown to the turn speed and the turn end. TMAP's lane guidance and the distance on screen keep TMAP's distance. `0` uses TMAP's point, as the original did.
+### `AtcGapSeek` — ATC ease off when blocked
+
+When the lane toward a turn is queued, a car keeps sitting in that side's blind spot and the ATC lane change never starts. On a Seoul round-trip log (TURN-070-23) the right blind spot was lit for 30 s from 337 m before a right turn (24-36 km/h); the car never changed lanes and missed the turn. A driver eases off, lets that car go and slots in behind it.
+
+With `1`, once an ATC lane change toward a turn has waited over 2 s for a car in that side's blind spot, the speed is capped 12 km/h below where the wait began (at least 20 km/h; source `gap` on screen). It acts 60-600 m before the turn point and from 20 km/h, and ends when the blind spot has been clear for 1.5 s, the lane change starts or the ATC request changes. It lasts at most 25 s per request and does not come back for that request once the driver presses gas or brake. The lane change itself still starts only on its own BSD and lane checks. In a packed queue the next car may close up at once and it may not help. The default `0` is off.
+
 ### `ShareData` — ONNX lane and BSD detection
 
 Enable **Carrot Web → Settings → Driving → Steering → ONNX Lane & BSD → ONNX Lane and BSD Detection**. This setting runs the lane-type ONNX. Camera BSD has a separate `OnnxBsdEnabled` switch in the detail screen and defaults to off; an existing saved `ShareData` value is preserved. The service starts after onroad initialization and model/CAN/Panda readiness have settled for 0.5 seconds. Engaging cruise is not required. It stops offroad and waits again at the next onroad start.
