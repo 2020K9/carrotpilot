@@ -130,6 +130,7 @@
               "zh": "ONNX 车道与盲点",
               "params": [
                 "ShareData",
+                "OnnxComputeMode",
                 "OnnxBsdEnabled",
                 "OnnxLaneThreshold",
                 "OnnxLaneIntervalMs",
@@ -3418,6 +3419,31 @@
       "unit": 1,
       "control": "toggle",
       "risk": "high"
+    },
+    {
+      "group": "조향일반",
+      "name": "OnnxComputeMode",
+      "detail_parent": "ShareData",
+      "detail_section": "lane",
+      "title": "ONNX 연산 장치",
+      "descr": "차선·BSD ONNX 모델을 어디서 돌릴지 고릅니다. 0: 콤마 CPU(기본). 1: 콤마 GPU(시험). 2: GPU에 10초마다 CPU 비교 진단. 3: Jetlink 앱 기기 — 인식기 묶음이 있으면 차선 모델 대신 Carrot 인식기(차선 색·종류, 정지선, 횡단보도, 장애물)를 앱 GPU에서 돌리고, 앱이 받지 못한 프레임만 콤마 CPU가 기존 차선 모델로 처리합니다. 한 번 고르면 유지되며 바로 적용됩니다.",
+      "egroup": "LAT",
+      "etitle": "ONNX Compute Device",
+      "edescr": "Where the lane and BSD ONNX models run. 0: comma CPU (default). 1: comma GPU (test). 2: GPU with a CPU comparison every 10 s (diagnostic). 3: the Jetlink App's device; with the recognizer bundle installed the Carrot recognizer (lane colour/type, stop line, crosswalk, obstacles) runs on the App's GPU instead of the lane model, and only frames the App does not take run the old lane model on the comma CPU. The choice is kept and applies at once.",
+      "cgroup": "转向",
+      "ctitle": "ONNX 运算设备",
+      "cdescr": "选择车道与盲点 ONNX 模型的运行位置。0：comma CPU（默认）。1：comma GPU（测试）。2：GPU 并每 10 秒做一次 CPU 对比诊断。3：Jetlink 应用设备；安装识别器包后在应用 GPU 上运行 Carrot 识别器（车道颜色/类型、停止线、人行横道、障碍物）代替车道模型，仅应用未接收的帧由 comma CPU 运行原车道模型。选择会保存并立即生效。",
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": ["콤마 CPU", "콤마 GPU (시험)", "GPU + CPU 비교 (진단)", "Jetlink 앱"],
+        "en": ["comma CPU", "comma GPU (test)", "GPU + CPU comparison (diagnostic)", "Jetlink App"],
+        "zh": ["comma CPU", "comma GPU（测试）", "GPU + CPU 对比（诊断）", "Jetlink 应用"]
+      },
+      "risk": "medium"
     },
     {
       "group": "조향일반",

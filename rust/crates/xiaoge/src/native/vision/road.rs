@@ -14,6 +14,9 @@ use std::{
     sync::{atomic::Ordering, mpsc, Arc},
 };
 
+/// How long a recognizer colour outlives its result on the comma's frames.
+const RECOGNIZER_COLOUR_NS: u64 = 2_000_000_000;
+
 pub fn run(
     shared: Arc<Shared>,
     publisher: Publisher,
@@ -163,8 +166,21 @@ pub fn run(
                         finished,
                         thread_cpu_ms,
                     })?;
+                    let stamp = platform::timestamp()?;
+                    let mut result = result;
+                    // A frame the App refused: the comma's model knows no
+                    // colours, so the recognizer's stay for a moment instead
+                    // of flickering to unknown.
+                    if crate::vision::fresh(state.recognition_updated, stamp, RECOGNIZER_COLOUR_NS) {
+                        if result.left_line >= 0 {
+                            result.left_color = state.lane.left_color;
+                        }
+                        if result.right_line >= 0 {
+                            result.right_color = state.lane.right_color;
+                        }
+                    }
                     state.lane = result;
-                    state.lane_updated = platform::timestamp()?;
+                    state.lane_updated = stamp;
                 }
                 diagnostics.inference(
                     Stream::Road,
