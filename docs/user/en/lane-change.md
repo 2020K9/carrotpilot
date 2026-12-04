@@ -147,16 +147,20 @@ In the turn phase, when the car is already in the lane at the edge (no lane on t
 
 ### `AtcLaneCount` — ATC lane count
 
-When TMAP's lane guidance for that turn point (within 80 m) arrives, it is used before the node-link. TMAP tells the car's lane and the route lanes, so the lane changes start at **the changes to the nearest route lane × 5 s of travel at the road limit + the turn-desire distance** (never shorter than the original, at most 600 m). Already in a route lane, ATC does not change lanes. The number of changes is logged at the end of `carrotMan.atcLanes` as `,t<changes>`.
+When TMAP's lane guidance for that turn point (within 80 m) arrives, it is used before the node-link. TMAP tells the car's lane and the route lanes, so the lane changes start at **the changes to the nearest route lane × `AtcLaneChangeTime` s (default 8) of travel at the road limit + the turn-desire distance** (never shorter than the original, at most 1000 m). Forks (highway exits) are placed the same way, finishing 2 s before the fork. Already in a route lane, ATC does not change lanes. The number of changes is logged at the end of `carrotMan.atcLanes` as `,t<changes>`.
 
 The original ATC starts its lane changes for a turn 160-350 m ahead by road limit, whatever the road's width: at the edge of a five-lane road it must change lanes four times in that distance before a left turn. This setting starts earlier from the direction's lane count in the Korean standard node-link.
 
 | Value | Behavior |
 |---:|---|
 | `0` | The original distance |
-| `1` (default) | On a road of three or more lanes, each lane beyond two adds 5 s of travel at the road limit (up to 600 m): four lanes at 50 km/h, 200 m → 339 m |
+| `1` (default) | On a road of three or more lanes, each lane beyond two adds `AtcLaneChangeTime` s of travel at the road limit (up to 1000 m): four lanes at 50 km/h with 5 s, 200 m → 339 m |
 
 The node-link file (about 32 MB for the country) is not in the repository: after an update carrot-man downloads it once from the GitHub release `nodelink-20261128` when `/data/navigation/nodelink/nodelink_kr.nlk` is missing or its hash differs. Until then, or if the download fails, `1` behaves as the original; a failed download is retried after an hour. The file is built with `tools/navigation/nodelink_nlk.py` from `MOCT_LINK.shp` of the ITS National Transport Information Center. Once a second the lane counts are looked up on the link matching the heading where the car is and 30 m before the turn, and logged in `carrotMan.atcLanes` as `here,before the turn`.
+
+### `AtcLaneChangeTime` — ATC time per lane change
+
+Seconds of travel (at the road limit) allowed per lane to cross before a turn or a fork (a highway exit included; a fork's changes are placed to finish 2 s before it). Default `8` (previously `5`), leaving room to wait for a gap in traffic; `3`-`15`. An exit from lane 1 to the lane-3 side at 100 km/h starts about 500 m before instead of carrot's 350 m, at most 1000 m. Unused when `AtcLaneCount` is `0`.
 
 ### `AtcTurnPointShift` — ATC turn point shift
 

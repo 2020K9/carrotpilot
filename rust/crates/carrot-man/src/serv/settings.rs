@@ -53,6 +53,11 @@ pub struct Settings {
     /// main line where the node-link's ramp meets it; see merge.rs.
     #[serde(default)]
     pub atc_merge: bool,
+    /// AtcLaneChangeTime (s per lane, default 8): travel allowed per ATC lane
+    /// change before a turn or fork at the road limit; 0 when unset in tests
+    /// means turn::LANE_CHANGE_S.
+    #[serde(default)]
+    pub atc_lane_change_time: f64,
     pub curve_lower_limit: f64,
     /// AutoCurveSpeedTurnLowerLimit (km/h, 0 = off): the vision and route
     /// curve floor near an intersection turn, in place of curve_lower_limit.
@@ -146,6 +151,12 @@ impl Settings {
             atc_turn_point_shift: params.get("AtcTurnPointShift")?.is_none()
                 || integer("AtcTurnPointShift")? == 1,
             atc_merge: params.get("AtcMerge")?.is_none() || integer("AtcMerge")? == 1,
+            atc_lane_change_time: params
+                .get("AtcLaneChangeTime")?
+                .and_then(|v| std::str::from_utf8(&v).ok()?.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(8.)
+                .clamp(3., 15.),
             curve_lower_limit: num_traits::ToPrimitive::to_f64(&curve_lower)
                 .ok_or(crate::Error::Contract("curve lower limit conversion"))?,
             // Unset or unreadable means off: the ordinary floor everywhere.
