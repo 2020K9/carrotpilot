@@ -53,8 +53,9 @@ pub const SOCKET: &str = "/dev/shm/carrot-jetlink-aux.sock";
 const CHUNK: usize = 1 << 20;
 /// Largest local message (a 2 MB input or output and its JSON).
 const MAX_LOCAL: usize = 16 << 20;
-/// Largest model uploaded.
-const MAX_MODEL: u64 = 64 << 20;
+/// Largest model uploaded: the carrot recognizer (lane colour/type, stop line,
+/// obstacles) is ~110 MB with fp16 weights.
+const MAX_MODEL: u64 = 256 << 20;
 /// Longest a local caller may wait for one job.
 const MAX_WAIT: Duration = Duration::from_secs(2);
 /// Only models in xiaoge's asset directory leave the comma.

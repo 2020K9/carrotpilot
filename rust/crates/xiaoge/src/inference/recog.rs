@@ -1,0 +1,392 @@
+//! The carrot recognizer (AI Hub trained: lane colour and type, crosswalk,
+//! stop line, road obstacles) as one ONNX model on the Jetlink App's GPU.
+//! Only with `OnnxComputeMode` 3 and its bundle installed. It runs whenever
+//! the last reply is back, so a fast App gives it every road frame and a slow
+//! one fewer; a frame the App cannot take leaves the comma's own lane model to
+//! run at its interval. Obstacles are reported only, nothing acts on them.
+use super::remote::Remote;
+use crate::{
+    lane::{Obstacle, Recognition, ResultData},
+    nv12::Frame,
+};
+use openpilot_opencv_runtime::Tensor;
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+/// Beside xiaoge's other models, unpacked from `device-inputs/recog.tar.zst.*`.
+pub const FILE: &str = "recog/carrot_recog_v1.onnx";
+const WIDTH: usize = 960;
+const HEIGHT: usize = 540;
+/// The model's input height: 540 rows and 4 it ignores.
+const ROWS: usize = 544;
+/// The lane class map: 1/5 of 960x540, rows past 108 are padding.
+const MAP_W: usize = 192;
+const MAP_H: usize = 112;
+const MAP_ROWS: usize = 108;
+const DET_ROWS: usize = 300;
+/// Longest wait for one reply; a slower App simply runs it less often.
+const TIMEOUT: Duration = Duration::from_millis(1000);
+/// After a refused or failed frame (App busy, hot, shedding, old App).
+const RETRY: Duration = Duration::from_secs(1);
+const OBSTACLE_SCORE: f32 = 0.4;
+const OBSTACLE_IOU: f64 = 0.5;
+const MAX_OBSTACLES: usize = 16;
+/// A side's colour changes only after this many agreeing results.
+const COLOR_RESULTS: u8 = 3;
+
+/// Lane map classes: 1 white solid, 2 white dashed, 3 yellow solid,
+/// 4 yellow dashed, 5 blue solid, 6 blue dashed, 7 crosswalk, 8 stop line.
+const CROSSWALK: u8 = 7;
+const STOP_LINE: u8 = 8;
+
+/// The model's input: the road camera's centre 16:9 at 960x540, RGB bytes
+/// / 255 (so jetlinkd sends it as uint8), 4 zero rows below.
+pub fn tensor(frame: &Frame<'_>) -> Result<Tensor, super::Error> {
+    let rgb = frame.rgb_planes_16x9(WIDTH, HEIGHT)?;
+    let mut values = vec![0.0f32; 3 * ROWS * WIDTH];
+    for channel in 0..3 {
+        let source = &rgb[channel * WIDTH * HEIGHT..(channel + 1) * WIDTH * HEIGHT];
+        let target = &mut values[channel * ROWS * WIDTH..][..WIDTH * HEIGHT];
+        for (value, &byte) in target.iter_mut().zip(source) {
+            *value = f32::from(byte) / 255.0;
+        }
+    }
+    Ok(Tensor::from_parts(
+        vec![1, 3, ROWS as i32, WIDTH as i32],
+        values,
+    )?)
+}
+
+/// One side's boundary: the first marking met going out from the image
+/// centre in each road row, the class most rows agree on.
+fn side(map: &[u8], left: bool) -> (i8, i8, f64) {
+    const FIRST: usize = 62;
+    const LAST: usize = 104;
+    const REACH: usize = 80;
+    const MIN_ROWS: usize = 6;
+    let centre = MAP_W / 2;
+    let mut votes = [0usize; 7];
+    for row in FIRST..LAST {
+        let line = &map[row * MAP_W..(row + 1) * MAP_W];
+        let hit = (1..REACH).find_map(|step| {
+            let x = if left {
+                centre.checked_sub(step)?
+            } else {
+                Some(centre + step).filter(|&x| x < MAP_W)?
+            };
+            Some(line[x]).filter(|class| (1..=6).contains(class))
+        });
+        if let Some(class) = hit {
+            votes[usize::from(class)] += 1;
+        }
+    }
+    let (class, &count) = votes
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, &count)| count)
+        .unwrap_or((0, &0));
+    if count < MIN_ROWS {
+        return (-1, 0, 0.0);
+    }
+    let class = class as i8;
+    // Odd classes are solid (OEM type 1), even dashed (0).
+    let kind = class % 2;
+    let colour = (class + 1) / 2;
+    (kind, colour, count as f64 / (LAST - FIRST) as f64)
+}
+
+/// Rows of `class` across the lane ahead (the centre 80 columns), as the
+/// mean image row in 960x540, when at least `min_pixels` of it are there.
+fn band(map: &[u8], class: u8, row_min_pixels: usize) -> Option<f64> {
+    let (mut rows, mut sum) = (0usize, 0usize);
+    for row in 30..MAP_ROWS {
+        let line = &map[row * MAP_W + 56..row * MAP_W + 136];
+        if line.iter().filter(|&&c| c == class).count() >= row_min_pixels {
+            rows += 1;
+            sum += row;
+        }
+    }
+    (rows > 0).then(|| (sum as f64 / rows as f64 + 0.5) * HEIGHT as f64 / MAP_ROWS as f64)
+}
+
+fn iou(a: &[f64; 4], b: &[f64; 4]) -> f64 {
+    let w = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+    let h = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+    let union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - w * h;
+    if union > 0.0 {
+        w * h / union
+    } else {
+        0.0
+    }
+}
+
+/// Rows of [x0, y0, x1, y1, score, class], best first: per-class NMS.
+fn obstacles(rows: &[f32]) -> Vec<Obstacle> {
+    let mut kept: Vec<Obstacle> = Vec::new();
+    for row in rows.chunks_exact(6) {
+        let score = row[4];
+        if !(score >= OBSTACLE_SCORE) || kept.len() >= MAX_OBSTACLES {
+            continue;
+        }
+        let class = row[5].round();
+        if !(1.0..=10.0).contains(&class) {
+            continue;
+        }
+        let candidate = Obstacle {
+            class: class as u8,
+            score: (f64::from(score) * 1000.0).round() / 1000.0,
+            bbox: [row[0], row[1], row[2], row[3]].map(|v| f64::from(v).round()),
+        };
+        if kept
+            .iter()
+            .all(|o| o.class != candidate.class || iou(&o.bbox, &candidate.bbox) < OBSTACLE_IOU)
+        {
+            kept.push(candidate);
+        }
+    }
+    kept
+}
+
+pub fn decode(outputs: &[Tensor]) -> Result<(ResultData, Recognition), String> {
+    let lane = outputs
+        .iter()
+        .find(|t| t.view().shape() == [1, MAP_H as i32, MAP_W as i32])
+        .ok_or("no lane map in the reply")?;
+    let det = outputs
+        .iter()
+        .find(|t| t.view().shape() == [1, DET_ROWS as i32, 6])
+        .ok_or("no obstacles in the reply")?;
+    let map: Vec<u8> = lane
+        .view()
+        .values()
+        .iter()
+        .map(|&v| {
+            if (0.0..=8.0).contains(&v) {
+                v.round() as u8
+            } else {
+                0
+            }
+        })
+        .collect();
+    let (left_line, left_color, left_conf) = side(&map, true);
+    let (right_line, right_color, right_conf) = side(&map, false);
+    let stop = band(&map, STOP_LINE, 12);
+    let crosswalk = band(&map, CROSSWALK, 20);
+    let lane = ResultData {
+        left_line,
+        right_line,
+        left_color,
+        right_color,
+        left_conf: (left_conf * 1000.0).round() / 1000.0,
+        right_conf: (right_conf * 1000.0).round() / 1000.0,
+        valid: true,
+        error: String::new(),
+        candidates_count: 0,
+    };
+    let recognition = Recognition {
+        stop_line: stop.is_some(),
+        stop_line_y: stop.unwrap_or(-1.0),
+        crosswalk: crosswalk.is_some(),
+        crosswalk_y: crosswalk.unwrap_or(-1.0),
+        obstacles: obstacles(det.view().values()),
+        ..Recognition::default()
+    };
+    Ok((lane, recognition))
+}
+
+/// A side's colour holds until a new one is seen `COLOR_RESULTS` times in a
+/// row; a side with no marking keeps no colour.
+#[derive(Debug, Default, Clone, Copy)]
+struct Colour {
+    shown: i8,
+    candidate: i8,
+    count: u8,
+}
+
+impl Colour {
+    fn update(&mut self, line: i8, colour: i8) -> i8 {
+        if line < 0 {
+            *self = Self::default();
+            return 0;
+        }
+        if colour == self.shown {
+            self.count = 0;
+        } else if colour == self.candidate {
+            self.count += 1;
+            if self.count >= COLOR_RESULTS {
+                self.shown = colour;
+                self.count = 0;
+            }
+        } else {
+            self.candidate = colour;
+            self.count = 1;
+        }
+        self.shown
+    }
+}
+
+pub struct Recognizer {
+    path: PathBuf,
+    remote: Remote,
+    retry_at: Option<Instant>,
+    colours: [Colour; 2],
+    pub frames: u64,
+}
+
+impl Recognizer {
+    /// `None` when the bundle is not installed.
+    pub fn find(lane_model: &Path) -> Option<Self> {
+        let path = lane_model.parent()?.join(FILE);
+        path.is_file().then(|| Self {
+            path,
+            remote: Remote::default(),
+            retry_at: None,
+            colours: [Colour::default(); 2],
+            frames: 0,
+        })
+    }
+
+    /// Whether to send this frame: not while backing off from a refusal.
+    pub fn due(&self) -> bool {
+        self.retry_at.is_none_or(|at| Instant::now() >= at)
+    }
+
+    pub fn run(&mut self, frame: &Frame<'_>) -> Result<(ResultData, Recognition), String> {
+        let started = Instant::now();
+        let result = (|| {
+            let input = tensor(frame).map_err(|e| e.to_string())?;
+            let names = ["lane".to_owned(), "det".to_owned()];
+            let outputs =
+                self.remote
+                    .run_with_timeout(&self.path, input.view(), &names, TIMEOUT)?;
+            decode(&outputs)
+        })();
+        match result {
+            Ok((mut lane, mut recognition)) => {
+                self.retry_at = None;
+                self.frames += 1;
+                lane.left_color = self.colours[0].update(lane.left_line, lane.left_color);
+                lane.right_color = self.colours[1].update(lane.right_line, lane.right_color);
+                recognition.run_ms = (started.elapsed().as_secs_f64() * 10000.0).round() / 10.0;
+                recognition.device = self.remote.device().unwrap_or_default().to_owned();
+                Ok((lane, recognition))
+            }
+            Err(error) => {
+                self.retry_at = Some(Instant::now() + RETRY);
+                Err(error)
+            }
+        }
+    }
+
+    pub fn status(&self) -> serde_json::Value {
+        let mut status = self.remote.status();
+        status["model"] = serde_json::json!(self.path.to_string_lossy());
+        status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map_with(paint: impl Fn(usize, usize) -> u8) -> Vec<f32> {
+        (0..MAP_H * MAP_W)
+            .map(|i| f32::from(paint(i / MAP_W, i % MAP_W)))
+            .collect()
+    }
+
+    fn outputs(map: Vec<f32>, det: Vec<f32>) -> Vec<Tensor> {
+        let mut rows = det;
+        rows.resize(DET_ROWS * 6, 0.0);
+        vec![
+            Tensor::from_parts(vec![1, MAP_H as i32, MAP_W as i32], map).unwrap(),
+            Tensor::from_parts(vec![1, DET_ROWS as i32, 6], rows).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn yellow_solid_left_and_white_dashed_right_become_oem_codes() {
+        // Left boundary at x 60 (yellow solid), a farther white line at 20
+        // that must not win; right boundary at x 140 (white dashed).
+        let map = map_with(|row, x| match (row, x) {
+            (40..=106, 60) => 3,
+            (40..=106, 20) => 1,
+            (40..=106, 140) => 2,
+            _ => 0,
+        });
+        let (lane, recognition) = decode(&outputs(map, vec![])).unwrap();
+        assert_eq!((lane.left_line, lane.left_color), (1, 2));
+        assert_eq!((lane.right_line, lane.right_color), (0, 1));
+        assert!(lane.left_conf > 0.9 && lane.valid);
+        assert!(!recognition.stop_line && !recognition.crosswalk);
+        assert!(recognition.obstacles.is_empty());
+    }
+
+    #[test]
+    fn missing_side_is_unknown_and_stop_line_row_is_in_image_pixels() {
+        let map = map_with(|row, x| match (row, x) {
+            (90, 40..=150) => 8,
+            (40..=106, 140) => 1,
+            _ => 0,
+        });
+        let (lane, recognition) = decode(&outputs(map, vec![])).unwrap();
+        assert_eq!(lane.left_line, -1);
+        assert_eq!(lane.left_color, 0);
+        assert_eq!((lane.right_line, lane.right_color), (1, 1));
+        assert!(recognition.stop_line);
+        assert!((recognition.stop_line_y - 452.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn obstacles_keep_the_best_box_per_class_overlap_and_drop_low_scores() {
+        let det = vec![
+            100., 100., 200., 300., 0.9, 2., // person
+            105., 102., 198., 305., 0.8, 2., // same person again
+            105., 102., 198., 305., 0.7, 5., // a cone at the same place
+            400., 300., 420., 330., 0.3, 5., // too unsure
+        ];
+        let map = map_with(|_, _| 0);
+        let (_, recognition) = decode(&outputs(map, det)).unwrap();
+        let classes: Vec<_> = recognition.obstacles.iter().map(|o| o.class).collect();
+        assert_eq!(classes, [2, 5]);
+        assert_eq!(recognition.obstacles[0].bbox, [100., 100., 200., 300.]);
+    }
+
+    #[test]
+    fn colour_changes_after_three_agreeing_results() {
+        let mut colour = Colour::default();
+        assert_eq!(colour.update(1, 1), 0);
+        assert_eq!(colour.update(1, 1), 0);
+        assert_eq!(colour.update(1, 1), 1);
+        assert_eq!(colour.update(1, 2), 1);
+        assert_eq!(colour.update(1, 2), 1);
+        assert_eq!(colour.update(1, 1), 1, "a flicker restarts the count");
+        assert_eq!(colour.update(-1, 0), 0, "no marking, no colour");
+    }
+
+    #[test]
+    fn input_is_bytes_over_255_with_zero_padding_rows() {
+        let (w, h) = (1928usize, 1208usize);
+        let mut data = vec![128u8; w * h * 3 / 2];
+        data[..w * h].fill(200);
+        let frame = Frame::new(
+            &data,
+            crate::nv12::Layout {
+                width: w,
+                height: h,
+                stride: w,
+                uv_offset: w * h,
+            },
+        )
+        .unwrap();
+        let input = tensor(&frame).unwrap();
+        let view = input.view();
+        assert_eq!(view.shape(), [1, 3, ROWS as i32, WIDTH as i32]);
+        let values = view.values();
+        assert_eq!(values[0], 200.0 / 255.0);
+        assert_eq!(values[ROWS * WIDTH - 1], 0.0);
+        assert_eq!(values[2 * ROWS * WIDTH + 5], 200.0 / 255.0);
+    }
+}
