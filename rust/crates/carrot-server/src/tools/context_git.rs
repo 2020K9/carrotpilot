@@ -83,7 +83,7 @@ impl Context {
 
 impl Context {
     pub async fn native_fetch(&self) -> Result<Completed, Failure> {
-        self.git(&["fetch", "origin", "--prune"], 300, true).await
+        self.git(&["fetch", "origin", "--prune"], 900, true).await
     }
     pub async fn stage_update(
         &self,

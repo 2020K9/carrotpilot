@@ -25,7 +25,7 @@ pub(super) async fn checkout(context: &Context, body: &Value) -> Result<Reply, F
             return context.result(configured, None);
         }
         let fetched = context
-            .git(&["fetch", "--prune", "--", remote], 300, true)
+            .git(&["fetch", "--prune", "--", remote], 900, true)
             .await?;
         if fetched.code != 0 {
             return context.result(fetched, None);

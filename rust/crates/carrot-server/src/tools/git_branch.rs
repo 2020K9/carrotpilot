@@ -12,7 +12,7 @@ pub(super) async fn list(context: &Context) -> Result<Reply, Failure> {
     // whole list failed: tags are skipped, and a slow or failed fetch still
     // lists the refs already fetched.
     let fetch = match context
-        .git(&["fetch", "--all", "--prune", "--no-tags"], 180, true)
+        .git(&["fetch", "--all", "--prune", "--no-tags"], 900, true)
         .await
     {
         Ok(fetch) if fetch.code == 0 => fetch,
