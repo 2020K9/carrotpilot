@@ -510,6 +510,32 @@ mod tests {
     }
 
     #[test]
+    fn the_nearest_stop_line_wins_over_the_far_one() {
+        // Far line across the intersection at rows 40-42, near one at 90-91
+        // with a missing row at 92 and more of it at 93.
+        let map = map_with(|row, x| match (row, x) {
+            (40..=42 | 90 | 91 | 93, 40..=150) => 8,
+            _ => 0,
+        });
+        let (_, recognition) = decode(&outputs(map, vec![])).unwrap();
+        let expected = (274.0 / 3.0 + 0.5) * 5.0;
+        assert!((recognition.stop_line_y - expected).abs() < 0.01);
+    }
+
+    #[test]
+    fn solid_shows_at_once_and_dashed_after_three_results() {
+        let mut kind = Kind::default();
+        assert_eq!(kind.update(0), 0);
+        assert_eq!(kind.update(1), 1);
+        assert_eq!(kind.update(0), 1);
+        assert_eq!(kind.update(-1), -1);
+        assert_eq!(kind.update(0), 1);
+        assert_eq!(kind.update(0), 0);
+        assert_eq!(kind.update(0), 0);
+        assert_eq!(kind.update(1), 1);
+    }
+
+    #[test]
     fn colour_changes_after_three_agreeing_results() {
         let mut colour = Colour::default();
         assert_eq!(colour.update(1, 1), 0);
