@@ -42,7 +42,7 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
     let (name, url) = match key.as_str() {
         "default" => return Ok(None),
         "n16" => ("N16 Nav", "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx"),
-        "n16-kr-v8" => ("N16 KR v8", ""),
+        "n16-kr-v8" => ("N16 KR v8", "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx"),
         _ => return Err(Error::Contract("unknown Orin model preference")),
     };
     let mut spec = ModelSpec::parse(include_bytes!("../data/n16.json"))?;
@@ -56,4 +56,23 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
         at: 1.,
         spec,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn kr_v8_resolves_to_its_github_release_asset() {
+        let cache = tempfile::tempdir().unwrap();
+        save(cache.path(), "n16-kr-v8").unwrap();
+        let pick = resolve(cache.path()).unwrap().unwrap();
+        assert_eq!(pick.model, "n16-kr-v8");
+        assert_eq!(pick.name, "N16 KR v8");
+        assert_eq!(
+            pick.url,
+            "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx"
+        );
+        assert_eq!(pick.spec.sha256, KR_V8_SHA);
+        assert!(supports_v2(&pick.spec));
+    }
 }
