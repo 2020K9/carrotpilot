@@ -97,15 +97,27 @@ fn side(map: &[u8], left: bool) -> (i8, i8, f64) {
     (kind, colour, count as f64 / (LAST - FIRST) as f64)
 }
 
-/// Rows of `class` across the lane ahead (the centre 80 columns), as the
-/// mean image row in 960x540, when at least `min_pixels` of it are there.
+/// The nearest band of `class` across the lane ahead (the centre 80
+/// columns): rows with at least `row_min_pixels` of it, the lowest run of
+/// them (one missing row still joins), as its mean image row in 960x540.
+/// Averaging every row let the far line across an intersection pull the stop
+/// line 10-25 m away once the near one was close (NAS drives, 2026-12-05).
 fn band(map: &[u8], class: u8, row_min_pixels: usize) -> Option<f64> {
-    let (mut rows, mut sum) = (0usize, 0usize);
-    for row in 30..MAP_ROWS {
+    let hit = |row: usize| {
         let line = &map[row * MAP_W + 56..row * MAP_W + 136];
-        if line.iter().filter(|&&c| c == class).count() >= row_min_pixels {
+        line.iter().filter(|&&c| c == class).count() >= row_min_pixels
+    };
+    let (mut rows, mut sum, mut gap) = (0usize, 0usize, 0usize);
+    for row in (30..MAP_ROWS).rev() {
+        if hit(row) {
             rows += 1;
             sum += row;
+            gap = 0;
+        } else if rows > 0 {
+            gap += 1;
+            if gap > 1 {
+                break;
+            }
         }
     }
     (rows > 0).then(|| (sum as f64 / rows as f64 + 0.5) * HEIGHT as f64 / MAP_ROWS as f64)
@@ -196,6 +208,41 @@ pub fn decode(outputs: &[Tensor]) -> Result<(ResultData, Recognition), String> {
     Ok((lane, recognition))
 }
 
+/// A side's line type: solid (1) shows at once, dashed (0) only after
+/// `COLOR_RESULTS` dashed results in a row, so a solid line that flickers to
+/// dashed (14-26 % of 0.5 s steps on NAS drives) does not open a lane change
+/// for a moment. A result with no marking (-1) passes through and keeps the
+/// count.
+#[derive(Debug, Default, Clone, Copy)]
+struct Kind {
+    solid: bool,
+    dashed: u8,
+}
+
+impl Kind {
+    fn update(&mut self, line: i8) -> i8 {
+        match line {
+            1 => {
+                *self = Self {
+                    solid: true,
+                    dashed: 0,
+                };
+                1
+            }
+            0 if self.solid => {
+                self.dashed += 1;
+                if self.dashed >= COLOR_RESULTS {
+                    *self = Self::default();
+                    0
+                } else {
+                    1
+                }
+            }
+            other => other,
+        }
+    }
+}
+
 /// A side's colour holds until a new one is seen `COLOR_RESULTS` times in a
 /// row; a side with no marking keeps no colour.
 #[derive(Debug, Default, Clone, Copy)]
@@ -232,6 +279,7 @@ pub struct Recognizer {
     remote: Remote,
     retry_at: Option<Instant>,
     colours: [Colour; 2],
+    kinds: [Kind; 2],
     pub frames: u64,
 }
 
@@ -244,6 +292,7 @@ impl Recognizer {
             remote: Remote::default(),
             retry_at: None,
             colours: [Colour::default(); 2],
+            kinds: [Kind::default(); 2],
             frames: 0,
         })
     }
@@ -269,6 +318,8 @@ impl Recognizer {
                 self.frames += 1;
                 lane.left_color = self.colours[0].update(lane.left_line, lane.left_color);
                 lane.right_color = self.colours[1].update(lane.right_line, lane.right_color);
+                lane.left_line = self.kinds[0].update(lane.left_line);
+                lane.right_line = self.kinds[1].update(lane.right_line);
                 recognition.run_ms = (started.elapsed().as_secs_f64() * 10000.0).round() / 10.0;
                 recognition.device = self.remote.device().unwrap_or_default().to_owned();
                 Ok((lane, recognition))
@@ -352,6 +403,32 @@ mod tests {
         let classes: Vec<_> = recognition.obstacles.iter().map(|o| o.class).collect();
         assert_eq!(classes, [2, 5]);
         assert_eq!(recognition.obstacles[0].bbox, [100., 100., 200., 300.]);
+    }
+
+    #[test]
+    fn the_nearest_stop_line_wins_over_the_far_one() {
+        // Far line across the intersection at rows 40-42, near one at 90-91
+        // with a missing row at 92 and more of it at 93.
+        let map = map_with(|row, x| match (row, x) {
+            (40..=42 | 90 | 91 | 93, 40..=150) => 8,
+            _ => 0,
+        });
+        let (_, recognition) = decode(&outputs(map, vec![])).unwrap();
+        let expected = (274.0 / 3.0 + 0.5) * 5.0;
+        assert!((recognition.stop_line_y - expected).abs() < 0.01);
+    }
+
+    #[test]
+    fn solid_shows_at_once_and_dashed_after_three_results() {
+        let mut kind = Kind::default();
+        assert_eq!(kind.update(0), 0);
+        assert_eq!(kind.update(1), 1);
+        assert_eq!(kind.update(0), 1);
+        assert_eq!(kind.update(-1), -1);
+        assert_eq!(kind.update(0), 1);
+        assert_eq!(kind.update(0), 0);
+        assert_eq!(kind.update(0), 0);
+        assert_eq!(kind.update(1), 1);
     }
 
     #[test]
