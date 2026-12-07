@@ -10,44 +10,7 @@ import types
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'openpilot/selfdrive/carrot/cluster'))
-from hud_protocol import read_snapshot, SERVICES, SNAPSHOT_SCHEMA, SNAPSHOT_STATE
-from hud_protocol import EVENT_LIMITS, EVENT_LIMIT, PARAM_LIMITS, PARAM_LIMIT
-
-# K9HudNavdy 2 startup marks, Jetson monotonic (same clock as the server marks): first / last NEW valid carState
-# (a snapshot arriving is not enough), first USB send call that returned (not the panel showing it). Display only.
-MARKS = {}
-# Items this Jetson refused or the comma did not send (name -> reason). A refused item keeps its last good value;
-# it never takes the other items or the whole HUD down. Written to the HUD status file and logged on change.
-REJECTED = {}
-_logged = {}
-# Live navigation link for the map-lost screen (hud_health.link_losses): carrotNavi alive, valid and connected
-# in the last snapshot. A lost or malformed snapshot clears it.
-LINK = {'navi': False}
-
-
-def note_item(name, reason):
-  if reason is None:
-    REJECTED.pop(name, None)
-    _logged.pop(name, None)
-    return
-  REJECTED[name] = reason
-  if _logged.get(name) != reason:
-    _logged[name] = reason
-    print(f'HUD snapshot item {name} not applied: {reason}', file=sys.stderr, flush=True)
-
-
-def snapshot_status(now=None):
-  """Last good snapshot age, schema, size, last read error and refused items (for the status file / telemetry)."""
-  now = time.monotonic() if now is None else now
-  received = SNAPSHOT_STATE.get('received')
-  age = now - received if received is not None else None
-  return {'ok': age is not None and 0 <= age < 1. and SNAPSHOT_STATE.get('schema') == SNAPSHOT_SCHEMA,
-          'age_s': round(age, 3) if age is not None else None, 'schema': SNAPSHOT_STATE.get('schema'),
-          'bytes': SNAPSHOT_STATE.get('bytes', 0), 'error': SNAPSHOT_STATE.get('error'), 'rejected': dict(REJECTED)}
-
-
-# Jetson HUD: 10 FPS (K9HudNavdy 3 3D board and its FPS restart removed 11/21)
-K9_FPS_BASE = 10
+from hud_protocol import read_snapshot, SERVICES
 
 
 def require_usb_display(scan, expected):
@@ -84,37 +47,10 @@ class DisplayParams:
       # settings until a fresh C4 snapshot explicitly changes them; SubMaster
       # still invalidates all vehicle data immediately on snapshot loss.
       if record is not None:
-        self.values = self.merge(self.values, record[1])
+        self.values = record[1]['params']
       self.next_read = now + .1
     value = self.values.get(key)
     return base64.b64decode(value) if value is not None else None
-
-  @staticmethod
-  def merge(old, value):
-    """New Params; a Param the comma dropped or that is malformed/oversized keeps its previous value."""
-    params = value.get('params') if isinstance(value, dict) else None
-    if not isinstance(params, dict):
-      note_item('params', 'missing')
-      return old
-    note_item('params', None)
-    values = {}
-    for key, item in params.items():
-      limit = PARAM_LIMITS.get(key, PARAM_LIMIT)
-      if not isinstance(item, str) or len(item) > limit:
-        note_item(f'params.{key}', f'{len(item)} B > {limit} B' if isinstance(item, str) else 'not text')
-        item = old.get(key)
-      else:
-        note_item(f'params.{key}', None)
-      if item is not None:
-        values[key] = item
-    dropped = value.get('dropped')
-    for name, reason in (dropped.items() if isinstance(dropped, dict) else ()):
-      if isinstance(name, str) and name.startswith('params.'):
-        key = name[len('params.'):]
-        note_item(name, f'comma: {reason}')
-        if key not in values and key in old:
-          values[key] = old[key]
-    return values
 
   def get_bool(self, key, *args, **kwargs):
     return self.get(key) in (b'1', b'True')
@@ -123,14 +59,6 @@ class DisplayParams:
     snapshot = read_snapshot()
     label = snapshot[1].get('external_compute_label', '') if snapshot else ''
     return label if label in ('jetSON', 'MAC', 'Jetlink') else ''
-
-  def jetlink_roundtrip_ms(self):
-    snapshot = read_snapshot()   # comma clock value carried as is; never mixed with Jetson times
-    return snapshot[1].get('jetlink_roundtrip_ms') if snapshot else None
-
-  def jetlink_nav_model_active(self):
-    snapshot = read_snapshot()   # 12/02 NOO badge: the comma's own judgement, False without a snapshot
-    return snapshot[1].get('jetlink_nav_model_active') is True if snapshot else False
 
   def get_int(self, key, *args, **kwargs):
     try:
@@ -174,70 +102,32 @@ class RemoteSubMaster:
     if snapshot is None:
       self.valid = dict.fromkeys(self.services, False)
       self.alive = dict.fromkeys(self.services, False)
-      LINK['navi'] = False
       return
     received, value = snapshot
     if received == self.last_received:
       return
     self.last_received = received
-    SNAPSHOT_STATE['schema'] = value.get('schema')
-    try:
-      shift = received - float(value['sent'])
-      valid, alive, recv, monos, events = (value[k] for k in ('valid', 'alive', 'received', 'mono', 'events'))
-      if not all(isinstance(x, dict) for x in (valid, alive, recv, monos, events)):
-        raise TypeError('snapshot tables')
-    except (KeyError, TypeError, ValueError) as exc:
-      # A malformed snapshot is one lost update, not a HUD stop: last values stay, marked not alive.
-      note_item('snapshot', f'{type(exc).__name__}: {exc}'[:120])
-      self.valid = dict.fromkeys(self.services, False)
-      self.alive = dict.fromkeys(self.services, False)
-      LINK['navi'] = False
-      return
-    note_item('snapshot', None)
-    dropped = value.get('dropped') if isinstance(value.get('dropped'), dict) else {}
+    shift = received - value['sent']
     for name in self.services:
       if name not in SERVICES:
         continue
-      if f'events.{name}' in dropped:
-        note_item(f'events.{name}', f"comma: {dropped[f'events.{name}']}")
-      try:
-        mono = int(monos.get(name, 0))
-        self.valid[name] = bool(valid.get(name, False))
-        self.alive[name] = bool(alive.get(name, False))
-        self.recv_time[name] = float(recv.get(name, 0.)) + shift
-        self.logMonoTime[name] = int(mono + shift * 1e9)
-        if mono == self.generations.get(name) or name not in events:
-          continue
-        item = events[name]
-        limit = EVENT_LIMITS.get(name, EVENT_LIMIT)
-        if not isinstance(item, str) or len(item) > limit:
-          raise ValueError(f'{len(item)} B > {limit} B' if isinstance(item, str) else 'not text')
-        raw = base64.b64decode(item)
-        with self.log.Event.from_bytes(raw) as reader:
-          if reader.which() != name:
-            raise ValueError('display service identity mismatch')
-          data = reader.as_builder()
-      except Exception as exc:
-        note_item(f'events.{name}', f'{type(exc).__name__}: {exc}'[:120])
+      self.valid[name] = bool(value['valid'].get(name, False))
+      self.alive[name] = bool(value['alive'].get(name, False))
+      self.recv_time[name] = value['received'].get(name, 0.) + shift
+      mono = value['mono'].get(name, 0)
+      self.logMonoTime[name] = int(mono + shift * 1e9)
+      if mono == self.generations.get(name) or name not in value['events']:
         continue
-      if f'events.{name}' not in dropped:
-        note_item(f'events.{name}', None)
-      self.data[name] = data
+      raw = base64.b64decode(value['events'][name])
+      with self.log.Event.from_bytes(raw) as reader:
+        if reader.which() != name:
+          raise ValueError('display service identity mismatch')
+        self.data[name] = reader.as_builder()
       self.generations[name] = mono
       self.updated[name] = True
-      if name == 'carState' and self.valid[name]:
-        MARKS['car_last'] = received   # a new carState (new logMonoTime), valid
-        MARKS.setdefault('car', received)
-    if 'carrotNavi' in self.services:
-      try:
-        navi_connected = bool(self.data['carrotNavi'].carrotNavi.connected)
-      except Exception:
-        navi_connected = False
-      LINK['navi'] = bool(self.valid.get('carrotNavi') and self.alive.get('carrotNavi') and navi_connected)
 
 
 def main():
-  MARKS.setdefault('hud_start', time.monotonic())
   if '--help' not in sys.argv:
     from boot_update import wait_for_runtime
     wait_for_runtime()
@@ -308,8 +198,6 @@ def main():
   import main as cluster
   from hud_health import HealthRenderer
   cluster.ClusterUiRenderer = HealthRenderer
-  HealthRenderer.startup_marks = MARKS
-  HealthRenderer.link_state = LINK
   if '--help' not in sys.argv:
     scan = cluster.find_supported_usb_product
     wait_for_usb_display(scan, cluster.product_id_for_hud_mode(1))
@@ -322,17 +210,7 @@ def main():
 
     def send_h264_chunk(self, *args, **kwargs):
       result = super().send_h264_chunk(*args, **kwargs)
-      self._record_send_status()
-      return result
-
-    def send_jpeg(self, *args, **kwargs):
-      result = super().send_jpeg(*args, **kwargs)
-      self._record_send_status()
-      return result
-
-    def _record_send_status(self):
       now = time.monotonic()
-      MARKS.setdefault('frame', now)
       if now >= self.next_status:
         path = Path('/dev/shm/carrot-jetlink-hud-status.json')
         tmp = path.with_suffix('.tmp')
@@ -342,19 +220,20 @@ def main():
         signal_color, signal_held, signal_online = remote_signals.status()
         display_metrics['signal_display'] = dict(enabled=remote_signals.enabled, color=signal_color,
                                                 held=signal_held, online=signal_online)
-        tmp.write_text(json.dumps({'updated': now, **display_metrics, 'snapshot': snapshot_status(now),
+        tmp.write_text(json.dumps({'updated': now, **display_metrics,
                                   'vehicle_network_address': VehicleNetworkAddress().address(),
                                   'vehicle_cpu': stats.cpu_core_percents,
                                   'vehicle_memory_percent': stats.memory_used_percent}))
         os.replace(tmp, path)
         self.next_status = now + 1
+      return result
   cluster.TuringUsbDisplay = Display
   # Jetson has no video encoder block. Keep inference CPU/GPU headroom and
   # use the existing software encoder at the normal 10 FPS cluster rate.
   # Bound conversion/encoding concurrency; an explicit trailing CLI value of
   # zero restores FFmpeg's automatic thread pools for comparisons.
-  sys.argv = [__file__, '--input', 'live', '--output', 'usb', '--fps', str(K9_FPS_BASE),
-              '--usb-codec', 'jpeg', '--usb-h264-backend', 'ffmpeg',
+  sys.argv = [__file__, '--input', 'live', '--output', 'usb', '--fps', '10',
+              '--usb-codec', 'h264', '--usb-h264-backend', 'ffmpeg',
               '--usb-h264-ffmpeg-encoder', 'libx264', '--usb-h264-ffmpeg-threads', '1',
               '--cluster-hud-mode', '1', *sys.argv[1:]]
   if '--help' in sys.argv:

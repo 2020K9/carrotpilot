@@ -25,7 +25,6 @@ from cluster_config import (
     BLUE_SOFT,
     CLUSTER_CAMERA_VIEW_MODE_ROAD_CAMERA,
     DEFAULT_LANE_WIDTH_M,
-    GREEN,
     MAX_ACCEL_MPS2,
     MAX_SPEED_KPH,
     MAX_STEERING_ANGLE_DEG,
@@ -111,16 +110,6 @@ RADAR_POINT_STALE_S = 0.25
 CORNER_DETECTION_STALE_S = 0.8
 RADAR_MIN_LONGITUDINAL_M = 0.0
 RADAR_FRONT_MAX_LONGITUDINAL_M = 180.0
-# Side cars (radarState leadLeft/leadRight, 11/23 "어떤 모델이든 옆차도 보이게"): drawn like any other car.
-# Moving objects only while driving (a guardrail / parked car / sign reads ~0 km/h), the next lane only.
-SIDE_LEAD_LABELS = (("SL", "leadLeft"), ("SR", "leadRight"))
-SIDE_LEAD_MIN_M = 3.0
-SIDE_LEAD_MAX_M = 80.0
-SIDE_LEAD_MIN_LANE_OFFSET = 0.55   # |lateral - ego lane centre| in lane widths (fallback from liveTracks)
-SIDE_LEAD_MAX_LANE_OFFSET = 1.60
-SIDE_LEAD_SAME_AS_LEAD_DF_M = 3.0
-SIDE_LEAD_QUEUE_MAX_M = 25.0       # a standing side car is drawn only while the ego car stands/creeps too
-SIDE_LEAD_SAME_AS_LEAD_DL_M = 1.2
 CORNER_RADAR_REAR_MIN_LONGITUDINAL_M = -180.0
 CCNC_CORNER_RADAR_ADDRESS = 0x162
 ADRV_CORNER_RADAR_ADDRESS = 0x1EA
@@ -564,7 +553,6 @@ class RouteReplayFrame:
     brake_press_prob: float = 0.0
     disengage_risk: float = 0.0
     hard_brake_predicted: bool = False
-    brake_lights: bool = False
     lane_change_available_left: bool | None = None
     lane_change_available_right: bool | None = None
     lane_change_prob: float = 0.0
@@ -579,10 +567,6 @@ class RouteReplayFrame:
     model_execution_time_ms: float | None = None
     vision_speed_mps: float | None = None
     vision_yaw_rate_rps: float | None = None
-    left_lane_confidence_dip: bool = False
-    right_lane_confidence_dip: bool = False
-    left_road_edge_gate_dip: bool = False
-    right_road_edge_gate_dip: bool = False
     vision_speed_std_mps: float | None = None
     vision_yaw_rate_std_rps: float | None = None
     camera_device_type: str | None = None
@@ -619,7 +603,6 @@ class RouteReplayFrame:
     memory_used_percent: float | None = None
     disk_used_percent: float | None = None
     alert: ClusterAlert | None = None
-    car_fingerprint: str = ""
 
 
 @dataclass
@@ -1520,12 +1503,6 @@ class RouteLogParser:
         self.right_road_edge_y_m: float | None = None
         self.left_lane_prob = 1.0
         self.right_lane_prob = 1.0
-        # Latest modelV2 inner lane lines were complete, finite and not crossed.
-        # Only gates the default HUD's presentation-only confidence-dip hold.
-        self.inner_lane_geometry_current = False
-        # Latest modelV2 carried both road edges with finite, drawable points.
-        # Only gates the default HUD's presentation-only road-edge short hold.
-        self.road_edge_geometry_current = False
         self.outer_left_lane_prob = 0.0
         self.outer_right_lane_prob = 0.0
         self.left_road_edge_confidence = 0.0
@@ -1631,7 +1608,6 @@ class RouteLogParser:
         self.adrv_lane_changing_t = -999.0
         self.corner_radar_supported = False
         self.car_brand = ""
-        self.car_fingerprint = ""
         self.corner_radar_tracks_seen = False
         self.raw_corner_tracker = StableCornerObjectTracker()
         self.raw_corner_objects: dict[tuple[str, int], RawCornerObject] = {}
@@ -1640,8 +1616,6 @@ class RouteLogParser:
         self.live_track_radar_t = -999.0
         self.radar_detections: tuple[DetectedVehicle, ...] = ()
         self.radar_detection_t = -999.0
-        self.radar_side_detections: tuple[DetectedVehicle, ...] = ()
-        self.radar_side_in_state = False
         self.current_speed_kph = 0.0
         self.v_ego_cluster_seen = False
 
@@ -1787,7 +1761,6 @@ class RouteLogParser:
         )
 
         return RouteReplayFrame(
-            car_fingerprint=self.car_fingerprint,
             t=event_t,
             speed_kph=speed_kph,
             accel_mps2=accel_mps2,
@@ -1813,10 +1786,6 @@ class RouteLogParser:
             right_lane_visible=lane_values["right_visible"],
             extra_left_lane_visible=lane_values["extra_left_visible"],
             extra_right_lane_visible=lane_values["extra_right_visible"],
-            left_lane_confidence_dip=lane_values["left_confidence_dip"],
-            right_lane_confidence_dip=lane_values["right_confidence_dip"],
-            left_road_edge_gate_dip=lane_values["left_road_edge_gate_dip"],
-            right_road_edge_gate_dip=lane_values["right_road_edge_gate_dip"],
             left_road_edge_offset=lane_values["left_road_edge_offset"],
             right_road_edge_offset=lane_values["right_road_edge_offset"],
             left_lane_style=self.left_lane_style,
@@ -1838,7 +1807,6 @@ class RouteLogParser:
             lane_change_continuation=lane_change_continuation,
             throttle=clamp(safe_float(car_state, "gas", 0.0), 0.0, 1.0),
             brake=clamp(safe_float(car_state, "brake", 0.0), 0.0, 1.0),
-            brake_lights=bool(safe_get(car_state, "brakeLights", False)),
             detected_vehicles=detected_vehicles,
             radar_points=radar_points,
             corner_radar_supported=self.corner_radar_active_for_display(),
@@ -1961,7 +1929,6 @@ class RouteLogParser:
         lane_probs = safe_get(model, "laneLineProbs")
         if lane_lines is not None:
             self.model_lane_lines = tuple(model_line_points(lane_lines[index]) for index in range(len(lane_lines)))
-        self.inner_lane_geometry_current = inner_lane_geometry_is_current(lane_lines)
         if lane_lines is not None and len(lane_lines) >= 3:
             self.cutin_lane_xs = tuple(float(value) for value in safe_get(lane_lines[1], "x", ()))
             self.cutin_left_ys = tuple(float(value) for value in safe_get(lane_lines[1], "y", ()))
@@ -1987,7 +1954,6 @@ class RouteLogParser:
         road_edge_stds = safe_get(model, "roadEdgeStds")
         if road_edges is not None:
             self.model_road_edges = tuple(model_line_points(road_edges[index]) for index in range(min(len(road_edges), 2)))
-        self.road_edge_geometry_current = road_edge_geometry_is_current(road_edges)
         if road_edges is not None and len(road_edges) >= 2:
             self.left_road_edge_y_m = first_list_value(safe_get(road_edges[0], "y"))
             self.right_road_edge_y_m = first_list_value(safe_get(road_edges[1], "y"))
@@ -2248,7 +2214,6 @@ class RouteLogParser:
 
     def _update_car_params(self, car_params: Any) -> None:
         self.car_brand = str(safe_get(car_params, "brand", "") or "").lower()
-        self.car_fingerprint = str(safe_get(car_params, "carFingerprint", "") or "")
         wheelbase_m = safe_optional_float(car_params, "wheelbase")
         if wheelbase_m is not None and 1.5 <= wheelbase_m <= 5.0:
             self.wheelbase_m = wheelbase_m
@@ -2377,13 +2342,6 @@ class RouteLogParser:
                     radar_track_id=track_id,
                 )
             )
-        self.radar_side_in_state = radar_state_has_side_leads(radar_state)
-        self.radar_side_detections = tuple(
-            vehicle for vehicle in (
-                self._side_lead_vehicle(label, safe_get(radar_state, name), primary_track_ids, detections)
-                for label, name in SIDE_LEAD_LABELS
-            ) if vehicle is not None
-        )
         self.radar_detections = tuple(detections)
         self.radar_detection_t = event_t
         if not self.recompute_cutins:
@@ -2415,104 +2373,6 @@ class RouteLogParser:
                 else:
                     self.recorded_cutin_detections = ()
                     self.cutin_debug_text = "LOG CUT-IN: NO"
-
-    def _side_lead_vehicle(
-        self,
-        label: str,
-        lead: Any,
-        primary_track_ids: set[int],
-        leads: list[DetectedVehicle],
-    ) -> DetectedVehicle | None:
-        """radarState leadLeft/leadRight as a car, None when absent, standing still or the same car as L1/L2."""
-        if lead is None or not bool(safe_get(lead, "status", False)):
-            return None
-        d_rel = safe_optional_float(lead, "dRel")
-        if d_rel is None or not SIDE_LEAD_MIN_M <= d_rel <= SIDE_LEAD_MAX_M:
-            return None
-        lateral_m = -safe_float(lead, "yRel", 0.0)
-        if radar_position_is_zero(d_rel, lateral_m) or not math.isfinite(lateral_m):
-            return None
-        track_id = safe_optional_int(lead, "radarTrackId")
-        if self.front_radar_only and self.car_brand == "hyundai" and radar_track_id_is_corner_object(track_id):
-            return None
-        if track_id is not None and track_id >= 0 and track_id in primary_track_ids:
-            return None
-        relative_speed_mps = safe_optional_float(lead, "vRel")
-        lead_speed_mps = safe_optional_float(lead, "vLead")
-        absolute_speed_kph = (
-            lead_speed_mps * 3.6 if lead_speed_mps is not None
-            else (self.current_speed_kph + relative_speed_mps * 3.6 if relative_speed_mps is not None else None)
-        )
-        if not self._side_object_is_car(absolute_speed_kph, d_rel):
-            return None
-        vehicle = DetectedVehicle(
-            label=label,
-            longitudinal_m=d_rel,
-            lateral_m=clamp(lateral_m, -8.0, 8.0),
-            source="radarState",
-            relative_speed_mps=relative_speed_mps,
-            absolute_speed_kph=absolute_speed_kph,
-            acceleration_mps2=safe_optional_float(lead, "aLeadK"),
-            ttc_s=ttc_from_relative_speed(d_rel, relative_speed_mps),
-            radar_track_id=track_id,
-        )
-        if has_nearby_vehicle(leads, vehicle, SIDE_LEAD_SAME_AS_LEAD_DF_M, SIDE_LEAD_SAME_AS_LEAD_DL_M):
-            return None
-        return vehicle
-
-    def _side_object_is_car(self, absolute_speed_kph: float | None, d_rel: float) -> bool:
-        """moving, or standing beside a standing/creeping ego car (a queue at a light); a still object passed at speed
-        (guardrail, parked car, sign) is not drawn"""
-        if absolute_speed_kph is None or not math.isfinite(absolute_speed_kph):
-            return False
-        if abs(absolute_speed_kph) >= RADAR_MOVING_VEHICLE_MIN_SPEED_KPH:
-            return True
-        return self.current_speed_kph < RADAR_MOVING_VEHICLE_MIN_SPEED_KPH and d_rel <= SIDE_LEAD_QUEUE_MAX_M
-
-    def _side_vehicles_from_live_tracks(
-        self,
-        event_t: float,
-        lane_values: dict[str, Any],
-        detections: list[DetectedVehicle],
-    ) -> tuple[DetectedVehicle, ...]:
-        """Side cars for a radarState without leadLeft/leadRight (an older comma): the nearest moving, measured front
-        radar track in each next lane."""
-        if event_t - self.live_track_radar_t >= RADAR_POINT_STALE_S * 4.0:
-            return ()
-        center_m = lane_values.get("center")
-        center_m = float(center_m) if center_m is not None else 0.0
-        width_m = max(2.5, float(lane_values.get("width") or DEFAULT_LANE_WIDTH_M))
-        best: dict[str, RadarPoint] = {}
-        for point in self.live_track_radar_points.values():
-            if point.source != "liveTracks" or point.valid != 1:
-                continue
-            if not SIDE_LEAD_MIN_M <= point.longitudinal_m <= SIDE_LEAD_MAX_M:
-                continue
-            if not self._side_object_is_car(point.absolute_speed_kph, point.longitudinal_m):
-                continue
-            offset = (point.lateral_m - center_m) / width_m
-            if not SIDE_LEAD_MIN_LANE_OFFSET <= abs(offset) <= SIDE_LEAD_MAX_LANE_OFFSET:
-                continue
-            label = "SR" if offset > 0.0 else "SL"
-            if label not in best or point.longitudinal_m < best[label].longitudinal_m:
-                best[label] = point
-        out = []
-        for label in ("SL", "SR"):
-            point = best.get(label)
-            if point is None:
-                continue
-            vehicle = DetectedVehicle(
-                label=label,
-                longitudinal_m=point.longitudinal_m,
-                lateral_m=clamp(point.lateral_m, -8.0, 8.0),
-                source="radarState",
-                relative_speed_mps=point.relative_speed_mps,
-                absolute_speed_kph=point.absolute_speed_kph,
-                ttc_s=ttc_from_relative_speed(point.longitudinal_m, point.relative_speed_mps),
-            )
-            if not has_nearby_vehicle(detections, vehicle, SIDE_LEAD_SAME_AS_LEAD_DF_M, SIDE_LEAD_SAME_AS_LEAD_DL_M):
-                out.append(vehicle)
-        return tuple(out)
 
     def _update_can_detections(self, can_messages: Any, event_t: float, source_service: str = "can") -> None:
         if self.front_radar_only:
@@ -3322,17 +3182,6 @@ class RouteLogParser:
                 ):
                     detections.append(vehicle)
 
-        if event_t - self.radar_detection_t < 0.8:
-            sides = (self.radar_side_detections if self.radar_side_in_state
-                     else self._side_vehicles_from_live_tracks(event_t, lane_values, detections))
-            for vehicle in sides:
-                # one car per real car: the corner radar (LF/RF) / model report of it is already there
-                if vehicle_is_blocked_by_near_road_edge(vehicle, lane_values) or not vehicle_is_inside_road_edges(
-                        vehicle, lane_values):
-                    continue
-                if not has_nearby_vehicle(detections, vehicle, longitudinal_tolerance=4.0, lateral_tolerance=1.4):
-                    detections.append(vehicle)
-
         return tuple(sorted(detections, key=lambda vehicle: vehicle.longitudinal_m))
 
     def _corner_detections_for_current_state(
@@ -3564,10 +3413,6 @@ class RouteLogParser:
                 "extra_right_visible": False,
                 "left_road_edge_offset": None,
                 "right_road_edge_offset": None,
-                "left_confidence_dip": False,
-                "right_confidence_dip": False,
-                "left_road_edge_gate_dip": False,
-                "right_road_edge_gate_dip": False,
             }
 
         center_m = (left_y + right_y) * 0.5
@@ -3602,45 +3447,17 @@ class RouteLogParser:
             and self.outer_right_lane_prob >= LANE_LINE_PROBABILITY_MIN
             and lane_offset_inside_road_edges(outer_right_offset, left_edge_bound, right_edge_bound)
         )
-        left_inside_edges = lane_offset_inside_road_edges(left_offset, left_edge_bound, right_edge_bound)
-        right_inside_edges = lane_offset_inside_road_edges(right_offset, left_edge_bound, right_edge_bound)
-        geometry_current = self.inner_lane_geometry_current
-        # Edge hidden only by the near-lane/crossing gate while this message's
-        # edge geometry is current and still outside its own inner lane line
-        # (never inside or across the ego lane).
-        edge_geometry_current = self.road_edge_geometry_current and geometry_current
-        edges_ordered = (
-            self.left_road_edge_y_m is not None
-            and self.right_road_edge_y_m is not None
-            and self.left_road_edge_y_m < left_y
-            and right_y < self.right_road_edge_y_m
-        )
-        # The first point alone is not enough: the edge must stay outside its own
-        # inner lane line over its whole forward horizon (hold only).
-        lane_lines, road_edges = self.model_lane_lines, self.model_road_edges
-        left_edge_clear = len(lane_lines) >= 3 and len(road_edges) >= 2 and road_edge_outside_lane_line(
-            road_edges[0], lane_lines[1], left=True
-        )
-        right_edge_clear = len(lane_lines) >= 3 and len(road_edges) >= 2 and road_edge_outside_lane_line(
-            road_edges[1], lane_lines[2], left=False
-        )
         return {
             "width": width,
             "center": center_m,
             "left_offset": left_offset,
             "right_offset": right_offset,
-            "left_visible": self.left_lane_prob >= LANE_LINE_PROBABILITY_MIN and left_inside_edges,
-            "right_visible": self.right_lane_prob >= LANE_LINE_PROBABILITY_MIN and right_inside_edges,
-            # Hidden only by low confidence: current geometry is valid and inside the
-            # road edges. Presentation-only hint for the default HUD's short hold.
-            "left_confidence_dip": geometry_current and self.left_lane_prob < LANE_LINE_PROBABILITY_MIN and left_inside_edges,
-            "right_confidence_dip": geometry_current and self.right_lane_prob < LANE_LINE_PROBABILITY_MIN and right_inside_edges,
+            "left_visible": self.left_lane_prob >= LANE_LINE_PROBABILITY_MIN and lane_offset_inside_road_edges(left_offset, left_edge_bound, right_edge_bound),
+            "right_visible": self.right_lane_prob >= LANE_LINE_PROBABILITY_MIN and lane_offset_inside_road_edges(right_offset, left_edge_bound, right_edge_bound),
             "extra_left_visible": extra_left_visible,
             "extra_right_visible": extra_right_visible,
             "left_road_edge_offset": left_edge_bound,
             "right_road_edge_offset": right_edge_bound,
-            "left_road_edge_gate_dip": edge_geometry_current and edges_ordered and left_edge_clear and left_edge_bound is None,
-            "right_road_edge_gate_dip": edge_geometry_current and edges_ordered and right_edge_clear and right_edge_bound is None,
         }
 
     def _lane_change_values(
@@ -3921,21 +3738,8 @@ def frame_to_state(frame: RouteReplayFrame) -> ClusterUiState:
         lane_grid_offset,
         use_animated_lane_grid,
     )
-    # Presentation-only: this message's own edge points when only the near-lane
-    # gate hid the edge. Never set during the lane-change grid animation.
-    left_road_edge_hold_points = (
-        model_line_at(frame.model_road_edges, 0)
-        if frame.left_road_edge_gate_dip and frame.left_road_edge_offset is None and not use_animated_lane_grid
-        else ()
-    )
-    right_road_edge_hold_points = (
-        model_line_at(frame.model_road_edges, 1)
-        if frame.right_road_edge_gate_dip and frame.right_road_edge_offset is None and not use_animated_lane_grid
-        else ()
-    )
 
     return ClusterUiState(
-        car_fingerprint=frame.car_fingerprint,
         speed_kph=frame.speed_kph,
         accel_mps2=frame.accel_mps2,
         steering=frame.steering,
@@ -3973,17 +3777,8 @@ def frame_to_state(frame: RouteReplayFrame) -> ClusterUiState:
         right_road_edge_points=right_road_edge_points,
         left_road_edge_lateral_shift_m=left_road_edge_lateral_shift_m,
         right_road_edge_lateral_shift_m=right_road_edge_lateral_shift_m,
-        left_road_edge_hold_points=left_road_edge_hold_points,
-        right_road_edge_hold_points=right_road_edge_hold_points,
-        left_road_edge_hold_lateral_shift_m=model_line_lateral_shift(
-            left_road_edge_hold_points, frame, None, lane_grid_offset, False
-        ),
-        right_road_edge_hold_lateral_shift_m=model_line_lateral_shift(
-            right_road_edge_hold_points, frame, None, lane_grid_offset, False
-        ),
         throttle=frame.throttle,
         brake=frame.brake,
-        brake_lights=frame.brake_lights,
         model_path=frame.model_path,
         detected_vehicles=frame.detected_vehicles,
         radar_points=frame.radar_points,
@@ -4150,7 +3945,6 @@ def blend_frames(left: RouteReplayFrame, right: RouteReplayFrame, amount: float)
     else:
         lane_change_progress = discrete.lane_change_progress
     return RouteReplayFrame(
-        car_fingerprint=discrete.car_fingerprint,
         t=lerp(left.t, right.t),
         speed_kph=lerp(left.speed_kph, right.speed_kph),
         display_speed_kph=lerp_optional(left.display_speed_kph, right.display_speed_kph),
@@ -4179,10 +3973,6 @@ def blend_frames(left: RouteReplayFrame, right: RouteReplayFrame, amount: float)
         right_lane_visible=discrete.right_lane_visible,
         extra_left_lane_visible=discrete.extra_left_lane_visible,
         extra_right_lane_visible=discrete.extra_right_lane_visible,
-        left_lane_confidence_dip=discrete.left_lane_confidence_dip,
-        right_lane_confidence_dip=discrete.right_lane_confidence_dip,
-        left_road_edge_gate_dip=discrete.left_road_edge_gate_dip,
-        right_road_edge_gate_dip=discrete.right_road_edge_gate_dip,
         left_road_edge_offset=lerp_optional(left.left_road_edge_offset, right.left_road_edge_offset),
         right_road_edge_offset=lerp_optional(left.right_road_edge_offset, right.right_road_edge_offset),
         left_lane_style=discrete.left_lane_style,
@@ -4204,7 +3994,6 @@ def blend_frames(left: RouteReplayFrame, right: RouteReplayFrame, amount: float)
         lane_change_continuation=discrete.lane_change_continuation,
         throttle=lerp(left.throttle, right.throttle),
         brake=lerp(left.brake, right.brake),
-        brake_lights=discrete.brake_lights,
         detected_vehicles=discrete.detected_vehicles,
         radar_points=discrete.radar_points,
         corner_radar_supported=discrete.corner_radar_supported,
@@ -4287,11 +4076,8 @@ def lanes_for_frame(
     lane_grid_offset: float = 0.0,
     use_animated_lane_grid: bool = False,
 ) -> tuple[LaneMarking, ...]:
-    # Detected ego-lane lines without a reported paint color show the lateral
-    # mode: blue for laneless, green while lane mode is active.
-    detected_lane_color = GREEN if frame.active_lane_line else BLUE
-    left_inner_color = frame.left_lane_color or detected_lane_color
-    right_inner_color = frame.right_lane_color or detected_lane_color
+    left_inner_color = frame.left_lane_color or BLUE
+    right_inner_color = frame.right_lane_color or BLUE
     left_outer_color = WHITE
     right_outer_color = WHITE
     if frame.lane_change == "left":
@@ -4319,23 +4105,17 @@ def lanes_for_frame(
     for index, points in enumerate(frame.model_lane_lines):
         if not points:
             continue
-        hold_side: str | None = None
-        confidence_dip = False
         if index == 1:
             offset = left_inner
             color = left_inner_color
             style = frame.left_lane_style
             visible = left_inner_visible
-            hold_side = "left"
-            confidence_dip = frame.left_lane_confidence_dip and not use_animated_lane_grid
             width = 7
         elif index == 2:
             offset = right_inner
             color = right_inner_color
             style = frame.right_lane_style
             visible = right_inner_visible
-            hold_side = "right"
-            confidence_dip = frame.right_lane_confidence_dip and not use_animated_lane_grid
             width = 7
         elif index == 0:
             offset = model_lane_offset_for_index(
@@ -4380,12 +4160,11 @@ def lanes_for_frame(
             style = model_lane_style_for_index(index)
             visible = True
             width = 5
-        inside_road_edges = lane_offset_inside_road_edges(
+        visible = visible and lane_offset_inside_road_edges(
             offset,
             left_road_edge_offset,
             right_road_edge_offset,
         )
-        visible = visible and inside_road_edges
         markings.append(
             LaneMarking(
                 offset,
@@ -4394,8 +4173,6 @@ def lanes_for_frame(
                 visible=visible,
                 width=width,
                 model_points=points,
-                confidence_hold_side=hold_side,
-                confidence_dip=confidence_dip and inside_road_edges and not visible,
                 model_lateral_shift_m=model_line_lateral_shift(
                     points,
                     frame,
@@ -4591,84 +4368,6 @@ def model_line_points(line: Any) -> tuple[ModelPathPoint, ...]:
         points.append(ModelPathPoint(forward_m=forward_m, lateral_m=lateral_m))
         previous_forward_m = forward_m
     return tuple(points)
-
-
-def inner_lane_geometry_is_current(lane_lines: Any) -> bool:
-    """True only if this message's inner lane lines (1, 2) are complete and usable.
-
-    Every raw x/y must be finite, both lines must keep at least two drawable
-    points, and the right line must stay right of the left line at every sample.
-    Missing, partial, non-finite or crossed input returns False.
-    """
-    try:
-        if lane_lines is None or len(lane_lines) < 3:
-            return False
-        raw: list[tuple[list[float], list[float]]] = []
-        for line in (lane_lines[1], lane_lines[2]):
-            xs = safe_get(line, "x")
-            ys = safe_get(line, "y")
-            if xs is None or ys is None or len(xs) == 0 or len(xs) != len(ys):
-                return False
-            values_x = [finite_float(value) for value in xs]
-            values_y = [finite_float(value) for value in ys]
-            if any(value is None for value in values_x) or any(value is None for value in values_y):
-                return False
-            if len(model_line_points(line)) < 2:
-                return False
-            raw.append((values_x, values_y))
-    except Exception:
-        return False
-    (_, left_ys), (_, right_ys) = raw
-    if len(left_ys) != len(right_ys):
-        return False
-    return all(right_y > left_y for left_y, right_y in zip(left_ys, right_ys))
-
-
-def road_edge_outside_lane_line(
-    edge_points: tuple[ModelPathPoint, ...],
-    lane_points: tuple[ModelPathPoint, ...],
-    left: bool,
-) -> bool:
-    """True only if every edge point lies strictly outside its own inner lane line.
-
-    The lane lateral is interpolated at each edge point's forward distance.
-    Fewer than two points on either line, or an edge point beyond the lane's
-    forward range (cannot be checked), returns False.
-    """
-    if len(edge_points) < 2 or len(lane_points) < 2:
-        return False
-    lane_xs = [point.forward_m for point in lane_points]
-    lane_ys = [point.lateral_m for point in lane_points]
-    for point in edge_points:
-        if not lane_xs[0] <= point.forward_m <= lane_xs[-1]:
-            return False
-        lane_y = float(np.interp(point.forward_m, lane_xs, lane_ys))
-        if (point.lateral_m >= lane_y) if left else (point.lateral_m <= lane_y):
-            return False
-    return True
-
-
-def road_edge_geometry_is_current(road_edges: Any) -> bool:
-    """True only if this message's road edges 0 and 1 are complete and finite.
-
-    Missing, partial or non-finite input, or fewer than two drawable points on
-    either edge, returns False.
-    """
-    try:
-        if road_edges is None or len(road_edges) < 2:
-            return False
-        for line in (road_edges[0], road_edges[1]):
-            xs = safe_get(line, "x")
-            ys = safe_get(line, "y")
-            if xs is None or ys is None or len(xs) == 0 or len(xs) != len(ys):
-                return False
-            if any(finite_float(value) is None for value in xs) or any(finite_float(value) is None for value in ys):
-                return False
-            if len(model_line_points(line)) < 2:
-                return False
-    except Exception:
-        return False
-    return True
 
 
 def model_path_points_from_model_v2(model: Any) -> tuple[ModelPathPoint, ...]:
@@ -5237,18 +4936,6 @@ def point_is_corner_group(point: Any, group: str) -> bool:
 
 def route_corner_source_or_default(source: str | None) -> str:
     return source if source in ROUTE_CORNER_SOURCE_CHOICES else ROUTE_CORNER_SOURCE_LIVE
-
-
-def radar_state_has_side_leads(radar_state: Any) -> bool:
-    """True when the radarState carries leadLeft/leadRight (radard always fills them; a HUD snapshot from a comma
-    older than 11/23 leaves them unset, then the side cars come from liveTracks)."""
-    has = getattr(radar_state, "_has", None)
-    if callable(has):
-        try:
-            return bool(has("leadLeft") or has("leadRight"))
-        except Exception:
-            return False
-    return safe_get(radar_state, "leadLeft") is not None or safe_get(radar_state, "leadRight") is not None
 
 
 def has_nearby_vehicle(

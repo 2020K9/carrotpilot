@@ -45,16 +45,23 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	vehicleNaviSpeed @30 : Int32;
 	vehicleNaviSectionActive @31 : Bool;
 	vehicleNaviAvailable @32 : Bool;
-	positionFixMonoTime @33 : UInt64; # original fix receipt, never renewed by dead reckoning
-	positionMonoTime @34 : UInt64; # time of the fused/predicted position
-	positionSource @35 :Text;
-	positionHeadingValid @36 :Bool;
-	vehicleNaviCurveCurrentSpeed @37 : Float32; # distance-adjusted 0x094/0x4BA/0x098 curve candidate at current position, kph; 0 when unavailable
-	vehicleNaviCurveIsRamp @38 : Bool; # true when the active curve candidate comes from a 0x098 branch ramp
-	vehicleNaviJunctionType @39 : UInt8; # 0 none, 1 diverge/fork, 2 merge
-	vehicleNaviJunctionSide @40 : UInt8; # 0 unknown, 1 left, 2 right
-	vehicleNaviJunctionDistance @41 : Int32; # meters to junction (0 while inside taper zone)
-	externalRouteActive @42 : Bool; # connected Carrot TBT/route owner; excludes Waze speed-only input
+	# Fork diagnostics: append after upstream vehicle-navigation fields.
+	naviOwner @33 : Text;
+	naviSessionId @34 : Text;
+	naviSequence @35 : UInt64;
+	naviOwnerAgeMs @36 : Int32;
+	naviSafetyAgeMs @37 : Int32;
+	naviLifecycle @38 : Text;
+	naviControlAllowed @39 : Bool;
+	naviSafetyRejection @40 : Text;
+	decelProvider @41 : Text;
+	decelReason @42 : Text;
+	# Upstream GPS additions append here to preserve existing fork wire ordinals.
+	positionFixMonoTime @43 :UInt64;
+	positionMonoTime @44 :UInt64;
+	positionSource @45 :Text;
+	positionHeadingValid @46 :Bool;
+	atcLanes @47 :Text;
 }
 
 struct CarrotNaviState @0xaedffd8f31e7b55d {

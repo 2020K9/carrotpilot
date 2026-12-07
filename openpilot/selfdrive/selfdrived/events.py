@@ -54,18 +54,12 @@ class ET:
 # get event name from enum
 EVENT_NAME = {v: k for k, v in EventName.schema.enumerants.items()}
 
-TEMP_STEER_EVENTS = (EventName.steerTempUnavailable, EventName.steerTempUnavailableSilent)
-TEMP_STEER_WARNING_DELAY_FRAMES = round(0.12 / DT_CTRL)
-TEMP_STEER_WARNING_RESET_FRAMES = round(1.0 / DT_CTRL)
-
 
 class Events:
   def __init__(self):
     self.events: list[int] = []
     self.static_events: list[int] = []
     self.event_counters = dict.fromkeys(EVENTS.keys(), 0)
-    self._steer_warning_fault_frames = 0
-    self._steer_warning_clear_frames = 0
 
   @property
   def names(self) -> list[int]:
@@ -80,15 +74,6 @@ class Events:
     bisect.insort(self.events, event_name)
 
   def clear(self) -> None:
-    # Count completed cycles, sharing history across audible/silent variants.
-    # Short healthy gaps must not hide repeated interruptions indefinitely.
-    if any(e in self.events for e in TEMP_STEER_EVENTS):
-      self._steer_warning_fault_frames = min(self._steer_warning_fault_frames + 1, TEMP_STEER_WARNING_DELAY_FRAMES)
-      self._steer_warning_clear_frames = 0
-    else:
-      self._steer_warning_clear_frames = min(self._steer_warning_clear_frames + 1, TEMP_STEER_WARNING_RESET_FRAMES)
-      if self._steer_warning_clear_frames >= TEMP_STEER_WARNING_RESET_FRAMES:
-        self._steer_warning_fault_frames = 0
     self.event_counters = {k: (v + 1 if k in self.events else 0) for k, v in self.event_counters.items()}
     self.events = self.static_events.copy()
 
@@ -107,13 +92,6 @@ class Events:
           alert = EVENTS[e][et]
           if not isinstance(alert, Alert):
             alert = alert(*callback_args)
-
-          # Presentation only: keep fault events, no-entry and the state-machine
-          # deadline immediate. Critical takeover alerts always bypass the delay.
-          if (e in TEMP_STEER_EVENTS and et in (ET.SOFT_DISABLE, ET.WARNING) and
-              alert.alert_status != AlertStatus.critical and
-              self._steer_warning_fault_frames < TEMP_STEER_WARNING_DELAY_FRAMES):
-            continue
 
           # Static alerts are shared objects in EVENTS. Translate a copy so the
           # canonical English text remains available when the language changes.
@@ -307,7 +285,7 @@ def audio_feedback_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubM
 
 
 def torque_nn_load_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
-  model_name = Params().get("NNFFModelName") or ""
+  model_name = Params().get("NNFFModelName")
   if model_name == "":
     return Alert(
       "NNFF Torque Controller not available",
@@ -453,7 +431,7 @@ def car_parser_result(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMast
   return Alert(
     "CAN Error: Check Connections!!",
     results,
-    AlertStatus.normal, AlertSize.mid if results else AlertSize.small,  # small alerts never draw text2
+    AlertStatus.normal, AlertSize.small,
     Priority.LOW, VisualAlert.none, AudibleAlert.none, 1., creation_delay=1.)
 
 
@@ -577,35 +555,6 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "",
       AlertStatus.userPrompt, AlertSize.small,
       Priority.LOW, VisualAlert.steerRequired, AudibleAlert.none, 1.8),
-  },
-
-  # Retain the schema event for historical logs, without a fallback banner.
-  EventName.driverMonitorFallback: {},
-
-  # The global UI renders the cancellable countdown, including over settings.
-  # Keep sound below critical driving alerts and honor normal user volume.
-  EventName.impactDetected: {
-    ET.PERMANENT: Alert("", "", AlertStatus.normal, AlertSize.none, Priority.LOW,
-                        VisualAlert.none, AudibleAlert.prompt, 0.2),
-  },
-  EventName.impactDashcamReboot: {
-    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("Rebooting into Dashcam Mode"),
-    ET.NO_ENTRY: NoEntryAlert("Dashcam Mode"),
-    ET.PERMANENT: NormalPermanentAlert("Rebooting into Dashcam Mode", priority=Priority.LOW),
-  },
-
-  # K9Clamp 1 (k9_clamp.py): laneless clamp steering correction large; ding like ldw, small banner.
-  EventName.k9ClampActive: {
-    ET.PERMANENT: Alert(
-      "Clamp steering correction active",
-      "",
-      AlertStatus.normal, AlertSize.small,
-      Priority.LOWEST, VisualAlert.none, AudibleAlert.prompt, 0.2),
-  },
-
-  EventName.systemReady: {
-    ET.PERMANENT: Alert("", "", AlertStatus.normal, AlertSize.none, Priority.LOWEST,
-                        VisualAlert.none, AudibleAlert.systemReady, 0.2),
   },
 
   EventName.driverDistracted1: {
@@ -997,6 +946,10 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
     ET.NO_ENTRY: NoEntryAlert("Driving Model Lagging"),
     ET.PERMANENT: modeld_lagging_alert,
   },
+  EventName.jetlinkLost: {
+    ET.SOFT_DISABLE: soft_disable_alert("External Model Lost: Take Control"),
+    ET.NO_ENTRY: NoEntryAlert("External Model Lost: Stop and Reconnect"),
+  },
 
   # Besides predicting the path, lane lines and lead car data the model also
   # predicts the current velocity and rotation speed of the car. If the model is
@@ -1038,9 +991,9 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
     ET.PERMANENT: NormalPermanentAlert("CAN Controller Fault: Check Connections"),
   },
 
+  # Reported only. Casper EV has shown these FCA11 flags for years with the car
+  # driving normally; blocking on them (7d337b054) stopped it from engaging.
   EventName.stockSccFault: {
-    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("Front Safety System Fault"),
-    ET.NO_ENTRY: NoEntryAlert("Front Safety System Fault: Check Vehicle"),
     ET.PERMANENT: NormalPermanentAlert("Front Safety System Fault: Check Vehicle"),
   },
 
@@ -1171,12 +1124,6 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
   EventName.radarCutin: {
      ET.WARNING: EngagementAlert(AudibleAlert.radarCutin),
-  },
-  EventName.radarStationaryLead: {
-    ET.WARNING: Alert(
-      "전방 물체 주의", "전방을 확인하고 감속을 준비하세요",
-      AlertStatus.normal, AlertSize.mid,
-      Priority.HIGH, VisualAlert.none, AudibleAlert.prompt, 2.),
   },
   EventName.audioRefuse: {
      ET.WARNING: EngagementAlert(AudibleAlert.refuse),

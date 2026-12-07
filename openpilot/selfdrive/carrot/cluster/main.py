@@ -10,7 +10,6 @@ import threading
 import time
 from pathlib import Path
 
-from openpilot.selfdrive.carrot.ext_hud import ExtHudReconciler, read_effective_cluster_hud_mode, taxi_meter_selected
 from cluster_config import (
     CLUSTER_BRIGHTNESS_PARAM,
     CLUSTER_CAMERA_VIEW_MODE_PARAM,
@@ -21,7 +20,6 @@ from cluster_config import (
     CLUSTER_ENCODER_PARAM,
     CLUSTER_ENCODER_SOFTWARE,
     CLUSTER_HUD_MIRROR_PARAM,
-    CLUSTER_HUD_K9_STYLE_PARAM,
     CLUSTER_HUD_DEBUG_PARAM,
     CLUSTER_HUD_PARAM,
     CLUSTER_ORIENTATION_PARAM,
@@ -53,7 +51,6 @@ from cluster_config import (
 )
 from cluster_gamepad import DualSenseSimulator
 from cluster_git_status import GitBranchStatusProvider
-from cluster_version_badge import CommaVersionBadge
 from cluster_gles_dmabuf import DirectNv12DmabufError
 from cluster_gles_readback import DirectNv12ReadbackError
 from cluster_display import CLUSTER_LANGUAGE_KO, normalize_cluster_language, normalize_metric_setting
@@ -71,7 +68,7 @@ from cluster_h264_pipeline import (
 from cluster_live import OpenpilotLiveSource
 from cluster_models import RouteOverlay, SimulatorInput
 from cluster_navi_overlay import merge_navi_overlay_state
-from cluster_profile import GcProfileHook, ProfileReporter, freeze_gc_after_init, restore_gc_after_run
+from cluster_profile import GcProfileHook, ProfileReporter, freeze_gc_after_init
 from cluster_renderer import ClusterUiRenderer
 from cluster_route_replay import (
     ROUTE_CORNER_SOURCE_CHOICES,
@@ -82,10 +79,9 @@ from cluster_route_replay import (
 )
 from cluster_simulator import ClusterSimulator, RandomInputSource
 from cluster_system_monitor import ClusterProcessCoreUsageSampler, NetworkAddressProvider
-from cluster_usb_display import TuringUsbDisplay, find_supported_usb_product, product_id_for_hud_mode, _set_cluster_hud_connected
+from cluster_usb_display import TuringUsbDisplay, find_supported_usb_product, product_id_for_hud_mode
 from cluster_usb_pipeline import AsyncJpegUsbPipeline
-from cluster_tx_stats import TX as USB_TX_STATS
-from openpilot.common.display_scheduling import CLUSTER_MIN_NICE, DisplayScheduler
+from openpilot.common.display_scheduling import DisplayScheduler
 from openpilot.selfdrive.controls.lib.cutin_alert import CutinAlertCandidate, CutinAlertTracker
 
 DEFAULT_FPS = 0.0
@@ -291,9 +287,7 @@ class ClusterClockVisibilityParamReader:
 
 
 class ClusterUsbFpsReader:
-    def __init__(self, normal_fps: float = 10.0, *, egpu_max_fps: float = 5.0) -> None:
-        self.normal_fps = normal_fps
-        self.egpu_max_fps = egpu_max_fps
+    def __init__(self) -> None:
         self._params = None
         try:
             from openpilot.common.params import Params
@@ -304,11 +298,11 @@ class ClusterUsbFpsReader:
 
     def read(self) -> float:
         if self._params is None:
-            return self.normal_fps
+            return 10.0
         try:
-            return min(self.egpu_max_fps, self.normal_fps) if self._params.get_bool("UsbGpuActive") else self.normal_fps
+            return 5.0 if self._params.get_bool("UsbGpuActive") else 10.0
         except Exception:
-            return self.normal_fps
+            return 10.0
 
 
 class ClusterHudBrightnessParamReader:
@@ -367,50 +361,6 @@ class ClusterHudMirrorParamReader:
             return max(0, min(3, self._params.get_int(CLUSTER_HUD_MIRROR_PARAM)))
         except Exception:
             return 0
-
-class ClusterHudK9StyleParamReader:
-    """ClusterHudK9Style: K9 D screen layout, 0 = cards (b03a700cc) / 1 = one night scene (11/12 22:37)."""
-
-    def __init__(self) -> None:
-        self._params = None
-        try:
-            from openpilot.common.params import Params
-
-            self._params = Params()
-        except Exception:
-            pass
-
-    def read(self) -> int:
-        if self._params is None:
-            return 0
-        try:
-            value = int(self._params.get_int(CLUSTER_HUD_K9_STYLE_PARAM))
-            return value if value in (0, 1) else 0
-        except Exception:
-            return 0
-
-
-class K9HudNavdyParamReader:
-    """K9HudNavdy: 1 = one scene (d2c46ecbb) / 0 = the same scene + 흔들림 줄임 (대감님 11/21 17:55).
-    A stored 2 / 3 (removed 11/21) or no value runs as 1."""
-
-    def __init__(self) -> None:
-        self._params = None
-        try:
-            from openpilot.common.params import Params
-
-            self._params = Params()
-        except Exception:
-            pass
-
-    def read(self) -> int:
-        if self._params is None:
-            return 1
-        try:
-            return 0 if int(self._params.get_int("K9HudNavdy")) == 0 else 1
-        except Exception:
-            return 1
-
 
 class ClusterScreenModeParamReader:
     def __init__(self) -> None:
@@ -543,7 +493,6 @@ class ClusterRadarSourceColorParamReader:
 
 class ClusterHudModeParamReader:
     def __init__(self) -> None:
-        self._ext_hud_reconciler = ExtHudReconciler()
         self._params = None
         try:
             from openpilot.common.params import Params
@@ -555,93 +504,10 @@ class ClusterHudModeParamReader:
     def read(self) -> int | None:
         if self._params is None:
             return None
-        # K9ExtHud 0/1 keeps the same HUD session (no restart on 0<->1 or on the
-        # ClusterHud 1->0 write that selecting it causes); -1 = old read.
-        action = self._ext_hud_reconciler.step(self._params)
-        if action:
-            print(f"external HUD conflict fixed: {action}", flush=True)
         try:
-            return int(read_effective_cluster_hud_mode(self._params))
+            return int(self._params.get_int(CLUSTER_HUD_PARAM))
         except Exception:
             return None
-
-    def read_taxi_meter(self) -> bool:
-        if self._params is None:
-            return False
-        return taxi_meter_selected(self._params)
-
-    def read_meter_season(self) -> int:
-        """K9MeterSeason (read only): 0 auto / 1 spring / 2 summer / 3 autumn / 4 winter; other = 0."""
-        from cluster_taxi_c1 import normalize_meter_season
-        if self._params is None:
-            return 0
-        try:
-            return normalize_meter_season(self._params.get_int("K9MeterSeason"))
-        except Exception:
-            return 0
-
-
-def sync_taxi_meter_panel(renderer, selected: bool) -> bool:
-    """Periodic K9ExtHud read -> renderer. A change of the read value (previous -> new) switches the
-    panel; non-1 -> 1 restarts the meter (fare/distance/time 0, base fare). Same value = keep counting."""
-    selected = bool(selected)
-    if selected == renderer.taxi_meter_enabled:
-        return False
-    print(
-        f"K9ExtHud taxi meter panel: {renderer.taxi_meter_enabled} -> {selected}"
-        + (" (meter reset)" if selected else ""),
-        flush=True,
-    )
-    renderer.set_taxi_meter_enabled(selected)
-    return True
-
-
-def feed_taxi_meter_speed(renderer, source) -> int:
-    """K9ExtHud=1 live: hand every carState since the last frame to the meter (real meter integration
-    at the received rate). Meter off: close the extra socket. Returns the number of samples."""
-    drain = getattr(source, "drain_taxi_speed_samples", None)
-    if drain is None:
-        return 0
-    if not renderer.taxi_meter_enabled:
-        stop = getattr(source, "stop_taxi_speed_samples", None)
-        if stop is not None:
-            stop()
-        return 0
-    samples = drain()
-    renderer.feed_taxi_meter_speed_samples(samples)
-    poll_occ = getattr(source, "poll_taxi_occupant", None) if taxi_occupant_enabled() else None
-    if poll_occ is not None:
-        occ = poll_occ()
-        if occ is not None:
-            renderer.feed_taxi_meter_occupant(occ[1])
-    feed_taxi_meter_buttons(renderer, source)
-    return len(samples)
-
-
-def taxi_occupant_enabled() -> bool:
-    """21:59: the passenger sensor (CAN 0x500) no longer drives the C1 meter, so its reader is not started."""
-    import cluster_taxi_c1   # same module the renderer uses (cluster dir on sys.path, as feed_taxi_meter_buttons)
-    return bool(cluster_taxi_c1.OCCUPANT_ENABLED)
-
-
-def feed_taxi_meter_buttons(renderer, source, now: float | None = None) -> None:
-    """K9ExtHud=1: meter remote app presses (carrot k9_meter_link -> memory param K9MeterCmd) -> the C1 meter, and the
-    meter state back (K9MeterState). Sources without memory params (simulator, replays) skip this."""
-    params_memory = getattr(source, "params_memory", None)
-    command = getattr(renderer, "taxi_meter_command", None)
-    if params_memory is None or command is None:
-        return
-    link = getattr(source, "_k9_meter_button_link", None)
-    if link is None:
-        from cluster_taxi_c1 import MeterButtonLink
-        link = MeterButtonLink(params_memory)
-        source._k9_meter_button_link = link
-    for cmd in link.poll(time.monotonic() if now is None else now):
-        print(f"K9 meter remote: {cmd}", flush=True)
-        command(cmd)
-    state = getattr(renderer, "taxi_meter_state", lambda: None)()
-    if state:
-        link.publish(state, now)
 
 
 class ClusterHudOutputGateParamReader:
@@ -822,7 +688,7 @@ def run_demo(
     is_metric: bool | None,
     usb_h264_ffmpeg_threads: int = 0,
 ) -> None:
-    scheduler = DisplayScheduler(4, enabled=TICI, min_nice=CLUSTER_MIN_NICE)
+    scheduler = DisplayScheduler(7, enabled=TICI)
     scheduler.update(False, force=True)
     profile = ProfileReporter(profile_render, profile_interval_s)
     gc_hook = GcProfileHook(profile) if profile_render else None
@@ -852,7 +718,6 @@ def run_demo(
 
     hud_mirror_param_reader = ClusterHudMirrorParamReader()
     active_hud_mirror_mode = hud_mirror_param_reader.read()
-    k9_navdy_param_reader = K9HudNavdyParamReader()
 
     usb_brightness_auto_enabled = usb_brightness_param_reader is not None
     initial_usb_brightness = resolved_usb_brightness(
@@ -876,21 +741,22 @@ def run_demo(
                 product_id_for_hud_mode(hud_mode_watch) if hud_mode_watch is not None else None
             ),
         )
-        USB_TX_STATS.enabled = True   # K9HudNavdy 2 전송 FPS (display only)
         # H.264 startup command 13 carries this state; do not add another
         # mandatory sync transaction immediately after USB initialization.
         usb_display.set_orientation(active_orientation)
         usb_display.set_profile_enabled(profile_render)
-        if not getattr(usb_display, "open_after_renderer", False):
-            profile_stage = time.perf_counter()
-            try:
-                usb_display.open()
-            except Exception:
-                usb_display.close()
-                raise
-            profile.add_elapsed("usb.open", profile_stage)
-            profile.add_samples(usb_display.profile_samples())
-            usb_display.clear_profile_samples()
+        profile_stage = time.perf_counter()
+        try:
+            usb_display.open()
+        except Exception:
+            usb_display.close()
+            raise
+        profile.add_elapsed("usb.open", profile_stage)
+        profile.add_samples(usb_display.profile_samples())
+        usb_display.clear_profile_samples()
+        if usb_async and usb_codec == "jpeg":
+            usb_pipeline = AsyncJpegUsbPipeline(usb_display)
+            usb_pipeline.start()
 
     frame_width = width or (usb_display.landscape_width if usb_display is not None else DESIGN_WIDTH)
     frame_height = height or (usb_display.landscape_height if usb_display is not None else DESIGN_HEIGHT)
@@ -991,11 +857,6 @@ def run_demo(
         language=active_language,
         is_metric=active_is_metric,
     )
-    if hud_mode_param_reader is not None:
-        renderer.set_taxi_meter_season(hud_mode_param_reader.read_meter_season())
-    if hud_mode_param_reader is not None and hud_mode_param_reader.read_taxi_meter():
-        renderer.set_taxi_meter_enabled(True)
-        print("K9ExtHud initial: 1 (taxi meter panel)", flush=True)
     print(
         f"Display preferences initial: language={active_language} units={'metric' if active_is_metric else 'imperial'}",
         flush=True,
@@ -1012,7 +873,6 @@ def run_demo(
     )
     renderer.set_profile_enabled(profile_render)
     git_status_provider = GitBranchStatusProvider(Path(__file__).resolve().parent)
-    version_badge = CommaVersionBadge(git_status_provider.repo_path)
     network_address_provider = NetworkAddressProvider()
     cluster_core_usage_sampler = (
         ClusterProcessCoreUsageSampler(debug=cluster_core_usage_debug)
@@ -1102,12 +962,6 @@ def run_demo(
     next_hud_mode_param_read = start_time
     next_hud_output_gate_param_read = start_time
     next_hud_mirror_param_read = start_time + HUD_MIRROR_PARAM_POLL_SECONDS
-    k9_hud_menu = k9_navdy_param_reader.read()
-    renderer.set_k9_hud_style(1)  # 11/21: K9HudNavdy 1 one scene only
-    renderer.set_k9_hud_navdy(1)  # Navdy road look
-    renderer.set_k9_hud_res(True)  # 11/18 17:17: 1 = diagnostics in the screen-right block
-    renderer.set_k9_hud_menu(1)  # 11/18 17:35: menu 1 band on the ego lane lines (0 draws the same picture)
-    renderer.set_k9_hud_smooth(k9_hud_menu == 0)  # 11/21 17:55: 0 = 1 + 흔들림 줄임
     report_frames = 0
     display_actual_fps: float | None = None
     frame_interval = 1.0 / target_fps if target_fps > 0 else 0.0
@@ -1165,7 +1019,6 @@ def run_demo(
         )
         return True
 
-    previous_gc_thresholds = None
     try:
         if hud_output_gate_param_reader is not None and not hud_output_gate_param_reader.allowed():
             print(
@@ -1182,16 +1035,6 @@ def run_demo(
         renderer.open(hidden=output_mode == "usb")
         profile.add_samples(renderer.profile_samples())
         renderer.clear_profile_samples()
-        if usb_display is not None:
-            if getattr(usb_display, "open_after_renderer", False):
-                profile_stage = time.perf_counter()
-                usb_display.open()
-                profile.add_elapsed("usb.open", profile_stage)
-                profile.add_samples(usb_display.profile_samples())
-                usb_display.clear_profile_samples()
-            if usb_async and usb_codec == "jpeg":
-                usb_pipeline = AsyncJpegUsbPipeline(usb_display)
-                usb_pipeline.start()
         if usb_display is not None and usb_codec == "h264":
             h264_encoder_fps = resolved_h264_encoder_fps(target_fps, usb_h264_fps)
             h264_pipeline = H264UsbPipeline(
@@ -1277,7 +1120,7 @@ def run_demo(
                     flush=True,
                 )
         if gc_freeze_init:
-            previous_gc_thresholds = freeze_gc_after_init(profile)
+            freeze_gc_after_init(profile)
         while True:
             if stop_requested:
                 break
@@ -1319,7 +1162,6 @@ def run_demo(
                     )
                     active_hud_mirror_mode = next_hud_mirror_mode
                 next_hud_mirror_param_read = now + HUD_MIRROR_PARAM_POLL_SECONDS
-                renderer.set_k9_hud_smooth(k9_navdy_param_reader.read() == 0)  # K9HudNavdy 0/1, 1 s poll, no restart
 
             if theme_override is None and now >= next_theme_param_read:
                 next_theme_mode = theme_param_reader.read() if theme_param_reader is not None else "auto"
@@ -1431,9 +1273,6 @@ def run_demo(
                         flush=True,
                     )
                     break
-                if hud_mode_param_reader is not None:
-                    sync_taxi_meter_panel(renderer, hud_mode_param_reader.read_taxi_meter())
-                    renderer.set_taxi_meter_season(hud_mode_param_reader.read_meter_season())
                 next_hud_encoder = hud_encoder_param_reader.read() if hud_encoder_param_reader is not None else None
                 if next_hud_encoder is not None and next_hud_encoder != hud_encoder_watch:
                     print(
@@ -1491,8 +1330,6 @@ def run_demo(
             if live_source is not None:
                 profile_stage = time.perf_counter()
                 state = live_source.update()
-                if renderer.taxi_meter_enabled or getattr(live_source, "_taxi_speed_reader", None) is not None:
-                    feed_taxi_meter_speed(renderer, live_source)
                 scheduler.update(
                     live_source.onroad_state() is True,
                     child_pid=h264_pipeline.encoder_pid if h264_pipeline is not None else None,
@@ -1725,7 +1562,6 @@ def run_demo(
                 cluster_core_usage_text = cluster_core_usage_sampler.sample_text(now)
                 profile.add_elapsed("main.cluster_core_usage_sample", profile_stage)
             network_address = network_address_provider.address(now)
-            git_status = git_status_provider.status()
             state = replace(
                 state,
                 radar_info_mode=active_radar_info_mode,
@@ -1733,8 +1569,7 @@ def run_demo(
                 radar_source_color_mode=active_radar_source_color_mode,
                 camera_view_mode=active_camera_view_mode,
                 center_clock_text=center_clock_text,
-                git_status=git_status,
-                version_lines=version_badge.lines(git_status),
+                git_status=git_status_provider.status(),
                 network_address=network_address,
                 network_connected=network_address is not None,
                 actual_fps=display_actual_fps,
@@ -1805,16 +1640,15 @@ def run_demo(
                         profile.add_elapsed("main.usb_async.submit_rgba", profile_stage)
                     else:
                         profile_stage = time.perf_counter()
-                        with renderer.render_to_rgba_frame(state, portrait_upload=True) as (
+                        with renderer.render_to_rgba_buffer(state, portrait_upload=True) as (
                             rgba,
                             image_width,
                             image_height,
-                            unchanged,
                         ):
                             profile.add_elapsed("main.usb.render_rgba_total", profile_stage)
 
                             profile_stage = time.perf_counter()
-                            jpeg = usb_display.encode_jpeg(rgba, image_width, image_height, unchanged=unchanged)
+                            jpeg = usb_display.encode_jpeg(rgba, image_width, image_height)
                             profile.add_elapsed("main.usb.encode_jpeg", profile_stage)
 
                         profile_stage = time.perf_counter()
@@ -2065,45 +1899,35 @@ def run_demo(
                 report_frames = 0
                 last_report_time = now
     finally:
-        try:
-            # Restore even if a later native-resource close raises an exception.
-            restore_gc_after_run(previous_gc_thresholds)
-            if usb_display is not None:
-                _set_cluster_hud_connected(False)
-            scheduler.update(False, force=True, child_pid=h264_pipeline.encoder_pid if h264_pipeline is not None else None)
-            if signal_installed:
-                signal.signal(signal.SIGTERM, previous_sigterm_handler)
-            if gc_hook is not None:
-                try:
-                    gc.callbacks.remove(gc_hook)
-                except ValueError:
-                    pass
-            network_address_provider.close()
-            if cluster_core_usage_sampler is not None:
-                cluster_core_usage_sampler.close()
-            renderer.release_nv12_dmabuf_output()
-            if h264_pipeline is not None:
-                h264_pipeline.close()
-            if usb_pipeline is not None:
-                usb_pipeline.close()
-            if controller is not None:
-                controller.close()
-            if route_tools_window is not None:
-                route_tools_window.close()
-            if route_source is not None:
-                route_source.close()
-            if live_source is not None:
-                live_source.close()
-            if navi_source is not None:
-                navi_source.close()
-        finally:
-            # A transport close may wait or receive the manager's SIGINT. Release
-            # graphics first, even if an earlier cleanup step was interrupted.
+        scheduler.update(False, force=True, child_pid=h264_pipeline.encoder_pid if h264_pipeline is not None else None)
+        if signal_installed:
+            signal.signal(signal.SIGTERM, previous_sigterm_handler)
+        if gc_hook is not None:
             try:
-                renderer.close()
-            finally:
-                if usb_display is not None:
-                    usb_display.close()
+                gc.callbacks.remove(gc_hook)
+            except ValueError:
+                pass
+        network_address_provider.close()
+        if cluster_core_usage_sampler is not None:
+            cluster_core_usage_sampler.close()
+        renderer.release_nv12_dmabuf_output()
+        if h264_pipeline is not None:
+            h264_pipeline.close()
+        if usb_pipeline is not None:
+            usb_pipeline.close()
+        if controller is not None:
+            controller.close()
+        if route_tools_window is not None:
+            route_tools_window.close()
+        if route_source is not None:
+            route_source.close()
+        if live_source is not None:
+            live_source.close()
+        if navi_source is not None:
+            navi_source.close()
+        if usb_display is not None:
+            usb_display.close()
+        renderer.close()
 
 
 def parse_args() -> argparse.Namespace:

@@ -6,13 +6,11 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.cereal import car
-from openpilot.selfdrive.selfdrived.vehicle_faults import inhibit_faulted_controls
-from openpilot.selfdrive.car.voice_indicator import set_lane_change_blinkers
 
 
 def run_lateral_gate(*, brand="tesla", supported=True, speed=0.0, stopped=True, min_speed=0.0,
                      active=True, always_lateral=False, lat_enabled=True, temporary_fault=False,
-                     permanent_fault=False, gear="drive"):
+                     permanent_fault=False, gear="drive", jetlink_loss=False, jetlink_source='native', model_fresh=True):
   # Execute the production state_control path through its lateral gating call,
   # without starting hardware, IPC, model inference, or actuator controllers.
   path = Path(__file__).parents[1] / "controlsd.py"
@@ -21,9 +19,6 @@ def run_lateral_gate(*, brand="tesla", supported=True, speed=0.0, stopped=True, 
   namespace = {
     "math": math, "car": car, "MIN_LATERAL_CONTROL_SPEED": 0.3,
     "resolve_vehicle_model_steer_ratio": lambda *_args: 15.0,
-    "lateral_vehicle_parameters": lambda sm, _cp: sm["liveParameters"],
-    "inhibit_faulted_controls": inhibit_faulted_controls,
-    "set_lane_change_blinkers": set_lane_change_blinkers,
   }
   exec(compile(tree, str(path), "exec"), namespace)
   controls = namespace["Controls"].__new__(namespace["Controls"])
@@ -31,16 +26,17 @@ def run_lateral_gate(*, brand="tesla", supported=True, speed=0.0, stopped=True, 
                                lateralTuning=SimpleNamespace(which=lambda: "angle"))
   controls.params = SimpleNamespace(get_float=lambda _key: 0.0, get_bool=lambda _key: always_lateral)
   controls.is_vw_meb = False
-  controls.lateral_startup = SimpleNamespace(ready=True, update=lambda *_args: True)
-  controls.VM = SimpleNamespace(update_geometry=lambda *_args: None, update_params=lambda *_args: None, calc_curvature=lambda *_args: 0.0)
+  controls.VM = SimpleNamespace(update_params=lambda *_args: None, calc_curvature=lambda *_args: 0.0)
   state = car.CarState.new_message(vEgo=speed, standstill=stopped, gearShifter=gear, latEnabled=lat_enabled,
                                    steerFaultTemporary=temporary_fault, steerFaultPermanent=permanent_fault)
-  controls.sm = {
+  class ModelState(dict):
+    def all_checks(self, _services): return model_fresh
+  controls.sm = ModelState({
     "carState": state,
     "liveParameters": SimpleNamespace(stiffnessFactor=1.0, steerRatio=15.0, angleOffsetDeg=0.0, roll=0.0),
-    "longitudinalPlan": SimpleNamespace(), "modelV2": SimpleNamespace(),
+    "longitudinalPlan": SimpleNamespace(), "modelV2": SimpleNamespace(jetlink=SimpleNamespace(lossLatched=jetlink_loss, source=jetlink_source)),
     "selfdriveState": SimpleNamespace(enabled=active, active=active),
-  }
+  })
 
   class ReachedLateralGate(Exception):
     pass
@@ -57,14 +53,19 @@ def run_lateral_gate(*, brand="tesla", supported=True, speed=0.0, stopped=True, 
   return result[0]
 
 
+def test_jetlink_loss_blocks_lateral_only_override():
+  assert not run_lateral_gate(active=False, always_lateral=True, jetlink_loss=True)
+  assert run_lateral_gate(active=False, always_lateral=True, jetlink_loss=False)
+
+
+def test_stale_external_model_blocks_lateral_only_after_modeld_death():
+  assert not run_lateral_gate(active=False, always_lateral=True, jetlink_source='jetlink', model_fresh=False)
+  assert run_lateral_gate(active=False, always_lateral=True, jetlink_source='native', model_fresh=False)
+
+
 @pytest.mark.parametrize("active,always_lateral", [(True, False), (False, True)])
 def test_tesla_can_steer_at_true_standstill(active, always_lateral):
   assert run_lateral_gate(active=active, always_lateral=always_lateral)
-
-
-@pytest.mark.parametrize('active,always_lateral,expected', [(False, False, False), (True, False, True), (False, True, True)])
-def test_toyota_lateral_selection_requires_engagement_or_always_lateral(active, always_lateral, expected):
-  assert run_lateral_gate(brand='toyota', speed=15.0, stopped=False, active=active, always_lateral=always_lateral) == expected
 
 
 @pytest.mark.parametrize("brand", ["tesla", "ford", "volkswagen", "psa", "hyundai"])

@@ -3,7 +3,6 @@ import fcntl
 import os
 import queue
 import struct
-import subprocess
 import threading
 import time
 from collections import OrderedDict, namedtuple
@@ -106,7 +105,6 @@ def hw_state_thread(end_event, hw_queue):
   prev_hw_state = None
 
   modem_version = None
-  modem_missing_count = 0
 
   while not end_event.is_set():
     # these are expensive calls. update every 10s
@@ -123,11 +121,6 @@ def hw_state_thread(end_event, hw_queue):
 
           if modem_version is not None:
             cloudlog.event("modem version", version=modem_version)
-          elif TICI and HARDWARE.get_device_type() == "tici":
-            modem_missing_count += 1
-            if modem_missing_count == 4:
-              cloudlog.event("restarting ModemManager")
-              subprocess.run(["sudo", "-n", "systemctl", "restart", "--no-block", "ModemManager"], timeout=5, check=True)
 
         tx, rx = HARDWARE.get_modem_data_usage()
 
@@ -370,8 +363,7 @@ def hardware_thread(end_event, hw_queue) -> None:
       except Exception:
         pass
 
-    # Tesla vehicles can keep CAN powered while parked, so keep the device awake
-    # without keeping onroad-only processes running after ignition drops.
+    # Tesla vehicles can keep CAN powered while parked, so keep the device awake.
     cp_cache.update(params)
     tesla_no_sleep = cp_cache.is_tesla
 
@@ -399,6 +391,10 @@ def hardware_thread(end_event, hw_queue) -> None:
       started_ts = None
       if off_ts is None:
         off_ts = time.monotonic()
+
+    # Keep onroad processes alive on Tesla even when parked.
+    if tesla_no_sleep and started_ts is None and started_seen:
+      started_ts = time.monotonic()
 
     # Offroad power monitoring
     voltage = None if peripheralState.pandaType == log.PandaState.PandaType.unknown else peripheralState.voltage

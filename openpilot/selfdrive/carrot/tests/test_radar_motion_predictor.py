@@ -363,75 +363,6 @@ def test_projection_does_not_extend_a_reversing_terminal_path_segment() -> None:
   assert projection.d_path == pytest.approx(6.0)
 
 
-@pytest.mark.parametrize("tail_y", (-0.03, 0.03))
-@pytest.mark.parametrize("object_y", (-3.5, 0.0, 3.5))
-def test_short_stopping_path_uses_spatially_supported_terminal_normal(tail_y, object_y) -> None:
-  path = ((0.0, 0.0), (36.0, 0.0), (38.0, 0.0), (39.994, tail_y), (40.0, 0.0))
-
-  projection = project_to_model_path(path, 52.0, object_y)
-
-  # The forward 12 m gap is not a lane offset. Adjacent-lane points must
-  # nevertheless keep their actual lateral separation, on either side.
-  assert projection.d_path == pytest.approx(object_y, abs=0.04)
-  assert projection.tangent_x > 0.999
-  assert projection.center_x <= 40.0
-
-
-def test_short_terminal_normal_preserves_a_real_curve() -> None:
-  path = ((0.0, 0.0), (20.0, 0.0), (30.0, -10.0), (30.02, -10.001))
-
-  projection = project_to_model_path(path, 45.0, 0.0)
-
-  assert projection.d_path < -15.0
-  assert projection.tangent_y > 0.65
-  assert projection.center_x <= 30.02
-
-
-def test_terminal_normal_does_not_change_an_interior_projection() -> None:
-  path = ((0.0, 0.0), (20.0, 0.0), (30.0, -10.0), (30.006, -10.03))
-  projection = project_to_model_path(path, 25.0, 6.0)
-  reference = project_to_model_path(path[:-1], 25.0, 6.0)
-
-  assert projection == reference
-
-
-def test_terminal_normal_does_not_unroll_a_returning_path() -> None:
-  path = ((0.0, 0.0), (20.0, 0.0), (20.0, -10.0), (15.0, -10.0), (14.99, -10.03))
-  projection = project_to_model_path(path, 25.0, 10.0)
-
-  assert projection.center_x == pytest.approx(20.0)
-  assert abs(projection.d_path) == pytest.approx(5.0)
-
-
-def test_folded_terminal_path_does_not_get_a_heading_from_tiny_net_motion() -> None:
-  path = ((0.0, 0.0), (10.0, 0.0), (11.0, 0.0), (10.01, 0.01))
-  projection = project_to_model_path(path, 20.0, 0.0)
-
-  assert projection.center_x == pytest.approx(11.0)
-  assert projection.tangent_x == pytest.approx(1.0)
-  assert projection.d_path == pytest.approx(0.0)
-
-
-@pytest.mark.parametrize("mode", (1, 2, 3))
-@pytest.mark.parametrize("tail_y", (-0.03, 0.03))
-def test_controller_keeps_stopped_front_when_model_path_ends_before_it(mode, tail_y) -> None:
-  controller = DPathRadarController(enable_radar_tracks=mode)
-  for index in range(26):
-    distance = 58.0 - 0.65 * index
-    model = model_with_lead(distance, 0.0, 0.0, probability=0.98)
-    if index >= 10:
-      end = distance - 11.0
-      path = ((0.0, 0.0), (end - 4.0, 0.0), (end - 2.0, 0.0), (end - 0.006, tail_y), (end, 0.0))
-      model.position = SimpleNamespace(x=tuple(x for x, _ in path), y=tuple(y for _, y in path))
-    point = Point(43, distance, 0.0, v_rel=-13.0, v_lead=0.0, trackState=2)
-    output = controller.update(index * 0.05, 13.0, (point,), model)
-    if index >= 9:
-      assert output.lead_one is not None
-      assert output.lead_one["radarTrackId"] == 43
-      assert output.lead_one["dRel"] == pytest.approx(distance)
-      assert output.lead_one["vLead"] == pytest.approx(0.0)
-
-
 def test_point_outside_the_measured_path_polyline_scope_is_not_predicted() -> None:
   predictor = RadarMotionPredictor()
   path = ((0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (19.95, -0.02))
@@ -3758,27 +3689,6 @@ def test_distinct_stopped_body_cannot_replace_l1_without_clear_persistent_vision
   assert not any(ready)
 
 
-@pytest.mark.parametrize("side", [-1, 1])
-@pytest.mark.parametrize("interruption", ["none", "id", "gap", "vision", "parallel"])
-def test_close_offset_xyv_requires_continuous_overlap(side, interruption):
-  matcher = VisionRadarMatcher()
-  held, near = snapshot_radar_points((
-    Point(48, 14., 0.2 * side, trackState=2), Point(61, 4., 1.4 * side, trackState=2),
-  ), v_ego=2.)
-  stationary = VisionRadarMatch(held, 1., 0.01, 0.2 * side)
-  vision = vision_lead_from_model(model_with_lead(6., 0.65 * side, 2., probability=1.))
-  results = []
-  for i in range(8):
-    point = replace(near, track_id=62) if interruption == "id" and i >= 3 else near
-    offset = 2.4 if interruption == "parallel" else 1.4
-    moving = VisionRadarMatch(point, 1., 0.01, offset * side)
-    stamp = i * 0.05 + (0.2 if interruption == "gap" and i >= 3 else 0.)
-    observation = None if interruption == "vision" and i == 2 else vision
-    results.append(matcher._stationary_closer_handoff_ready(stationary, moving, observation, stamp))
-  first = next((i for i, ready in enumerate(results) if ready), None)
-  assert first == {"none": 4, "id": 7, "gap": 7, "vision": 7, "parallel": None}[interruption]
-
-
 def test_stationary_front_hands_off_to_offset_closer_vision_range() -> None:
   matcher = VisionRadarMatcher()
   match = None
@@ -5927,13 +5837,10 @@ def test_uncertain_vision_range_requires_continuous_accepted_front(mode, change)
 def test_moving_front_releases_when_vision_range_is_precise_or_invalid(mode, x_std):
   controller = DPathRadarController(enable_radar_tracks=mode, cut_in_sensitivity=0)
   point = seed_moving_range_front(controller)
-  for index in range(1, 7):
-    output = controller.update(
-      index * 0.05, 11.7, (replace(point, d_rel=89.4 + index * 0.25),),
-      moving_range_model(79.4 + index * 0.25, x_std=x_std),
-    )
-    if index == 1:
-      assert output.lead_one["radarTrackId"] == 35
+  output = controller.update(
+    0.05, 11.7, (replace(point, d_rel=89.65),),
+    moving_range_model(79.65, x_std=x_std),
+  )
   assert output.lead_one["radarTrackId"] == -1
 
 
@@ -5942,13 +5849,10 @@ def test_moving_front_releases_when_vision_range_is_precise_or_invalid(mode, x_s
 def test_uncertain_range_cannot_hide_much_nearer_or_close_visual_car(mode, radar_d, vision_d):
   controller = DPathRadarController(enable_radar_tracks=mode, cut_in_sensitivity=0)
   point = seed_moving_range_front(controller, d_rel=radar_d)
-  for index in range(1, 6):
-    output = controller.update(
-      index * 0.05, 11.7, (replace(point, d_rel=radar_d + index * 0.25),),
-      moving_range_model(vision_d, x_std=30.0),
-    )
-    if index < 5:
-      assert output.lead_one["radarTrackId"] == 35
+  output = controller.update(
+    0.05, 11.7, (replace(point, d_rel=radar_d + 0.25),),
+    moving_range_model(vision_d, x_std=30.0),
+  )
   assert output.lead_one["radarTrackId"] == -1
   assert output.lead_one["dRel"] == pytest.approx(vision_d)
 
@@ -5957,14 +5861,10 @@ def test_uncertain_range_cannot_hide_much_nearer_or_close_visual_car(mode, radar
 def test_moving_front_range_retention_releases_for_stopped_visual_lead(mode):
   controller = DPathRadarController(enable_radar_tracks=mode, cut_in_sensitivity=0)
   previous = seed_moving_range_front(controller)
-  for index in range(1, 6):
-    time_s = index * 0.05
-    output = controller.update(
-      time_s, 11.7, (replace(previous, d_rel=89.4 + 5.0 * time_s),),
-      moving_range_model(80.235 - 11.7 * time_s, velocity=0.0),
-    )
-    if index < 5:
-      assert output.lead_one["radarTrackId"] == 35
+  output = controller.update(
+    0.05, 11.7, (replace(previous, d_rel=89.65),),
+    moving_range_model(79.65, velocity=0.0),
+  )
   assert output.lead_one["radarTrackId"] == -1
 
 
@@ -6255,7 +6155,7 @@ def test_unconditional_scc_mode_uses_scc_without_vision_match() -> None:
   assert output.lead_one["dPath"] == pytest.approx(0.0)
 
 
-def test_stock_scc_mode_keeps_oem_object_despite_vision_range_conflict() -> None:
+def test_stock_scc_mode_uses_vision_while_scc_object_conflicts() -> None:
   output = DPathRadarController(
     prefer_corner_radar=True,
     enable_radar_tracks=0,
@@ -6271,13 +6171,13 @@ def test_stock_scc_mode_keeps_oem_object_despite_vision_range_conflict() -> None
   )
 
   assert output.lead_one is not None
-  assert output.lead_one["radar"]
-  assert output.lead_one["dRel"] == pytest.approx(80.0)
+  assert not output.lead_one["radar"]
+  assert output.lead_one["dRel"] == pytest.approx(30.0)
 
 
 @pytest.mark.parametrize(
   "enable_radar_tracks,scc_y_rel",
-  ((-1, -4.0), (-1, 4.0), (0, -4.0), (0, 4.0), (3, -4.0), (3, 4.0)),
+  ((-1, -4.0), (-1, 4.0), (3, -4.0), (3, 4.0)),
 )
 def test_always_scc_mode_ignores_scc_lateral_position(
   enable_radar_tracks: int,
@@ -6306,7 +6206,7 @@ def test_always_scc_mode_ignores_scc_lateral_position(
   assert output.lead_one["dPath"] == pytest.approx(0.0)
 
 
-def test_stock_scc_mode_ignores_lateral_conflict() -> None:
+def test_stock_scc_mode_uses_vision_for_lateral_conflict() -> None:
   output = DPathRadarController(
     prefer_corner_radar=True,
     enable_radar_tracks=0,
@@ -6322,9 +6222,8 @@ def test_stock_scc_mode_ignores_lateral_conflict() -> None:
   )
 
   assert output.lead_one is not None
-  assert output.lead_one["radar"]
-  assert output.lead_one["yRel"] == 0.0
-  assert output.lead_one["dPath"] == 0.0
+  assert not output.lead_one["radar"]
+  assert output.lead_one["yRel"] == pytest.approx(-1.0)
 
 
 def test_mode_three_uses_unmatched_scc_before_vision() -> None:
@@ -6750,48 +6649,49 @@ def test_radar_only_moving_front_accepts_unknown_or_confirmed_state(
   assert output.lead_one["radarTrackId"] == 52
 
 
-@pytest.mark.parametrize("confirmed_state", (2, 3))
-def test_tentative_front_requires_native_confirmation_without_vision(
-  confirmed_state: int,
-) -> None:
+def test_radar_only_moving_front_requires_longer_tentative_confirmation() -> None:
   controller = DPathRadarController(
-    prefer_corner_radar=True, enable_radar_tracks=1, cut_in_sensitivity=0,
+    prefer_corner_radar=True,
+    enable_radar_tracks=1,
+    cut_in_sensitivity=0,
   )
-  # A long-lived, kinematically consistent tentative return must not become L1.
-  # Once native confirmation arrives, it can acquire through the usual window.
-  for index in range(47):
+  for index in range(12):
     output = controller.update(
-      time_s=index * 0.05, v_ego=27.0,
+      time_s=index * 0.05,
+      v_ego=16.0,
       radar_points=(Point(
-        35, 60.0 - index * 1.0, -0.05, v_rel=-20.0,
-        source="frontRadar", trackState=1 if index < 40 else confirmed_state,
+        39,
+        20.0 - index * 0.45,
+        -0.1,
+        v_rel=-9.0,
+        source="frontRadar",
+        trackState=1,
       ),),
-      model=model_with_lead(115.0, -0.3, 27.0, probability=0.005),
+      model=model_with_lead(
+        115.0, -0.3, 19.0, probability=0.02,
+      ),
     )
-    if index < 45:
-      assert output.lead_one is None
+    assert output.lead_one is None
+
+  for index in range(12, 18):
+    output = controller.update(
+      time_s=index * 0.05,
+      v_ego=16.0,
+      radar_points=(Point(
+        39,
+        20.0 - index * 0.45,
+        -0.1,
+        v_rel=-9.0,
+        source="frontRadar",
+        trackState=1,
+      ),),
+      model=model_with_lead(
+        115.0, -0.3, 19.0, probability=0.02,
+      ),
+    )
+
   assert output.lead_one is not None
-  assert output.lead_one["radarTrackId"] == 35
-
-
-def test_radar_only_front_loses_native_confirmation_and_reacquires() -> None:
-  controller = DPathRadarController(
-    prefer_corner_radar=True, enable_radar_tracks=1, cut_in_sensitivity=0,
-  )
-  for index in range(30):
-    output = controller.update(
-      time_s=index * 0.05, v_ego=20.0,
-      radar_points=(Point(
-        35, 40.0 - index * 0.1, 0.0, v_rel=-2.0,
-        source="frontRadar", trackState=1 if 8 <= index < 20 else 2,
-      ),),
-      model=model_with_lead(115.0, 0.0, 20.0, probability=0.0),
-    )
-    if 8 <= index < 25:
-      assert output.lead_one is None
-    elif index >= 26 or 6 <= index < 8:
-      assert output.lead_one is not None
-      assert output.lead_one["radarTrackId"] == 35
+  assert output.lead_one["radarTrackId"] == 39
 
 
 def test_tentative_native_track_remains_available_to_vision_match() -> None:
@@ -7338,8 +7238,8 @@ def test_controller_stationary_mismatch_uses_configured_primary_only() -> None:
         ),
       ),
       2,
-      None,
-      None,
+      0,
+      "scc",
     ),
     (
       (
@@ -7503,7 +7403,7 @@ def test_in_path_moving_radar_fallback_prefers_front_then_corner_scc() -> None:
         ),
       ),
       2,
-      None,
+      0,
     ),
     (
       (
@@ -7533,8 +7433,8 @@ def test_in_path_moving_radar_fallback_prefers_front_then_corner_scc() -> None:
       enable_radar_tracks=enable_radar_tracks,
     )
     output = None
-    # Physical moving candidates confirm at 0.25 s. SCC-only modes use the
-    # OEM object immediately; mode 2 cannot infer occupancy from SCC yRel.
+    # Moving candidates confirm at 0.25 s; the permitted SCC case in the
+    # stationary speed band now uses the stricter 0.50 s radar-only dwell.
     for index in range(12):
       time_s = index * 0.05
       moving_points = tuple(
@@ -7552,7 +7452,7 @@ def test_in_path_moving_radar_fallback_prefers_front_then_corner_scc() -> None:
           30.0, 0.0, 0.0, probability=0.0,
         ),
       )
-      if index < 5 and enable_radar_tracks not in (-1, 0):
+      if index < 5 and enable_radar_tracks != -1:
         assert output.lead_one is None
 
     assert output is not None
@@ -7728,86 +7628,6 @@ def test_confirmed_closer_moving_radar_overrides_farther_vision_match() -> None:
   assert output.lead_one["modelProb"] == pytest.approx(0.0)
 
 
-@pytest.mark.parametrize("mode", (1, 2, 3))
-def test_confirmed_front_lead_keeps_nearer_range_while_braking_to_stop(mode: int) -> None:
-  controller = DPathRadarController(enable_radar_tracks=mode)
-  distance = 18.0
-  previous_v_rel = -0.5
-  for index in range(101):
-    time_s = index * 0.05
-    v_lead = max(0.0, 5.5 - time_s * 2.0)
-    v_ego = max(0.0, 6.0 - max(0.0, time_s - 1.0) * 2.0)
-    v_rel = v_lead - v_ego
-    if index:
-      distance += (previous_v_rel + v_rel) * 0.025
-    previous_v_rel = v_rel
-    output = controller.update(
-      time_s=time_s, v_ego=v_ego,
-      radar_points=(
-        Point(50, distance, 0.0, v_rel=v_rel),
-        Point(42, distance + 2.3, 0.0, v_rel=v_rel),
-      ),
-      model=model_with_lead(
-        distance if time_s < 0.75 else distance + 2.3,
-        0.0, v_lead, probability=0.999,
-      ),
-    )
-    assert output.lead_one is not None
-    assert output.lead_one["radarTrackId"] == 50, (time_s, output.lead_one)
-
-
-@pytest.mark.parametrize("change", (
-  "identity", "source", "unmeasured", "tentative", "lateral", "range_jump",
-  "reverse", "gap", "missing", "reset",
-))
-def test_stopping_front_retention_releases_untrusted_or_discontinuous_track(change: str) -> None:
-  matcher = VisionRadarMatcher()
-  for index in range(7):
-    time_s = index * 0.05
-    point = snapshot_radar_points((Point(50, 18.0 - time_s, 0.0, v_rel=-1.0),), 6.0)[0]
-    matcher._match_radar_only_moving((point,), STRAIGHT_PATH, time_s)
-  assert matcher.radar_only_moving_identity == ("frontRadar", 50)
-  point = replace(point, d_rel=17.6, v_rel=-2.0, v_lead=3.0)
-  time_s = 0.35
-  if change == "identity":
-    point = replace(point, track_id=51)
-  elif change == "source":
-    point = replace(point, source="corner235")
-  elif change == "unmeasured":
-    point = replace(point, measured=False)
-  elif change == "tentative":
-    point = replace(point, radar_track_state=1)
-  elif change == "lateral":
-    point = replace(point, y_rel=2.5)
-  elif change == "range_jump":
-    point = replace(point, d_rel=30.0)
-  elif change == "reverse":
-    point = replace(point, v_lead=-2.0)
-  elif change == "gap":
-    time_s = 0.60
-  elif change == "missing":
-    matcher._match_radar_only_moving((), STRAIGHT_PATH, 0.325)
-  elif change == "reset":
-    matcher.reset()
-  assert matcher._match_radar_only_moving((point,), STRAIGHT_PATH, time_s) is None
-  # After losing continuity it must qualify as a new stationary acquisition,
-  # even if the original ID is received again immediately.
-  clean = replace(point, track_id=50, source="frontRadar", measured=True,
-                  radar_track_state=0, y_rel=0.0, d_rel=17.5, v_lead=3.0)
-  assert matcher._match_radar_only_moving((clean,), STRAIGHT_PATH, time_s + 0.05) is None
-
-
-@pytest.mark.parametrize("v_lead", (-0.8, 0.0, 3.9, 4.0))
-def test_pending_front_cannot_gain_stopping_retention(v_lead: float) -> None:
-  matcher = VisionRadarMatcher()
-  for index in range(3):
-    point = snapshot_radar_points((Point(50, 18.0, 0.0, v_rel=0.0),), 5.0)[0]
-    assert matcher._match_radar_only_moving((point,), STRAIGHT_PATH, index * 0.05) is None
-  for index in range(3, 20):
-    point = replace(point, v_lead=v_lead)
-    assert matcher._match_radar_only_moving((point,), STRAIGHT_PATH, index * 0.05) is None
-
-
 def test_confirmed_closer_moving_radar_replaces_held_farther_identity() -> None:
   controller = DPathRadarController(
     prefer_corner_radar=True,
@@ -7863,7 +7683,7 @@ def test_confirmed_closer_moving_radar_replaces_held_farther_identity() -> None:
   assert output.lead_one["modelProb"] == pytest.approx(0.0)
 
 
-def test_tentative_closer_moving_radar_cannot_replace_supported_lead() -> None:
+def test_tentative_closer_moving_radar_requires_longer_confirmation() -> None:
   controller = DPathRadarController(
     prefer_corner_radar=True,
     enable_radar_tracks=1,
@@ -7887,7 +7707,7 @@ def test_tentative_closer_moving_radar_cannot_replace_supported_lead() -> None:
     assert output.lead_one is not None
     assert output.lead_one["radarTrackId"] == 43
 
-  for index in range(7, 47):
+  for index in range(7, 22):
     time_s = index * 0.05
     far_d_rel = 35.0 + v_rel * time_s
     output = controller.update(
@@ -7910,7 +7730,7 @@ def test_tentative_closer_moving_radar_cannot_replace_supported_lead() -> None:
     assert output.lead_one is not None
     assert output.lead_one["radarTrackId"] == 43
 
-  time_s = 47 * 0.05
+  time_s = 22 * 0.05
   far_d_rel = 35.0 + v_rel * time_s
   output = controller.update(
     time_s=time_s,
@@ -7931,7 +7751,8 @@ def test_tentative_closer_moving_radar_cannot_replace_supported_lead() -> None:
   )
 
   assert output.lead_one is not None
-  assert output.lead_one["radarTrackId"] == 43
+  assert output.lead_one["radarTrackId"] == 35
+  assert output.lead_one["modelProb"] == pytest.approx(0.0)
 
 
 def test_off_center_moving_radar_does_not_replace_held_lead_one() -> None:
@@ -8818,114 +8639,3 @@ def test_production_radar_is_fixed_to_carrot() -> None:
   assert '"radard", "openpilot.selfdrive.carrot.radar.radard_dpath", only_onroad' in manager_source
   assert 'PythonProcess("radard_dpath"' not in manager_source
   assert "CarrotRadarMode" not in manager_source
-
-
-def seed_vision_transition_front(controller):
-  point = Point(281, 50.0, 0.1, trackState=2)
-  output = controller.update(0.0, 25.0, (point,), model_with_lead(50.0, 0.1, 25.0))
-  assert output.lead_one["radarTrackId"] == 281
-  return point
-
-
-@pytest.mark.parametrize("mode", (1, 2, 3))
-@pytest.mark.parametrize("period", (0.025, 0.05, 0.10))
-def test_healthy_front_switches_after_200ms_of_consistent_vision(mode, period):
-  controller = DPathRadarController(enable_radar_tracks=mode, cut_in_sensitivity=0)
-  point = seed_vision_transition_front(controller)
-  for index in range(round(0.30 / period) + 1):
-    elapsed = index * period
-    output = controller.update(period + elapsed, 25.0, (point,),
-                               model_with_lead(30.0 - 15.0 * elapsed, 0.1, 10.0))
-    if elapsed < 0.20 - 1e-6:
-      assert output.lead_one["radarTrackId"] == 281
-      assert output.lead_one["dRel"] == pytest.approx(50.0)
-    else:
-      assert output.lead_one["radarTrackId"] == -1
-      assert output.lead_one["dRel"] == pytest.approx(30.0 - 15.0 * elapsed)
-
-
-@pytest.mark.parametrize("flash_frames", (1, 2, 3))
-def test_short_visual_outlier_keeps_current_radar_kinematics(flash_frames):
-  controller = DPathRadarController(cut_in_sensitivity=0)
-  point = seed_vision_transition_front(controller)
-  for index in range(1, 12):
-    time_s = index * 0.05
-    current = replace(point, d_rel=50.0 - time_s, v_rel=-1.0, a_lead=-0.4)
-    model = model_with_lead(30.0, 0.1, 10.0) if index <= flash_frames else model_with_lead(current.d_rel, 0.1, 24.0)
-    output = controller.update(time_s, 25.0, (current,), model)
-    assert output.lead_one["radarTrackId"] == 281
-    assert output.lead_one["dRel"] == pytest.approx(current.d_rel)
-    assert output.lead_one["vLead"] == pytest.approx(24.0)
-    assert output.lead_one["aLeadK"] == pytest.approx(-0.4)
-
-
-@pytest.mark.parametrize("change", ("distance", "velocity", "lateral", "model_ego_velocity"))
-def test_visual_discontinuities_restart_transition_confirmation(change):
-  controller = DPathRadarController(cut_in_sensitivity=0)
-  point = seed_vision_transition_front(controller)
-  for index in range(1, 20):
-    time_s = index * 0.05
-    model = model_with_lead(30.0, 0.0, 10.0)
-    if index % 2:
-      if change == "distance":
-        model.leadsV3[0].x = (21.52,)
-      elif change == "velocity":
-        model.leadsV3[0].v = (16.0,)
-      elif change == "lateral":
-        model.leadsV3[0].y = (-0.9,)
-      else:
-        model.velocity = SimpleNamespace(x=(19.0,))
-    output = controller.update(time_s, 25.0, (point,), model)
-    assert output.lead_one["radarTrackId"] == 281
-  for index in range(20, 25):
-    output = controller.update(index * 0.05, 25.0, (point,), model_with_lead(30.0, 0.0, 10.0))
-    assert output.lead_one["radarTrackId"] == (281 if index < 24 else -1)
-
-
-@pytest.mark.parametrize("change", (
-  "missing", "unmeasured", "new_id", "range_jump", "lateral_jump", "speed_jump",
-  "off_path", "gap", "reverse_time", "invalid_path", "vision_mode",
-))
-def test_vision_transition_does_not_retain_broken_radar(change):
-  controller = DPathRadarController(cut_in_sensitivity=0)
-  point = seed_vision_transition_front(controller)
-  model = model_with_lead(30.0, 0.0, 10.0)
-  assert controller.update(0.05, 25.0, (point,), model).lead_one["radarTrackId"] == 281
-  time_s = 0.1
-  points = (point,)
-  if change == "missing":
-    points = ()
-  elif change == "unmeasured":
-    points = (replace(point, measured=False),)
-  elif change == "new_id":
-    points = (replace(point, track_id=282),)
-  elif change == "range_jump":
-    points = (replace(point, d_rel=55.0),)
-  elif change == "lateral_jump":
-    points = (replace(point, y_rel=-0.7),)
-  elif change == "speed_jump":
-    points = (replace(point, v_rel=4.0),)
-  elif change == "off_path":
-    model.position.y = (0.0, 4.0)
-    model.leadsV3[0].y = (1.2,)
-  elif change == "gap":
-    time_s = 0.25
-  elif change == "reverse_time":
-    time_s = 0.04
-  elif change == "invalid_path":
-    controller.update(0.075, 25.0, (point,), SimpleNamespace(position=SimpleNamespace(x=(), y=())))
-  else:
-    controller.enable_radar_tracks = -2
-  output = controller.update(time_s, 25.0, points, model)
-  assert output.lead_one is not None and output.lead_one["radarTrackId"] == -1
-
-
-def test_repeated_model_time_does_not_confirm_vision_transition():
-  controller = DPathRadarController(cut_in_sensitivity=0)
-  point = seed_vision_transition_front(controller)
-  model = model_with_lead(30.0, 0.0, 10.0)
-  for _ in range(20):
-    assert controller.update(0.05, 25.0, (point,), model).lead_one["radarTrackId"] == 281
-  for t in (0.10, 0.15, 0.20):
-    assert controller.update(t, 25.0, (point,), model).lead_one["radarTrackId"] == 281
-  assert controller.update(0.25, 25.0, (point,), model).lead_one["radarTrackId"] == -1

@@ -813,32 +813,28 @@ function getSettingControlConfig(p) {
   return { kind, min, max, unit, optionCount };
 }
 
-function settingIsMetric() {
-  return carrotSettingsRuntime.units.isMetricValue(
-    settingValueRepository.peekValues(["IsMetric"]).values.IsMetric,
-  );
-}
-
-function getSettingUnits(p) {
-  const item = findSettingItemByName(String(p?.name || "").trim())?.item || p;
-  return carrotSettingsRuntime.units.settingUnits(item, settingIsMetric());
-}
-
-function getSettingDisplayUnit(name) { return getSettingUnits({ name }).unit; }
-
-async function refreshSettingUnits() {
-  const previous = settingIsMetric();
-  settingValueRepository.applyValues(await bulkGet(["IsMetric"]));
-  return previous !== settingIsMetric();
-}
-
-window.addEventListener("carrot:paramchange", (event) => {
-  if (event.detail?.name !== "IsMetric") return;
-  settingValueRepository.applyValues({ IsMetric: event.detail.value });
-  if (CURRENT_GROUP && isCarrotSettingTabActive()) {
-    renderItems(CURRENT_GROUP, { animateItems: false }).catch(() => {});
-  }
+const SETTING_DISPLAY_UNIT_TYPES = Object.freeze({
+  raw: "",
+  speedKph: "km/h",
+  distanceCm: "cm",
+  timeSec: "s",
+  timeMs: "ms",
+  timeMin: "min",
+  percent: "%",
+  degree: "deg",
 });
+
+
+function getSettingDisplayType(name) {
+  // The unit is declared by the parameter itself in carrot_settings.json, so
+  // adding a parameter no longer means editing a table in here as well.
+  const declared = findSettingItemByName(String(name || "").trim())?.item?.display_unit;
+  return declared && declared in SETTING_DISPLAY_UNIT_TYPES ? declared : "raw";
+}
+
+function getSettingDisplayUnit(name) {
+  return SETTING_DISPLAY_UNIT_TYPES[getSettingDisplayType(name)] || "";
+}
 
 // A parameter can name its choices with an "options" block in
 // carrot_settings.json: { ko: [...], en: [...], zh: [...] } indexed from min.
@@ -880,7 +876,9 @@ function formatSettingDisplayValue(p, value) {
   }
   const declaredOptionLabel = getDeclaredSettingOptionLabel(p?.name, value);
   if (declaredOptionLabel !== null) return declaredOptionLabel;
-  return getSettingUnits(p).format(value);
+  const text = String(value);
+  const unit = getSettingDisplayUnit(p?.name);
+  return unit ? `${text}${unit}` : text;
 }
 
 function formatSettingRangeMeta(p) {
@@ -1136,9 +1134,6 @@ function getSettingOptionValues(name, config) {
   if (!config || !Number.isInteger(config.min) || !Number.isInteger(config.max)) return [];
   const out = [];
   for (let value = config.min; value <= config.max; value += 1) out.push(value);
-  // "choices" in carrot_settings.json limits the list (K9StopMode: 0 / 1 / 2 only).
-  const choices = findSettingItemByName(String(name || "").trim())?.item?.choices;
-  if (Array.isArray(choices) && choices.length) return out.filter((value) => choices.includes(value));
   return out;
 }
 
@@ -2602,7 +2597,6 @@ async function renderItems(group, options = {}) {
 
   let values = {};
   try {
-    await refreshSettingUnits();
     values = await fetchSettingGroupValues(group, {
       force: options.forceValues === true,
       ttlMs: Number.isFinite(options.ttlMs) ? options.ttlMs : SETTING_VALUES_TTL_MS,
@@ -3036,31 +3030,28 @@ async function renderItems(group, options = {}) {
       window.CarrotUI.numericStepper.create({
         minusButton: btnMinus,
         plusButton: btnPlus,
-        getValue: () => getSettingUnits(p).toDisplay(val.dataset.rawValue),
-        getFallback: () => getSettingUnits(p).toDisplay(p.default),
-        getStep: () => getSettingUnitValue(name) * getSettingUnits(p).step,
-        getRange: () => ({ min: getSettingUnits(p).toDisplay(p.min), max: getSettingUnits(p).toDisplay(p.max) }),
-        commit: (next) => commitSettingValue(normalizeSettingNumericValue(getSettingUnits(p).toRaw(next), p, Number(val.dataset.rawValue))),
+        getValue: () => Number(val.dataset.rawValue),
+        getFallback: () => Number(p.default),
+        getStep: () => getSettingUnitValue(name),
+        getRange: () => ({ min: Number(p.min), max: Number(p.max) }),
+        commit: (next) => commitSettingValue(normalizeSettingNumericValue(next, p, Number(val.dataset.rawValue))),
       });
     }
 
     async function promptSettingValue() {
-      const units = getSettingUnits(p); // Freeze units for this open dialog.
-      const initial = units.number(val.dataset.rawValue ?? p.default);
       const input = await appPrompt(
         rangeMeta,
         {
           title: title || name,
-          defaultValue: initial,
-          placeholder: units.number(p.default),
+          defaultValue: val.dataset.rawValue ?? String(p.default),
+          placeholder: String(p.default),
           confirmLabel: getUIText("ok", "OK"),
           cancelLabel: getUIText("cancel", "Cancel"),
           showCancel: true,
         },
       );
-      if (input === null || String(input).trim() === initial) return;
-      const text = String(input).trim();
-      const next = text && Number.isFinite(Number(text)) ? normalizeSettingValue(units.toRaw(text)) : null;
+      if (input === null) return;
+      const next = normalizeSettingValue(input);
       if (next === null) {
         showAppToast(getUIText("setting_value_invalid", "Enter a valid number."), { tone: "error" });
         return;
@@ -3544,11 +3535,6 @@ async function refreshSettingValuesFromDevice() {
   const group = CURRENT_GROUP;
   settingLiveRefreshInFlight = true;
   try {
-    const unitsChanged = await refreshSettingUnits();
-    if (unitsChanged && CURRENT_GROUP === group && shouldRefreshSettingValues()) {
-      await renderItems(group, { animateItems: false });
-      return;
-    }
     const values = await fetchSettingGroupValues(group, { force: true });
     // The user may have navigated while the read was in flight.
     if (CURRENT_GROUP === group && shouldRefreshSettingValues()) {

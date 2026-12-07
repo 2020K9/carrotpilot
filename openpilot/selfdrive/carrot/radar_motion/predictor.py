@@ -17,8 +17,6 @@ from functools import lru_cache
 from statistics import median
 from typing import Any
 
-from openpilot.selfdrive.carrot.radar_motion import native
-
 
 MOTION_HORIZONS_S = (
   0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0,
@@ -662,37 +660,26 @@ def _radar_path(
   return _path_geometry(_path_key(path))[0]
 
 
-# Stopping trajectories pack their final time samples into centimetres. Their
-# individual headings cannot define the lateral offset of a point beyond the
-# observed path. Use a spatial chord there, without extending the search path.
-TERMINAL_PATH_TANGENT_SPAN_M = 2.0
-
-
-@lru_cache(maxsize=8)
-def _terminal_path_tangent(
+@lru_cache(maxsize=256)
+def _project_to_model_path_cached(
   path: tuple[tuple[float, float], ...],
-) -> tuple[float, float, float, float] | None:
+  x: float,
+  y: float,
+) -> ModelPathProjection:
   points, segments = _path_geometry(path)
-  remaining = TERMINAL_PATH_TANGENT_SPAN_M
-  for x0, y0, tx, ty, length, _ in reversed(segments):
-    if length < remaining:
-      remaining -= length
-      continue
-    anchor_x = x0 + tx * (length - remaining)
-    anchor_y = y0 + ty * (length - remaining)
-    dx = points[-1][0] - anchor_x
-    dy = points[-1][1] - anchor_y
-    span = math.hypot(dx, dy)
-    # Arc length alone is not support if a looping/reversing tail folds back
-    # onto itself. Do not manufacture a heading from its tiny net movement.
-    if dx <= 0.0 or span < 0.5 * TERMINAL_PATH_TANGENT_SPAN_M:
-      return None
-    total_s = segments[-1][5] + segments[-1][4]
-    return dx / span, dy / span, total_s, max(point[0] for point in points)
-  return None
+  if not points:
+    raise ValueError("model path is required for dPath prediction")
+  if not segments:
+    center_x, center_y = points[0]
+    return ModelPathProjection(
+      x - center_x,
+      center_x,
+      center_y,
+      1.0,
+      0.0,
+      y - center_y,
+    )
 
-
-def _nearest_segment_python(segments, x, y):
   best_values: tuple[
     float, float, float, float, float, float,
   ] | None = None
@@ -724,45 +711,7 @@ def _nearest_segment_python(segments, x, y):
         tangent_y,
         -tangent_y * offset_x + tangent_x * offset_y,
       )
-  return best_values
-
-
-@lru_cache(maxsize=256)
-def _project_to_model_path_cached(
-  path: tuple[tuple[float, float], ...],
-  x: float,
-  y: float,
-) -> ModelPathProjection:
-  points, segments = _path_geometry(path)
-  if not points:
-    raise ValueError("model path is required for dPath prediction")
-  if not segments:
-    center_x, center_y = points[0]
-    return ModelPathProjection(
-      x - center_x,
-      center_x,
-      center_y,
-      1.0,
-      0.0,
-      y - center_y,
-    )
-
-  best_values = native.nearest_segment(segments, x, y) if native.nearest_segment is not None else None
-  if best_values is None:
-    best_values = _nearest_segment_python(segments, x, y)
   assert best_values is not None
-  terminal = _terminal_path_tangent(path)
-  if terminal is not None:
-    tangent_x, tangent_y, total_s, max_x = terminal
-    path_s, center_x, center_y, _, _, _ = best_values
-    if x > max_x and path_s >= total_s - TERMINAL_PATH_TANGENT_SPAN_M:
-      # Keep the nearest point and arc position on the measured polyline.
-      # Only its terminal normal needs spatial support: a nearly sideways
-      # 3 cm segment must not turn 11 m of forward separation into dPath.
-      best_values = (
-        path_s, center_x, center_y, tangent_x, tangent_y,
-        -tangent_y * (x - center_x) + tangent_x * (y - center_y),
-      )
   return ModelPathProjection(*best_values)
 
 

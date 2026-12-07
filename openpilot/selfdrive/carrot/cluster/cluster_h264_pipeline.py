@@ -14,7 +14,6 @@ import threading
 import time
 from typing import Any
 
-from cluster_tx_stats import TX, count_h264_pictures
 from cluster_usb_display import TuringUsbDisplay
 
 
@@ -26,7 +25,6 @@ DEFAULT_H264_FFMPEG_ENCODER = "libx264"
 DEFAULT_H264_SLICE_MAX_BYTES = 4096
 DEFAULT_H264_ENCODER_ALIGN = 16
 DEFAULT_H264_RATE_CONTROL = "vbr-cfr"
-
 
 NATIVE_INPUT_FORMATS = {
     "auto": 0,
@@ -80,11 +78,6 @@ class _NativeAccessUnit:
     chunks: tuple[bytes, ...]
     codec_config: bool
     keyframe: bool
-
-
-def _unit_pictures(unit) -> int:
-    """K9HudNavdy 2 전송 FPS: one native access unit = one picture unless it carries codec config only"""
-    return 1 if not unit.codec_config else min(1, count_h264_pictures(b"".join(unit.chunks))[0])
 
 
 @dataclass
@@ -192,15 +185,14 @@ def _h264_start_code_len(data: bytes, index: int) -> int:
 def _h264_start_codes(data: bytes) -> list[tuple[int, int]]:
     positions: list[tuple[int, int]] = []
     index = 0
-    while True:
-        found = data.find(b"\x00\x00\x01", index)
-        if found < 0:
-            return positions
-        # A four-byte prefix contains the three-byte one at offset one.
-        # Do not borrow a byte from a prefix already consumed above.
-        start = found - 1 if found > index and data[found - 1] == 0 else found
-        positions.append((start, found + 3 - start))
-        index = found + 3
+    while index + 3 <= len(data):
+        start_len = _h264_start_code_len(data, index)
+        if start_len:
+            positions.append((index, start_len))
+            index += start_len
+        else:
+            index += 1
+    return positions
 
 
 def _h264_nals(data: bytes) -> list[tuple[int, int, int]]:
@@ -760,7 +752,6 @@ class H264UsbPipeline:
         dump_path: str,
         debug: bool,
         diagnose_interval_s: float = 0.0,
-        ffmpeg_threads: int = 0,
     ) -> None:
         self.usb_display = usb_display
         self.width = int(width)
@@ -777,9 +768,6 @@ class H264UsbPipeline:
         self.ffmpeg_path = ffmpeg_path
         self.ffmpeg_encoder_request = ffmpeg_encoder
         self.ffmpeg_encoder_name = ffmpeg_encoder
-        self.ffmpeg_threads = int(ffmpeg_threads)
-        if not 0 <= self.ffmpeg_threads <= 16:
-            raise ValueError("ffmpeg_threads must be between 0 (automatic) and 16")
         self.ffmpeg_muxer_name = ""
         self.device_path = device_path
         self.input_format = input_format
@@ -800,7 +788,6 @@ class H264UsbPipeline:
         self._sps_patch_cache: tuple[bytes, bytes] | None = None
         self.chunk_size = 0
         self._chunks_sent = 0
-        self._chunks_completed = 0
         self._proc: subprocess.Popen[bytes] | None = None
         self._stdout_thread: threading.Thread | None = None
         self._stderr_thread: threading.Thread | None = None
@@ -904,7 +891,6 @@ class H264UsbPipeline:
         self._set_native_slice_max_bytes(lib, handle)
         self._set_native_rate_control(lib, handle)
         self._set_native_realtime_priority(lib, handle)
-        self._set_native_qp_range(lib, handle)
 
         if lib.cluster_h264_encoder_bridge_open(handle) != 0:
             raise RuntimeError(self._native_error_text("native H264 encoder open failed"))
@@ -981,7 +967,6 @@ class H264UsbPipeline:
             "Starting H264 USB ffmpeg encoder: "
             f"{self.ffmpeg_encoder_name} {self.encoder_width}x{self.encoder_height}@{self.fps} "
             f"bitrate={self.bitrate} gop={self.gop} muxer={self.ffmpeg_muxer_name} "
-            f"threads={self.ffmpeg_threads or 'auto'} "
             "packetize=access-unit "
             f"chunk_ack={'soft' if self.wait_for_ack and self.soft_ack else ('on' if self.wait_for_ack else 'off')}"
             f"{self._diagnose_text()}",
@@ -1775,12 +1760,6 @@ class H264UsbPipeline:
             "+low_delay",
         ]
         if encoder == "libx264":
-            # Bound both the RGBA conversion pool and the encoder pool. Limiting
-            # only x264 leaves FFmpeg's automatically sized filter pool active.
-            # Other encoders and the default automatic setting retain their policy.
-            if self.ffmpeg_threads:
-                command[1:1] = ["-filter_threads", str(self.ffmpeg_threads)]
-                command.extend(["-threads:v", str(self.ffmpeg_threads)])
             command.extend(
                 [
                     "-preset",
@@ -1974,19 +1953,6 @@ class H264UsbPipeline:
         if set_slice_max(handle, self.slice_max_bytes) != 0:
             raise RuntimeError(self._native_error_text("native H264 slice max-byte setup failed"))
 
-    def _set_native_qp_range(self, lib: ctypes.CDLL, handle: int) -> None:
-        limits = getattr(self.usb_display, "h264_qp_range", None)
-        if limits is None:
-            return
-        try:
-            setter = lib.cluster_h264_encoder_bridge_set_qp_range
-        except AttributeError as exc:
-            raise RuntimeError("Display H264 QP limits require rebuilding the native HUD encoder") from exc
-        setter.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-        setter.restype = ctypes.c_int
-        if setter(handle, *limits) != 0:
-            raise RuntimeError(self._native_error_text("native H264 QP range setup failed"))
-
     def _set_native_rate_control(self, lib: ctypes.CDLL, handle: int) -> None:
         try:
             set_rate_control = lib.cluster_h264_encoder_bridge_set_rate_control
@@ -2096,32 +2062,7 @@ class H264UsbPipeline:
         if packet_queue is None or not chunks:
             return
 
-        if self._closing:
-            return
-
         incoming = _NativeAccessUnit(tuple(chunks), codec_config, keyframe)
-        if getattr(self.usb_display, "h264_preserve_reference_frames", False):
-            # Backpressure the HUD encoder while TCP catches up. A 250ms queue
-            # wait is not evidence of a disconnected link; restarting here turns
-            # a short network stall into a complete display shutdown. Keep the
-            # same three slots and reference order. Only expire a sender that
-            # makes no progress; a large paced frame may take more than 3s.
-            deadline = time.monotonic() + 3.0
-            completed = self._chunks_completed
-            while not self._closing:
-                self.check_error()
-                try:
-                    packet_queue.put(incoming, timeout=0.05)
-                    self._record_h264_queue_depth(packet_queue.qsize())
-                    return
-                except queue.Full:
-                    if self._chunks_completed != completed:
-                        completed = self._chunks_completed
-                        deadline = time.monotonic() + 3.0
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError("Display disconnected; reconnect required") from ConnectionError(
-                            "H264 reference queue stalled for 3s; restart stream")
-            return
         dropped: list[_NativeAccessUnit] = []
         with self._packet_queue_lock:
             pending: list[_NativeAccessUnit] = []
@@ -2153,7 +2094,6 @@ class H264UsbPipeline:
             queue_depth = packet_queue.qsize()
 
         if dropped:
-            TX.fail(sum(_unit_pictures(unit) for unit in dropped))
             self._record_h264_drop(len(dropped), sum(len(unit.chunks) for unit in dropped))
         self._record_h264_queue_depth(queue_depth)
 
@@ -2250,7 +2190,6 @@ class H264UsbPipeline:
         try:
             fd = proc.stdout.fileno()
             chunk_size = max(1, self.chunk_size)
-            picture_tail = b""
             while True:
                 chunk = os.read(fd, chunk_size)
                 if not chunk:
@@ -2264,8 +2203,8 @@ class H264UsbPipeline:
                 self._debug_log_packetize(self.backend_name, read_index, chunk, chunks, chunk_size)
                 self._write_dump(chunk)
                 self._record_h264_unit(self.backend_name, chunk, chunks)
-                pictures, picture_tail = count_h264_pictures(chunk, picture_tail)
-                self._send_h264_frame(chunks, chunk_size, self.backend_name, pictures)
+                for packet_chunk in chunks:
+                    self._send_h264_chunk(packet_chunk, chunk_size, source=self.backend_name)
         except BaseException as exc:
             with self._condition:
                 if not self._closing:
@@ -2284,39 +2223,18 @@ class H264UsbPipeline:
         try:
             chunk_size = max(1, self.chunk_size)
             while True:
-                if self._closing:
-                    return
-                try:
-                    item = packet_queue.get(timeout=0.25)
-                except queue.Empty:
-                    continue
+                item = packet_queue.get()
                 if item is None:
                     return
-                if self._closing:
-                    return
-                self._send_h264_frame(item.chunks, chunk_size, "native", _unit_pictures(item))
+                for chunk in item.chunks:
+                    self._send_h264_chunk(chunk, chunk_size, source="native")
         except BaseException as exc:
             with self._condition:
                 if not self._closing:
                     self._error = exc
                 self._condition.notify_all()
 
-    def _send_h264_frame(self, chunks, chunk_size: int, source: str, pictures: int) -> None:
-        """K9HudNavdy 2 전송 FPS: pictures count as sent only when every chunk send returned success."""
-        ok = True
-        try:
-            for chunk in chunks:
-                if self._closing:
-                    return
-                ok = self._send_h264_chunk(chunk, chunk_size, source=source) and ok
-        except BaseException:
-            if pictures:
-                TX.fail(pictures)
-            raise
-        if pictures:
-            (TX.sent if ok else TX.fail)(pictures)
-
-    def _send_h264_chunk(self, chunk: bytes, chunk_size: int, *, source: str, is_last: bool = False) -> bool:
+    def _send_h264_chunk(self, chunk: bytes, chunk_size: int, *, source: str, is_last: bool = False) -> None:
         self._chunks_sent += 1
         self._debug_usb_bytes += len(chunk)
         self._debug_max_chunk_bytes = max(self._debug_max_chunk_bytes, len(chunk))
@@ -2334,17 +2252,15 @@ class H264UsbPipeline:
                 flush=True,
             )
         profile_stage = time.perf_counter()
-        result = self.usb_display.send_h264_chunk(
+        self.usb_display.send_h264_chunk(
             chunk,
             is_last=is_last,
             wait_for_ack=self.wait_for_ack,
             require_ack_response=not self.soft_ack,
         )
-        self._chunks_completed += 1
         elapsed_ms = (time.perf_counter() - profile_stage) * 1000.0
         self._add_sample_value("usb_h264.send_chunk", elapsed_ms)
         self._record_h264_send(source, len(chunk), elapsed_ms)
-        return result is not False
 
     def _read_stderr(self) -> None:
         proc = self._proc

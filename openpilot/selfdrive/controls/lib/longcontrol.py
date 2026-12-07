@@ -6,7 +6,6 @@ from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.common.pid import PIDController
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.common.params import Params
-from opendbc.car.hyundai.values import is_ray_pedal_control
 from openpilot.selfdrive.controls.lib.cruise_coasting import (
   CruiseCoastingControl, MAX_PLAN_AGE, coasting_relief, no_coasting_lead,
 )
@@ -79,14 +78,9 @@ class LongControl:
     self._refresh_stopping_accel()
     self.j_lead = 0.0
 
-    ray_pedal_control = is_ray_pedal_control(CP)
-    self.hyundai_fixed_longitudinal_tuning = CP.brand == "hyundai" and not ray_pedal_control
+    self.hyundai_fixed_longitudinal_tuning = CP.brand == "hyundai"
     if self.hyundai_fixed_longitudinal_tuning:
       self._apply_hyundai_longitudinal_tuning()
-    elif ray_pedal_control:
-      self._refresh_longitudinal_tuning()
-    elif CP.brand == "toyota":
-      self._apply_toyota_longitudinal_tuning()
 
     self.use_accel_pid = False
     if CP.brand == "toyota":
@@ -113,22 +107,12 @@ class LongControl:
   def _refresh_longitudinal_tuning(self):
     if self.hyundai_fixed_longitudinal_tuning:
       self._apply_hyundai_longitudinal_tuning()
-    elif self.CP.brand == "toyota":
-      self._apply_toyota_longitudinal_tuning()
     elif len(self.CP.longitudinalTuning.kpBP) == 1 and len(self.CP.longitudinalTuning.kiBP) == 1:
       longitudinalTuningKpV = self.params.get_float("LongTuningKpV") * 0.01
       longitudinalTuningKiV = self.params.get_float("LongTuningKiV") * 0.001
       self.pid._k_p = (self.CP.longitudinalTuning.kpBP, [longitudinalTuningKpV])
       self.pid._k_i = (self.CP.longitudinalTuning.kiBP, [longitudinalTuningKiV])
       self.pid.k_f = self.params.get_float("LongTuningKf") * 0.01
-
-  def _apply_toyota_longitudinal_tuning(self):
-    # Toyota's CarController closes the acceleration loop at the PCM send rate.
-    # Pass the planner target through; a second acceleration PID here feeds
-    # measured-acceleration noise and duplicate correction into that loop.
-    self.pid._k_p = ([0.0], [0.0])
-    self.pid._k_i = ([0.0], [0.0])
-    self.pid.k_f = 1.0
 
   def reset(self):
     self.pid.reset()

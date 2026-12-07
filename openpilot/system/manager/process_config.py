@@ -4,9 +4,7 @@ import importlib.util
 
 from openpilot.cereal import car
 from openpilot.common.params import Params
-from openpilot.common.api import comma_connect_enabled
-from openpilot.selfdrive.carrot.ext_hud import ext_hud_active, read_ext_hud
-from openpilot.system.hardware import HARDWARE, PC, TICI
+from openpilot.system.hardware import PC, TICI
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 
 try:
@@ -64,11 +62,6 @@ def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
 
 
-def signal_color_observer(started: bool, params: Params, CP: car.CarParams) -> bool:
-  from openpilot.selfdrive.modeld.signal_color_shadow import requested
-  return started and requested()
-
-
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -81,12 +74,13 @@ def or_(*fns):
 def and_(*fns):
   return lambda *args: all(fn(*args) for fn in fns)
 
-def enable_dm(started, params, CP: car.CarParams) -> bool:
-  return started or params.get_bool("IsDriverViewEnabled")
-
 def enable_dm_model(started, params, CP: car.CarParams) -> bool:
   return (started and params.get_bool("DriverMonitoringEnabled") and
           not params.get_bool("DriverMonitoringSessionDisabled")) or params.get_bool("IsDriverViewEnabled")
+
+
+def enable_dm(started, params, CP: car.CarParams) -> bool:
+  return started or params.get_bool("IsDriverViewEnabled")
 
 #def enable_connect(started, params, CP: car.CarParams) -> bool:
 #  return params.get_int("EnableConnect") > 0
@@ -96,13 +90,10 @@ def enable_xiaoge_data(started, params, CP: car.CarParams) -> bool:
   return started and params.get_bool("ShareData")
 
 def cluster_hud_active(params: Params) -> bool:
-  # One carrot_cluster process for both ClusterHud=1 and K9ExtHud 0/1
-  # (K9ExtHud -1 = default -> exactly the old ClusterHud==1 check).
   try:
-    cluster_on = params.get_int("ClusterHud") == 1
+    return params.get_int("ClusterHud") == 1
   except Exception:
-    cluster_on = False
-  return cluster_on or ext_hud_active(read_ext_hud(params))
+    return False
 
 def enable_webrtc(started, params, CP: car.CarParams) -> bool:
   # Cluster HUD and Carrot Vision can consume the road camera concurrently.
@@ -114,16 +105,18 @@ def c3x_lite(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 
 
+
+
 def enable_cluster_hud(started, params, CP: car.CarParams) -> bool:
   return cluster_hud_active(params)
 
 procs = [
-  DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", enabled=comma_connect_enabled()),
+  DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid"),
 
   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
   NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
   # Preserve generic multi-camera WebRTC for notCar users. Carrot Vision on a
-  # real device is road-only and independently enabled by CarrotVisionEnabled.
+  # real device is road-only and remains gated by DisableDM == 2.
   NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], notcar),
   # Prewarm the hardware encoder with the rest of the onroad stack. The
   # encoder process stays idle until CarrotVisionActive is set by a session.
@@ -137,9 +130,7 @@ procs = [
   PythonProcess("micd", "openpilot.system.micd", iscar),
   PythonProcess("timed", "openpilot.system.timed", always_run, enabled=not PC),
 
-  PythonProcess("modeld", "openpilot.carrot.model_selector.modeld_runner", only_onroad),
-  PythonProcess("signalcolord", "openpilot.selfdrive.modeld.signal_color_shadow", signal_color_observer, spawn=True),
-  PythonProcess("jetlinkd", "openpilot.selfdrive.modeld.jetlink.daemon", always_run, enabled=TICI, restart_if_crash=True),
+  PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", only_onroad),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", enable_dm_model, enabled=(WEBCAM or not PC)),
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
   PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run, restart_if_crash=True),
@@ -169,7 +160,8 @@ procs = [
   PythonProcess("radard", "openpilot.selfdrive.carrot.radar.radard_dpath", only_onroad),
   PythonProcess("radarcan", "openpilot.selfdrive.carrot.radar.radarcan", only_onroad),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
-  PythonProcess("modem", "openpilot.system.hardware.tici.modem", always_run, enabled=TICI and HARDWARE.get_device_type() != "tici"),
+  PythonProcess("jetlinkd", "openpilot.selfdrive.modeld.jetlink.daemon", always_run, enabled=TICI),
+  PythonProcess("modem", "openpilot.system.hardware.tici.modem", always_run, enabled=TICI),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", enable_updated, enabled=not PC),
   #PythonProcess("uploader", "openpilot.system.loggerd.uploader", enable_connect),
@@ -183,9 +175,7 @@ procs = [
   PythonProcess("webjoystick", "openpilot.tools.bodyteleop.web", notcar, enabled=BODYTELEOP_AVAILABLE),
   PythonProcess("joystick", "openpilot.tools.joystick.joystick_control", and_(joystick, iscar)),
 
-  # Recovery happens after manager's IPC threads are running. Do not fork that
-  # live interpreter: a blocked restart also stops managerState publication.
-  PythonProcess("carrot_man", "openpilot.selfdrive.carrot.carrot_man", always_run, restart_if_crash=True, spawn=True),
+  PythonProcess("carrot_man", "openpilot.selfdrive.carrot.carrot_man", always_run, restart_if_crash=True),#, enabled=not PC),
   # carrot_navi permanently owns TCP 7714 and publishes navigation data over cereal.
   PythonProcess("carrot_navi", "openpilot.selfdrive.carrot.carrot_navi", always_run, restart_if_crash=True),
 
@@ -195,9 +185,7 @@ procs = [
   PythonProcess("carrot_cluster", "openpilot.selfdrive.carrot.cluster_autorun", enable_cluster_hud, restart_if_crash=True),
 
   #Xiaoge data broadcaster (conditional on ShareData param)
-  # Starts after onroad readiness, when manager already has live IPC mappings.
-  # Launch a fresh interpreter instead of forking that running manager state.
-  PythonProcess("xiaoge_data", "openpilot.selfdrive.carrot.xiaoge_data", enable_xiaoge_data, spawn=True),
+  PythonProcess("xiaoge_data", "openpilot.selfdrive.carrot.xiaoge_data", enable_xiaoge_data),
 
   # C3x lite has no speaker; mirror alerts to the GPIO buzzer instead.
   PythonProcess("beep", "openpilot.selfdrive.controls.beep", c3x_lite, enabled=TICI),

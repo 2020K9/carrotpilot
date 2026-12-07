@@ -1,4 +1,4 @@
-"""Create an immutable signed 2020K9 GitHub Releases update manifest from a committed host bundle."""
+"""Create an immutable signed NAS update manifest from a committed host bundle."""
 import argparse
 import base64
 import json
@@ -16,25 +16,19 @@ def main():
   parser.add_argument('--key', type=Path, required=True)
   parser.add_argument('--model-url', required=True)
   parser.add_argument('--output', type=Path, required=True)
-  parser.add_argument('--model-spec', help='Committed model_catalog spec inside the shared bundle (default: bundle pin)')
   args = parser.parse_args()
   with tarfile.open(args.bundle) as archive:
     commit = archive.extractfile('SOURCE_COMMIT').read().decode().strip()
     pin = 'openpilot/selfdrive/modeld/jetlink/jetson_model.json'
     if pin not in archive.getnames():
       pin = 'openpilot/selfdrive/modeld/jetlink/cinque_v2.json'
-    if args.model_spec is not None:
-      if (not args.model_spec.startswith('openpilot/selfdrive/modeld/model_catalog/') or
-          '..' in args.model_spec.split('/') or not args.model_spec.endswith('.json')):
-        raise ValueError('Select a committed catalog model spec')
-      pin = args.model_spec
     spec = json.load(archive.extractfile(pin))
     compatibility = 'tools/jetlink/runtime_compatibility.json'
     storage_format = (json.load(archive.extractfile(compatibility))['protected_storage_format']
                       if compatibility in archive.getnames() else None)
   manifest = {'format': 1, 'source_commit': commit,
               'runtime': {'arch': 'aarch64', 'l4t': '36.4.7', 'tensorrt': '10.3.0'},
-              'bundle': {'url': f'https://github.com/2020K9/carrotpilot/releases/download/k9-jetlink-host-{commit}/precompiled-runtime.tar.gz',
+              'bundle': {'url': f'https://upload.shind0.synology.me/models/jetlink-host-{commit}/precompiled-runtime.tar.gz',
                          'sha256': digest(args.bundle), 'size': args.bundle.stat().st_size},
               'model': {'url': args.model_url, 'sha256': spec['sha256'], 'size': spec['nbytes']}}
   if storage_format is not None:

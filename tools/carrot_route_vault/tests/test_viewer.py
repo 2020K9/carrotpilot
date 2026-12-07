@@ -5,7 +5,6 @@ import re
 from types import SimpleNamespace
 from urllib.parse import quote, urlparse
 
-import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from .. import viewer as viewer_module

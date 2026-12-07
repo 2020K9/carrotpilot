@@ -26,7 +26,7 @@ Xiaoge Vision 是 CarrotPilot 的本地视觉扩展。启用 `ShareData` 后，�
 | V-ASM 盲区识别 | 广角道路相机 `VISION_STREAM_WIDE_ROAD`、`assets/v_asm_model.onnx` | 仅当 `ShareData` 和 `OnnxBsdEnabled` 都开启时运行；轮流检测模型估算车道宽度至少 2m 的已配置左右 ROI，保持比例缩放至 352x352，并只使用近距离危险车辆类别。 |
 | 车载合并 | `customReservedRawData0` -> `card.py` | 车道类型只覆盖模型已识别的一侧，同时保留车辆原有颜色编码。视觉盲区与 OEM `leftBlindspot/rightBlindspot` 做 OR 合并，视觉结果永远不会清除 OEM 盲区；拆分来源写入带有效标记的 `CarState` 字段，并通过包含单调时钟时间戳的 `customReservedRawData1` 消息单独送给 UI。 |
 
-V-ASM 每一侧仅在以下条件全部满足时推理：
+V-ASM 仅在以下条件全部满足时推理：
 
 1. `ShareData` 与 `OnnxBsdEnabled` 均已启用，并且 V-ASM 模型和广角相机可用。
 2. `carState` 与 `modelV2` 均处于 alive、valid 状态。
@@ -119,8 +119,9 @@ Each V-ASM side runs only when all conditions hold:
 3. That side has a configured ROI.
 4. Its `laneWidthLeft` or `laneWidthRight` is at least 2.0 m.
 
-Speed and `modelV2.meta.laneChangeDirection` are not activation gates. Eligible left and right sides
-are evaluated alternately, one side per inference.
+1. Speed is between 30 and 120 km/h.
+2. `modelV2.meta.laneChangeDirection` is explicitly left or right.
+3. The target-side `laneWidthLeft` or `laneWidthRight` is at least 3.0 m.
 
 `card.py` discards lane results older than four seconds and blindspot results older than 1.5 seconds.
 This prevents stale visual state from affecting the UI or lane-change decision after a camera, model,
@@ -132,11 +133,11 @@ With `ShareData` enabled, a card at the lower right shows VISION status, the lat
 time, and left/right solid or dashed icons. `?` means unknown; waiting or stale results do not retain
 recognized icons. BSD distinguishes standby, no detection on the evaluated side, and detection.
 Only a freshly evaluated side can show no detection; the other side is not assumed to have been checked.
-The card and side warnings remain visible with the camera hidden. With the road model visible,
-lanes use the same dash geometry as c3. A BSD barrier is amber for vehicle/OEM-only detection, blue
-for vision-only detection, and light red when both sources detect the same side; left and right are
-colored independently. Lane positions still come from the driving model; `lane.onnx` supplies only
-solid/dashed classification. OEM BSD warnings also work with `ShareData` off. Driving alerts remain on top.
+The card and amber side warnings remain visible with the camera hidden. With the road model visible,
+lanes use the same dash geometry as c3 and BSD adds amber roadside barriers. Lane positions still come
+from the driving model; `lane.onnx` supplies only solid/dashed classification.
+OEM BSD warnings also work with `ShareData` off. Driving alerts remain on top. The existing V-ASM
+speed, direction, and lane-width conditions are unchanged.
 
 ### Web settings and diagnostics
 
@@ -217,8 +218,9 @@ V-ASM의 각 측면은 다음 조건을 모두 만족할 때 실행됩니다.
 3. 해당 측 ROI가 설정되어 있습니다.
 4. 해당 측 `laneWidthLeft` 또는 `laneWidthRight`가 2.0m 이상입니다.
 
-속도와 `modelV2.meta.laneChangeDirection`은 실행 조건이 아닙니다. 조건을 만족하는 좌우 측면은 한 번에
-한 측면씩 번갈아 검사합니다.
+1. 속도가 30-120 km/h입니다.
+2. `modelV2.meta.laneChangeDirection`이 명시적으로 left 또는 right입니다.
+3. 대상 측 `laneWidthLeft` 또는 `laneWidthRight`가 3.0m 이상입니다.
 
 `card.py`는 4초가 지난 차선 결과와 1.5초가 지난 사각지대 결과를 무시합니다. 따라서 카메라, 모델 또는
 프로세스 장애 후 오래된 비전 상태가 UI나 차선 변경 판단에 사용되지 않습니다.
@@ -229,12 +231,11 @@ V-ASM의 각 측면은 다음 조건을 모두 만족할 때 실행됩니다.
 `?`는 차선 종류를 알 수 없다는 뜻이며, 결과를 기다리거나 오래된 결과만 남으면 인식 아이콘을 유지하지 않습니다.
 BSD는 ‘대기’, 검사한 쪽의 ‘미감지’, ‘감지’를 구분합니다. 방금 검사한 쪽만 미감지로 표시하고,
 검사하지 않은 반대쪽을 검사한 것으로 간주하지 않습니다.
-카메라 화면을 숨겨도 상태 표시와 좌우 BSD 경고는 남습니다. 도로 모델이 보일 때는 c3와 같은
-점선 구간을 사용합니다. 차선 위치는 주행 모델에서 가져오며,
+카메라 화면을 숨겨도 상태 표시와 노란색 좌우 BSD 경고는 남습니다. 도로 모델이 보일 때는 c3와 같은
+점선 구간을 사용하고 BSD를 노란색 도로 옆 표시로 그립니다. 차선 위치는 주행 모델에서 가져오며,
 `lane.onnx`는 실선·점선 종류만 제공합니다.
 차량 자체 BSD 경고는 `ShareData`가 꺼져 있어도 표시하며, 주행 경고는 가장 위에 나옵니다.
-V-ASM은 속도와 방향 요청에 관계없이 폭 2m 이상인 설정 측면을 검사합니다. BSD 벽은 차량·OEM만
-감지하면 호박색, 비전만 감지하면 파란색, 두 출처가 같은 쪽을 감지하면 연한 빨간색입니다.
+V-ASM의 기존 속도·방향·차선 폭 조건은 유지합니다.
 
 ### 웹 설정과 진단
 
@@ -247,9 +248,7 @@ Carrot Web의 **설정 → 주행 제어 → 차량 조향 → ONNX 차선·BSD*
 - V-ASM 패널은 실행 조건, 대상 측, 차선 폭을 표시하며 광각 영상에서 좌우 사각지대 다각형을 편집할 수 있습니다.
 - 로컬 설정을 저장하기 전에는 내장 1928x1208 광각 기본 다각형을 사용합니다. 주석을 초기화하면 로컬 설정이 제거됩니다.
 
-BSD 신뢰도 기본값은 94%이고 조정 범위는 0-100%입니다. 활성화된 BSD는 시작 기준보다 신뢰도가
-15%p 낮아질 때 해제되어 임계값 주변의 표시 변동을 줄입니다. 웹의 임계값, 평활 시간, 추론 간격은
-검증용입니다. 서비스가 실행되는 동안 차선 인식은 항상 활성화되어 웹
+웹의 임계값, 평활 시간, 추론 간격은 검증용입니다. 서비스가 실행되는 동안 차선 인식은 항상 활성화되어 웹
 동작 때문에 시스템 차선 결과가 중단되지 않습니다.
 
 `Latency`는 영상 전처리, 모델 계산, 후처리 한 번에 걸린 실제 시간이며 스레드 대기도 포함합니다. 웹 통신

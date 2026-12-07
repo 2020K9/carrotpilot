@@ -24,8 +24,6 @@ from cluster_navi import fresh_carrot_navi, parse_carrot_navi, resolve_navi_spee
 from cluster_navi_source import NaviIpcMediaSource
 from cluster_route_replay import RouteLogParser, finite_float, frame_to_state, safe_get, safe_optional_float
 from cluster_utils import clamp
-from cluster_lat_values import LaneTextHold, applied_steer_delay_s, applied_steer_ratio, live_parameters_usable
-from cluster_lat_values import applied_torque, learned_delay, learned_torque_filtered
 
 
 def find_openpilot_root(start: Path) -> Path | None:
@@ -42,12 +40,7 @@ OPENPILOT_ROOT = find_openpilot_root(Path(__file__).resolve().parent)
 if OPENPILOT_ROOT is not None:
     sys.path.insert(0, str(OPENPILOT_ROOT))
 
-from openpilot.selfdrive.carrot.deceleration_source import (
-    deceleration_source_presentation,
-    external_navigation_connected,
-    format_vehicle_navi_junction,
-)
-VEHICLE_NAVI_CURVE_SPEED_MAX_KPH = 250.0
+from openpilot.selfdrive.carrot.deceleration_source import deceleration_source_presentation, external_navigation_connected
 
 LIVE_NAV_ROUTE_MAX_POINTS = 4096
 LIVE_NAVI_IMAGE_BASE64_MAX_CHARS = 2 * 1024 * 1024
@@ -56,8 +49,6 @@ ACCELERATION_DUE_TO_GRAVITY = 9.80665
 DEFAULT_MAX_LATERAL_ACCEL = 3.0
 SELFDRIVE_STATE_TIMEOUT_SECONDS = 5.0
 SELFDRIVE_UNRESPONSIVE_TIMEOUT_SECONDS = 10.0
-# modelV2 publishes at 20 Hz; older lane-line confidence is shown as unknown.
-LANE_LINE_CONFIDENCE_MAX_AGE_S = 0.5
 
 
 def deceleration_source_display_label(source: str | None) -> str:
@@ -125,210 +116,6 @@ def live_route_parser() -> RouteLogParser:
     return RouteLogParser(recompute_cutins=False)
 
 
-
-def _resource_percent(value) -> float | None:
-    value = finite_float(value)
-    return value if value is not None and 0.0 <= value <= 100.0 else None
-
-
-def live_comma_resources(device_state) -> tuple[float | None, float | None, float | None] | None:
-    """K9HudNavdy 2: comma CPU (core average), GPU, memory % straight from deviceState; None for a missing value."""
-    if device_state is None:
-        return None
-    try:
-        cores = [v for v in (_resource_percent(c) for c in (safe_get(device_state, "cpuUsagePercent", None) or ())) if v is not None]
-    except TypeError:
-        cores = []
-    return (sum(cores) / len(cores) if cores else None,
-            _resource_percent(safe_get(device_state, "gpuUsagePercent", None)),
-            _resource_percent(safe_get(device_state, "memoryUsagePercent", None)))
-
-_COMMA_THERMAL = {0: "green", 1: "yellow", 2: "red", 3: "danger"}
-_COMMA_TEMPS = (("CPU", "cpuTempC"), ("GPU", "gpuTempC"), ("MEM", "memoryTempC"), ("PMIC", "pmicTempC"),
-                ("SOC", "bottomSocTempC"), ("DSP", "dspTempC"))
-
-
-def _temp_values(raw) -> list[float]:
-    if raw is None:
-        return []
-    try:
-        items = list(raw) if not isinstance(raw, (int, float, str)) else [raw]
-    except TypeError:
-        items = [raw]
-    values = [finite_float(v) for v in items]
-    return [round(v, 1) for v in values if v is not None and -20.0 <= v <= 150.0 and v != 0.0]
-
-
-def live_comma_diag(device_state, model_v2=None, car_rx_age_s: float | None = None,
-                    roundtrip_ms: float | None = None) -> dict | None:
-    """K9HudNavdy 2 diagnostics, comma side: only what deviceState already carries (cores keep their real count),
-    modelV2.modelExecutionTime (the whole model.run() in modeld = 콤마 모델 실행, comma clock), the Jetson round trip
-    (request sent -> result received, comma monotonic in modeld; None when comma's own model ran) and the age of the
-    last new valid carState (comma clock). None for a missing value, never guessed; None overall without deviceState."""
-    if device_state is None:
-        return None
-    try:
-        cores = [_resource_percent(c) for c in (safe_get(device_state, "cpuUsagePercent", None) or ())]
-    except TypeError:
-        cores = []
-    temps = []
-    for name, field_name in _COMMA_TEMPS:
-        values = _temp_values(safe_get(device_state, field_name, None))
-        if values:
-            temps.append((name, max(values), values))
-    power = finite_float(safe_get(device_state, "powerDrawW", None))
-    fan = finite_float(safe_get(device_state, "fanSpeedPercentDesired", None))
-    thermal = safe_get(device_state, "thermalStatus", None)
-    if thermal is not None and not isinstance(thermal, str):
-        try:
-            thermal = _COMMA_THERMAL.get(int(thermal))
-        except (TypeError, ValueError):
-            thermal = str(thermal)
-    model_s = finite_float(safe_get(model_v2, "modelExecutionTime", None)) if model_v2 is not None else None
-    valid = [c for c in cores if c is not None]
-    return {
-        "cores": cores,
-        "cpu": sum(valid) / len(valid) if valid else None,
-        "gpu": _resource_percent(safe_get(device_state, "gpuUsagePercent", None)),
-        "mem_pct": _resource_percent(safe_get(device_state, "memoryUsagePercent", None)),
-        "temps": temps,
-        "power_w": power if power is not None and 0.0 < power < 100.0 else None,
-        "free_pct": _resource_percent(safe_get(device_state, "freeSpacePercent", None)),
-        "thermal": str(thermal) if thermal else None,
-        "fan_pct": fan if fan is not None and 0.0 <= fan <= 100.0 else None,
-        "model_ms": model_s * 1000.0 if model_s is not None and 0.0 < model_s < 10.0 else None,
-        "roundtrip_ms": roundtrip_ms if roundtrip_ms is not None and math.isfinite(roundtrip_ms) and 0.0 < roundtrip_ms < 10000.0
-        else None,
-        "car_rx_age_s": car_rx_age_s if car_rx_age_s is not None and math.isfinite(car_rx_age_s) and car_rx_age_s >= 0.0 else None,
-    }
-
-
-def jetlink_roundtrip_ms(params=None) -> float | None:
-    """K9HudNavdy 2 젯슨 왕복: modeld's fresh Jetlink status (comma monotonic, request sent -> result received).
-    None when the Jetson is not the active model (comma's own model ran) or the status is missing / stale.
-    A Jetson panel gets the same comma value through its snapshot (params.jetlink_roundtrip_ms)."""
-    try:
-        if callable(getattr(params, "jetlink_roundtrip_ms", None)):
-            value = params.jetlink_roundtrip_ms()
-        else:
-            from openpilot.common.jetlink_status import MODEL_STATUS, _fresh
-            status = _fresh(MODEL_STATUS)
-            value = status.get("roundtrip_ms") if status.get("active") is True else None
-        value = finite_float(value) if value is not None else None
-    except Exception:
-        return None
-    return value if value is not None and 0.0 < value < 10000.0 else None
-
-
-def jetlink_nav_model_running(params=None) -> bool:
-    """12/02 NOO: the Jetson nav model runs now (comma: modeld's fresh Jetlink status; a Jetson panel: the comma value
-    carried in its snapshot, params.jetlink_nav_model_active)."""
-    try:
-        if callable(getattr(params, "jetlink_nav_model_active", None)):
-            return params.jetlink_nav_model_active() is True
-        from openpilot.common.jetlink_status import MODEL_STATUS, _read
-        from k9_drive_badges import nav_model_running
-        return nav_model_running(_read(MODEL_STATUS))
-    except Exception:
-        return False
-
-
-class TaxiSpeedSampleReader:
-    """Every carState (not the conflated latest) for the K9ExtHud=1 taxi meter: a separate
-    non-conflated socket, opened on first use (K9ExtHud=1 only) and closed when the meter is off."""
-
-    def __init__(self, messaging: Any) -> None:
-        self._messaging = messaging
-        self._sock: Any | None = None
-
-    def drain(self) -> list[tuple[float, float]]:
-        if self._sock is None:
-            try:
-                self._sock = self._messaging.sub_sock("carState", conflate=False)
-            except Exception:
-                self._sock = None
-            return []
-        out: list[tuple[float, float]] = []
-        try:
-            msgs = self._messaging.drain_sock(self._sock)
-        except Exception:
-            return out
-        for msg in msgs:
-            try:
-                out.append((int(msg.logMonoTime) * 1e-9, float(msg.carState.vEgo)))
-            except Exception:
-                continue
-        return out
-
-    def stop(self) -> None:
-        self._sock = None
-
-
-class TaxiOccupantReader:
-    """K9ExtHud=1 C1 meter: passenger-seat occupant flag from CAN 0x500 (ACU14 CF_TTL_Ind, bits 2-3) on bus 0.
-    Own non-conflated 'can' socket, opened on first use (K9ExtHud=1 only), read-only. Cost cap: raw messages
-    are received every frame but only the newest OCC_PARSE_TAIL (~150 ms of CAN at 100 Hz; 0x500 is ~10 Hz)
-    are parsed, at most every OCC_PARSE_PERIOD_S."""
-
-    OCC_PARSE_TAIL = 15
-    OCC_PARSE_PERIOD_S = 0.25
-    MAX_RAW_PER_CALL = 400
-
-    def __init__(self, messaging: Any) -> None:
-        self._messaging = messaging
-        self._sock: Any | None = None
-        self._tail: list = []
-        self._next_parse = 0.0
-        self.last: tuple[float, bool] | None = None   # (logMonoTime s, present)
-        self._new_t: float | None = None               # logMonoTime of the frame poll_new() returned last
-
-    def poll(self, now: float | None = None) -> tuple[float, bool] | None:
-        if self._sock is None:
-            try:
-                self._sock = self._messaging.sub_sock("can", conflate=False)
-            except Exception:
-                self._sock = None
-            return None
-        try:
-            for _ in range(self.MAX_RAW_PER_CALL):
-                dat = self._sock.receive(non_blocking=True)
-                if dat is None:
-                    break
-                self._tail.append(dat)
-                if len(self._tail) > self.OCC_PARSE_TAIL:
-                    del self._tail[0]
-        except Exception:
-            return self.last
-        now = time.monotonic() if now is None else now
-        if now < self._next_parse or not self._tail:
-            return self.last
-        self._next_parse = now + self.OCC_PARSE_PERIOD_S
-        tail, self._tail = self._tail, []
-        for dat in reversed(tail):
-            try:
-                msg = self._messaging.log_from_bytes(dat)
-                for c in msg.can:
-                    if c.address == 0x500 and c.src == 0 and len(c.dat) >= 1:
-                        self.last = (int(msg.logMonoTime) * 1e-9, ((c.dat[0] >> 2) & 0x3) == 1)
-                        return self.last
-            except Exception:
-                continue
-        return self.last
-
-    def poll_new(self, now: float | None = None) -> tuple[float, bool] | None:
-        """poll(), but only a frame newer than the one poll_new() returned last time; None = no new 0x500 frame."""
-        last = self.poll(now)
-        if last is None or (self._new_t is not None and last[0] <= self._new_t):
-            return None
-        self._new_t = last[0]
-        return last
-
-    def stop(self) -> None:
-        self._sock = None
-        self._tail = []
-        self._new_t = None
-
-
 class OpenpilotLiveSource:
     def __init__(self, include_can: bool = False, timeout_ms: int = 0) -> None:
         try:
@@ -348,7 +135,6 @@ class OpenpilotLiveSource:
             self.log = None
         self.services = list(LIVE_SERVICES_BASE + (LIVE_CAN_SERVICES if include_can else ()))
         self.sm = messaging.SubMaster(self.services)
-        self._taxi_speed_reader: TaxiSpeedSampleReader | None = None
         self.parser = live_route_parser()
         self.parser.trip_report_tracker.set_onroad(False)
         self.timeout_ms = max(0, int(timeout_ms))
@@ -499,28 +285,6 @@ class OpenpilotLiveSource:
         if self.profile_enabled:
             self._profile_samples.append((name, (time.perf_counter() - start_time) * 1000.0))
 
-    def drain_taxi_speed_samples(self) -> list[tuple[float, float]]:
-        """K9ExtHud=1: every carState (logMonoTime s, vEgo m/s) since the last call."""
-        if self._taxi_speed_reader is None:
-            self._taxi_speed_reader = TaxiSpeedSampleReader(self.messaging)
-        return self._taxi_speed_reader.drain()
-
-    def stop_taxi_speed_samples(self) -> None:
-        if self._taxi_speed_reader is not None:
-            self._taxi_speed_reader.stop()
-            self._taxi_speed_reader = None
-        if getattr(self, "_taxi_occ_reader", None) is not None:
-            self._taxi_occ_reader.stop()
-            self._taxi_occ_reader = None
-
-    def poll_taxi_occupant(self) -> tuple[float, bool] | None:
-        """K9ExtHud=1: (logMonoTime s, passenger present) of a NEW CAN 0x500 bus0 frame since the last call,
-        None = no new frame. (The reader keeps its last value; handing that on again every frame would hide a
-        lost signal from the 2 s stale check of the C1 meter.)"""
-        if getattr(self, "_taxi_occ_reader", None) is None:
-            self._taxi_occ_reader = TaxiOccupantReader(self.messaging)
-        return self._taxi_occ_reader.poll_new()
-
     def update(self) -> ClusterUiState:
         profile_stage = self._profile_start()
         self.sm.update(self.timeout_ms)
@@ -570,31 +334,10 @@ class OpenpilotLiveSource:
                 self._egpu_active = bool(params is not None and params.get_bool("UsbGpuActive"))
             except Exception:
                 self._egpu_active = False
-            self._external_compute_label = ''
-            try:
-                if callable(getattr(params, 'external_compute_label', None)):
-                    self._external_compute_label = params.external_compute_label()
-                else:
-                    from openpilot.common.jetlink_status import badge
-                    device_badge = badge()
-                    if device_badge and device_badge[1] == 'active':
-                        self._external_compute_label = device_badge[0]
-            except Exception:
-                pass
-            self._k9_roundtrip_ms = jetlink_roundtrip_ms(params)
-            self._k9_nav_model_on = jetlink_nav_model_running(params)
             self._next_egpu_param_read_t = now + 1.0
 
         device_state = self._service_data("deviceState")
         onroad = self._service_alive("deviceState") and bool(safe_get(device_state, "started", False))
-        comma_resources = live_comma_resources(device_state) if self._service_alive("deviceState") else None
-        comma_diag = None
-        car_rx = self._k9_note_car_state(now)
-        if self._service_alive("deviceState"):  # K9HudNavdy 2 diagnostics (display only, comma clock)
-            comma_diag = live_comma_diag(device_state,
-                                         self._service_data("modelV2") if self._service_alive("modelV2") else None,
-                                         time.monotonic() - car_rx if car_rx is not None else None,
-                                         getattr(self, "_k9_roundtrip_ms", None))
         car_state = self._service_data("carState")
         fuel_gauge = safe_optional_float(car_state, "fuelGauge")
         if fuel_gauge is None or not 0.0 < fuel_gauge <= 1.0:
@@ -671,10 +414,6 @@ class OpenpilotLiveSource:
             carrot_navi_connected or bool(navi_dashboard is not None and navi_dashboard.connected),
         )
 
-        try:
-            k9_noo_on, k9_atc_on = self._live_drive_badges(carrot_man, state)
-        except Exception:
-            k9_noo_on, k9_atc_on = False, False
         speed_limit_kph, speed_limit_source = resolve_navi_speed_limit(
             state.speed_limit_kph,
             state.speed_limit_source,
@@ -692,19 +431,6 @@ class OpenpilotLiveSource:
             else None
         )
         vehicle_navi_available = bool(safe_get(carrot_man, "vehicleNaviAvailable", False))
-        raw_curve_speed = safe_optional_float(carrot_man, "vehicleNaviCurveCurrentSpeed")
-        if raw_curve_speed is None or raw_curve_speed <= 0.0 or raw_curve_speed >= VEHICLE_NAVI_CURVE_SPEED_MAX_KPH or external_nav_active:
-            vehicle_navi_curve_speed_kph = None
-        else:
-            vehicle_navi_curve_speed_kph = min(raw_curve_speed, VEHICLE_NAVI_CURVE_SPEED_MAX_KPH)
-        vehicle_navi_curve_is_ramp = bool(vehicle_navi_curve_speed_kph is not None and safe_get(carrot_man, "vehicleNaviCurveIsRamp", False))
-        vehicle_navi_junction_badge = ""
-        if not external_nav_active:
-            vehicle_navi_junction_badge = format_vehicle_navi_junction(
-                int(safe_get(carrot_man, "vehicleNaviJunctionType", 0) or 0),
-                int(safe_get(carrot_man, "vehicleNaviJunctionSide", 0) or 0),
-                float(safe_get(carrot_man, "vehicleNaviJunctionDistance", 0) or 0),
-            )
         if state.cruise_kph is not None and state.cruise_display_state != "off":
             # Keep this priority and the thresholds in sync with mici's SetSpeedOverride.
             longitudinal_plan = self._service_data("longitudinalPlan")
@@ -717,41 +443,17 @@ class OpenpilotLiveSource:
                 desired_speed = safe_optional_float(carrot_man, "desiredSpeed")
                 if desired_speed is not None and 0.0 < desired_speed < 200.0 and desired_speed < state.cruise_kph:
                     cruise_override_kph = desired_speed
-                    cruise_override_label, cruise_override_color_mode = deceleration_source_presentation(desired_source)
+                    cruise_override_label, cruise_override_color_mode = deceleration_source_presentation(
+                        desired_source, safe_get(carrot_man, 'decelProvider', ''))
 
-        left_lane_line_confidence, right_lane_line_confidence = self._live_lane_line_confidence(now)
-
-        try:
-            applied_sr, applied_sad = self._live_lat_values(now)
-        except Exception:
-            applied_sr, applied_sad = None, None
-        try:
-            (d_perc, d_s), (t_perc, t_af, t_fr) = self._live_learn_values(now)
-        except Exception:
-            (d_perc, d_s), (t_perc, t_af, t_fr) = (None, None), (None, None, None)
-        try:
-            t_af_learned, t_fr_learned = self._live_torque_learned()
-        except Exception:
-            t_af_learned, t_fr_learned = None, None
-        try:
-            learned_sr = self._live_learned_steer_ratio()
-        except Exception:
-            learned_sr = None
-        try:
-            k9_lane_offset, k9_lane_state, k9_lane_accel, k9_gap_l, k9_gap_r = self._live_lane_values(now)
-        except Exception:
-            k9_lane_offset, k9_lane_state, k9_lane_accel, k9_gap_l, k9_gap_r = None, None, None, None, None
         return replace(
             state,
             onroad=onroad,
             alert=self._live_cluster_alert(state.alert, onroad),
             egpu_active=getattr(self, "_egpu_active", False),
-            comma_resources=comma_resources,
-            comma_diag=comma_diag,
-            external_compute_label=getattr(self, '_external_compute_label', ''),
             external_nav_active=external_nav_active,
-            k9_noo_active=k9_noo_on,
-            k9_atc_active=k9_atc_on,
+            navi_owner=str(safe_get(carrot_man, 'naviOwner', '') or ''),
+            navi_lifecycle=str(safe_get(carrot_man, 'naviLifecycle', '') or ''),
             vehicle_navi_available=vehicle_navi_available,
             speed_limit_kph=speed_limit_kph,
             speed_limit_source=speed_limit_source,
@@ -767,144 +469,7 @@ class OpenpilotLiveSource:
             cruise_override_kph=cruise_override_kph,
             cruise_override_label=cruise_override_label,
             cruise_override_color_mode=cruise_override_color_mode,
-            left_lane_line_confidence=left_lane_line_confidence,
-            right_lane_line_confidence=right_lane_line_confidence,
-            applied_steer_ratio=applied_sr,
-            applied_steer_delay_s=applied_sad,
-            delay_learn_perc=d_perc,
-            delay_learn_s=d_s,
-            torque_learn_perc=t_perc,
-            torque_learn_lat_accel_factor=t_af,
-            torque_learn_friction=t_fr,
-            torque_filtered_lat_accel_factor=t_af_learned,
-            torque_filtered_friction=t_fr_learned,
-            learned_steer_ratio=learned_sr,
-            k9_lane_offset_m=k9_lane_offset,
-            k9_lane_state=k9_lane_state,
-            k9_lane_accel=k9_lane_accel,
-            k9_lane_gap_left_m=k9_gap_l,
-            k9_lane_gap_right_m=k9_gap_r,
-            vehicle_navi_curve_speed_kph=vehicle_navi_curve_speed_kph,
-            vehicle_navi_curve_is_ramp=vehicle_navi_curve_is_ramp,
-            vehicle_navi_junction_badge=vehicle_navi_junction_badge,
         )
-
-    def _live_drive_badges(self, carrot_man, state) -> tuple[bool, bool]:
-        """12/02 NOO / ATC badges: acting now, not merely switched on (k9_drive_badges)."""
-        from k9_drive_badges import atc_active, noo_active
-        car_control = self._service_data("carControl") if self._service_alive("carControl") else None
-        lat_active = bool(safe_get(car_control, "latActive", False)) if car_control is not None else False
-        enabled = bool(safe_get(car_control, "enabled", False)) if car_control is not None else False
-        nav_instruction = self._service_alive("navInstructionCarrot") and self._service_valid("navInstructionCarrot")
-        route = self._service_data("navRoute") if self._service_alive("navRoute") and self._service_valid("navRoute") else None
-        try:
-            route_live = route is not None and len(safe_get(route, "coordinates", ()) or ()) > 0
-        except TypeError:
-            route_live = False
-        noo = noo_active(bool(getattr(self, "_k9_nav_model_on", False)), nav_instruction, route_live, lat_active)
-        if carrot_man is None or not self._service_alive("carrotMan"):
-            return noo, False
-        atc = atc_active(safe_get(carrot_man, "atcType", ""), safe_get(carrot_man, "desiredSource", ""),
-                         safe_get(carrot_man, "desiredSpeed", None), getattr(state, "cruise_kph", None),
-                         lat_active, enabled)
-        return noo, atc
-
-    def _live_lane_values(self, now: float) -> tuple[float | None, int | None, float | None, float | None, float | None]:
-        """치우침 / 보정 / 좌·우 차선 간격 for the lines above SR / SAD (display only, see cluster_lat_values)."""
-        hold = getattr(self, "_lane_text_hold", None)
-        if hold is None:  # 11/13 05:12 "치우침 좌우 유지시켜라": steady text (hysteresis + short hold), display only
-            hold = self._lane_text_hold = LaneTextHold()
-        model = None
-        if self._service_alive("modelV2"):
-            receive_t = self._service_receive_time("modelV2") if hasattr(self, "_service_receive_time") else now
-            if receive_t is not None and 0.0 <= now - receive_t <= LANE_LINE_CONFIDENCE_MAX_AGE_S:
-                model = self._service_data("modelV2")
-        if model is None:
-            # no model frame within LANE_LINE_CONFIDENCE_MAX_AGE_S (stale / dead stream) -> "--" right away; the hold
-            # only bridges short invalid-line dips inside a live stream, it never keeps an old frame on screen
-            hold.reset()
-            offset = gap_l = gap_r = None
-        else:
-            offset, gap_l, gap_r = hold.update(model, now)
-        controls_state = self._service_data("controlsState") if self._service_alive("controlsState") else None
-        state = safe_get(controls_state, "k9LaneState") if controls_state is not None else None
-        accel = safe_get(controls_state, "k9LaneAccel") if controls_state is not None else None
-        try:
-            state = int(state) if state is not None else None
-        except (TypeError, ValueError):
-            state = None
-        return offset, state, finite_float(accel) if accel is not None else None, gap_l, gap_r
-
-    def _live_learn_values(self, now: float | None = None) -> tuple[tuple[int | None, float | None],
-                                                                     tuple[int | None, float | None, float | None]]:
-        """지연학습 / 토크학습 lines (display only, see cluster_lat_values.learned_delay / applied_torque).
-        LateralTorqueCustom / LateralTorqueAccelFactor / LateralTorqueFriction re-read once per second."""
-        now = time.monotonic() if now is None else now
-        if now >= getattr(self, "_next_torque_param_read_t", 0.0):
-            params = getattr(self, "params", None)
-            values = []
-            for key in ("LateralTorqueCustom", "LateralTorqueAccelFactor", "LateralTorqueFriction"):
-                try:
-                    values.append(float(params.get_float(key)) if params is not None else None)
-                except Exception:
-                    values.append(None)
-            self._torque_params = tuple(values)
-            self._next_torque_param_read_t = now + 1.0
-        custom, custom_laf, custom_fr = getattr(self, "_torque_params", (None, None, None))
-        live_delay = self._service_data("liveDelay") if self._service_alive("liveDelay") else None
-        live_torque = self._service_data("liveTorqueParameters") if self._service_alive("liveTorqueParameters") else None
-        return learned_delay(live_delay), applied_torque(live_torque, custom, custom_laf, custom_fr)
-
-    def _live_torque_learned(self) -> tuple[float | None, float | None]:
-        """학습 line: liveTorqueParameters Filtered as torqued publishes it, whatever LateralTorqueCustom is (display only)."""
-        live_torque = self._service_data("liveTorqueParameters") if self._service_alive("liveTorqueParameters") else None
-        return learned_torque_filtered(live_torque)
-
-    def _live_learned_steer_ratio(self) -> float | None:
-        """학습 조향비 line: liveParameters.steerRatio (display only)."""
-        live_parameters = self._service_data("liveParameters") if self._service_alive("liveParameters") else None
-        return safe_optional_float(live_parameters, "steerRatio") if live_parameters is not None else None
-
-    def _live_lat_values(self, now: float) -> tuple[float | None, float | None]:
-        """SR / SAD for the text above the TPMS car (display only, see cluster_lat_values)."""
-        if now >= getattr(self, "_next_lat_param_read_t", 0.0):
-            params = getattr(self, "params", None)
-            values = []
-            for key in ("CustomSR", "SteerRatioRate", "SteerActuatorDelay"):
-                try:
-                    values.append(float(params.get_float(key)) if params is not None else None)
-                except Exception:
-                    values.append(None)
-            self._lat_params = tuple(values)
-            self._next_lat_param_read_t = now + 1.0
-        custom_sr, sr_rate, sad_param = getattr(self, "_lat_params", (None, None, None))
-        live_parameters = self._service_data("liveParameters") if self._service_alive("liveParameters") else None
-        live_ok = live_parameters_usable(live_parameters)
-        parser = getattr(self, "parser", None)
-        # parser.steer_ratio = CarParams.steerRatio once CarParams was read (car_brand set), else unknown
-        nominal_sr = getattr(parser, "steer_ratio", None) if getattr(parser, "car_brand", "") else None
-        sr = applied_steer_ratio(safe_get(live_parameters, "steerRatio") if live_ok else None, live_ok,
-                                 nominal_sr, sr_rate, custom_sr)
-        live_delay = self._service_data("liveDelay") if self._service_alive("liveDelay") else None
-        sad = applied_steer_delay_s(sad_param, safe_get(live_delay, "lateralDelay") if live_delay is not None else None)
-        return sr, sad
-
-    def _live_lane_line_confidence(self, now: float) -> tuple[float | None, float | None]:
-        # modelV2.laneLineProbs is [outer left, inner left, inner right, outer right].
-        # Report unknown instead of the parser's sticky defaults/last values.
-        if not self._service_valid("modelV2"):
-            return None, None
-        receive_t = self._service_receive_time("modelV2")
-        if receive_t is None or not 0.0 <= now - receive_t <= LANE_LINE_CONFIDENCE_MAX_AGE_S:
-            return None, None
-        lane_probs = safe_get(self._service_data("modelV2"), "laneLineProbs")
-        try:
-            if lane_probs is None or len(lane_probs) < 3:
-                return None, None
-            values = (finite_float(lane_probs[1]), finite_float(lane_probs[2]))
-        except Exception:
-            return None, None
-        return tuple(value if value is not None and 0.0 <= value <= 1.0 else None for value in values)
 
     def _live_cluster_alert(self, current_alert: ClusterAlert | None, onroad: bool) -> ClusterAlert | None:
         now = time.monotonic()
@@ -1704,12 +1269,6 @@ class OpenpilotLiveSource:
         except AttributeError:
             mono_time = 0
         return float(mono_time) / 1_000_000_000.0 if mono_time else time.monotonic()
-
-    def _k9_note_car_state(self, now: float) -> float | None:
-        """K9HudNavdy 2: last receive time of a NEW valid carState (sm.updated), never of any other message"""
-        if self._service_updated("carState") and self._service_valid("carState"):
-            self._k9_car_rx_t = self._service_receive_time("carState") or now
-        return getattr(self, "_k9_car_rx_t", None)
 
     def _service_receive_time(self, service: str) -> float | None:
         try:

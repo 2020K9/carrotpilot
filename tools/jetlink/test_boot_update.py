@@ -73,9 +73,7 @@ def test_required_update_waits_for_internet_then_activates_before_ready(env, mon
   assert gate.done and boot.runtime_ready()
 
 
-def test_rejected_candidate_starts_previous_runtime_and_stale_pin_never_approves(env, monkeypatch):
-  # 2026-12-02 (대감님 06:00): a rejected candidate no longer leaves inference stopped;
-  # the gate approves the retained previous release for this boot only.
+def test_rejected_candidate_or_stale_pin_never_starts_old_runtime(env, monkeypatch):
   gate = boot.Gate()
   gate.select(manifest())
   monkeypatch.setattr(update, 'stage_manifest', lambda *a, **k: None)
@@ -84,12 +82,7 @@ def test_rejected_candidate_starts_previous_runtime_and_stale_pin_never_approves
   gate.tick()
   gate.worker.join(1)
   gate.tick()
-  assert gate.state == 'failed' and gate.done and boot.runtime_ready()
-  assert json.loads(boot.READY.read_text())['source_commit'] == 'd' * 40
-  boot.BOOT_ID.write_text('boot2')
-  assert not boot.runtime_ready()
-  gate = boot.Gate()
-  gate.select(manifest())
+  assert gate.state == 'failed' and not gate.done and not boot.runtime_ready()
   (env / 'current/SOURCE_COMMIT').write_text('a' * 40)
   gate.received -= 10
   gate.tick()

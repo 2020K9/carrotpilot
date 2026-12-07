@@ -19,8 +19,6 @@ MESSAGE = 0x4003
 READY = Path('/run/carrot-jetlink-boot-ready.json')
 STATUS = Path('/run/carrot-jetlink-boot-update.json')
 BOOT_ID = Path('/proc/sys/kernel/random/boot_id')
-# Installed-updater refresh marker (install_updates.updater_needs_refresh).
-REJECTED_STARTS_PREVIOUS = 1
 
 
 def enabled():
@@ -65,7 +63,6 @@ class Gate:
     self.worker = None
     self.done = False
     self.error = ''
-    self.rejected = False
 
   def report(self, state, fraction=None):
     self.state, self.fraction = state, fraction
@@ -105,20 +102,11 @@ class Gate:
     except Exception as exc:
       self.report('failed')
       self.error = str(exc)[:160]
-      # 2026-12-02: activation keeps/restores the previous release on rejection;
-      # start that one this boot so the vehicle is not left without model output.
-      self.rejected = True
     finally:
       self.next_try = time.monotonic() + 30
 
   def tick(self):
     if self.worker is not None and self.worker.is_alive():
-      return
-    if self.rejected:
-      current = (update.ROOT / 'current/SOURCE_COMMIT').read_text().strip()
-      update.atomic_json(READY, {'boot_id': BOOT_ID.read_text().strip(), 'source_commit': current})
-      READY.chmod(0o644)
-      self.done = True  # state/error stay 'failed' for the comma; next boot retries
       return
     if self.selected is None or not 0 <= time.monotonic() - self.received < 5:
       if self.state != 'failed':

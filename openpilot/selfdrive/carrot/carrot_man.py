@@ -30,13 +30,16 @@ from openpilot.common.realtime import Ratekeeper, set_core_affinity
 from openpilot.common.params import Params, ParamKeyType
 from openpilot.system.hardware import PC, TICI
 from openpilot.selfdrive.navd.helpers import Coordinate
-from openpilot.selfdrive.navigation.source import RouteSource, coordinates as route_coordinates
 from openpilot.common.constants import CV
-from openpilot.common.egpu_diagnostics import append_report
 
 from openpilot.selfdrive.carrot.carrot_serv import CarrotServ
 from openpilot.selfdrive.carrot.curve_speed import VisionCurveSpeed, curve_speed
-from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
+from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl
+from openpilot.selfdrive.carrot.navigation_ingress import (
+  NavigationIngress, NavigationPeerState, bind_tmap_legacy_frame,
+  build_legacy_http_session_id, handle_navigation_udp_datagram, serve_navigation_tcp,
+)
+from openpilot.selfdrive.carrot.navigation_sources import NavigationSource
 from openpilot.selfdrive.carrot.server.services.web_settings import read_web_settings
 from openpilot.selfdrive.carrot.web_upload import (
   carrot_logs_web_target,
@@ -230,9 +233,17 @@ def get_path_after_distance(start_index, coordinates, current_position, distance
     if closest_index != -1:
         path_after_distance.append(closest_point)
 
-        path_after_distance.append(coordinates[closest_index + 1])
         total_distance = haversine(closest_point[0], closest_point[1], coordinates[closest_index + 1][0],
                                    coordinates[closest_index + 1][1])
+        if total_distance >= distance_m and total_distance > 0:
+            ratio = distance_m / total_distance
+            next_point = coordinates[closest_index + 1]
+            path_after_distance.append((
+                closest_point[0] + ratio * (next_point[0] - closest_point[0]),
+                closest_point[1] + ratio * (next_point[1] - closest_point[1]),
+            ))
+            return path_after_distance, start_index, closest_point
+        path_after_distance.append(coordinates[closest_index + 1])
 
         # Traverse the path forward from the next point
         for i in range(closest_index + 1, len(coordinates) - 1):
@@ -326,6 +337,7 @@ class CarrotMan:
 
     self.ip_address = "0.0.0.0"
     self.remote_addr = None
+    self._init_navigation_ingress()
 
     self.vision_curve_speed = VisionCurveSpeed()
     self.carrot_curve_speed_params()
@@ -335,9 +347,9 @@ class CarrotMan:
     self.navi_points_start_index = 0
     self.navi_points_active = False
     self.navd_active = False
-    self.route_source = RouteSource()
-    self.nav_route_id = 0
-    self.nav_route_next = 0.
+    self.carrot_navi_route_session_id = ""
+    self.carrot_navi_route_sequence = -1
+    self.carrot_navi_route_owned = False
 
     self.active_carrot_last = False
 
@@ -379,11 +391,11 @@ class CarrotMan:
       print(f"[carrot_man] failed to resolve broadcast address: {e}")
     return "255.255.255.255"
 
-  def get_local_ip(self):
+  def get_local_ip(self, destination_ip='8.8.8.8'):
       try:
           # 외부 서버와의 연결을 통해 로컬 IP 확인
           with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-              s.connect(("8.8.8.8", 80))  # Google DNS로 연결 시도
+              s.connect((destination_ip, 80))
               return s.getsockname()[0]
       except Exception:
           return None
@@ -403,11 +415,11 @@ class CarrotMan:
     while self.is_running:
       try:
         self.sm.update(0)
-        if self.sm.updated['navRouteNavd']:
-          self.route_source.mapbox = route_coordinates(self.sm['navRouteNavd'].coordinates) if self.sm.valid['navRouteNavd'] else ()
-        carrot_navi_service_active = self.sm.alive['carrotNavi'] and self.sm.valid['carrotNavi']
-        carrot_navi = parse_carrot_navi_control(self.sm['carrotNavi']) if carrot_navi_service_active else None
-        self._select_navigation_route(carrot_navi)
+        navd_route_updated = self.sm.updated['navRouteNavd']
+        if navd_route_updated:
+          self.send_routes(self.sm['navRouteNavd'].coordinates, True)
+        self.carrot_serv._update_carrot_navi(self.sm)
+        self._update_carrot_navi_route(self.carrot_serv.carrot_navi_control, force=navd_route_updated)
         remote_addr = self.remote_addr
         remote_ip = remote_addr[0] if remote_addr is not None else ""
         vturn_speed = self.carrot_curve_speed(self.sm)
@@ -415,7 +427,7 @@ class CarrotMan:
 
         #print("coords=", coords)
         #print("curvatures=", curvatures)
-        self.carrot_serv.update_navi(remote_ip, self.sm, self.pm, vturn_speed, coords, distances, route_speed, self.gps_location_service)
+        self.carrot_serv.update_navi(remote_ip, self.sm, self.pm, vturn_speed, coords, distances, route_speed, self.gps_location_service, navigation_prepared=True)
 
         now = time.monotonic()
         if now >= next_broadcast_time:
@@ -430,7 +442,6 @@ class CarrotMan:
               raise OSError(errno.ENETUNREACH, "Network is unreachable")
             if ip_address != self.ip_address:
               self.ip_address = ip_address
-              self.remote_addr = None
             self.params_memory.put_nonblocking("NetworkAddress", self.ip_address)
 
             msg = self.make_send_message()
@@ -455,7 +466,7 @@ class CarrotMan:
               if self.connection:
                 self.connection.close()
               self.connection = None
-              self.remote_addr = None
+              self._clear_navigation_peer('udp')
               self.ip_address = "0.0.0.0"
               self.params_memory.put_nonblocking("NetworkAddress", self.ip_address)
               next_broadcast_time = now + BROADCAST_NETWORK_ERROR_RETRY_INTERVAL
@@ -486,27 +497,67 @@ class CarrotMan:
         time.sleep(1)
 
 
-  def _select_navigation_route(self, carrot_navi):
-    selected = self.route_source.select(self.carrot_serv._external_route_connected(), carrot_navi)
-    if selected is not None:
-      self.navi_points = [(c['longitude'], c['latitude']) for c in selected]
-      self.navi_points_start_index = 0
-      self.navi_points_active = bool(selected)
-      self.navd_active = bool(selected)
-      self.nav_route_id = time.monotonic_ns()
-      self.nav_route_next = time.monotonic() + 2.
-      self.send_routes(selected, selected=True)
-    elif time.monotonic() >= getattr(self, 'nav_route_next', 0.):
-      self.nav_route_next = time.monotonic() + 2.
-      # Late-starting/restarted model, maps and UI clients receive the current route.
-      self.send_routes([{'latitude': lat, 'longitude': lon} for lat, lon in self.route_source.selected[1]], selected=True)
+  def _update_carrot_navi_route(self, navi: CarrotNaviControl | None, force: bool = False):
+    previous_session = self.carrot_navi_route_session_id
+    route_owned = self.carrot_navi_route_owned
+    if navi is None:
+      if not previous_session:
+        return
+      self.carrot_navi_route_session_id = ""
+      self.carrot_navi_route_sequence = -1
+      if force:
+        self.carrot_navi_route_owned = False
+        return
+      if not route_owned:
+        return
+      points = ()
+    else:
+      new_session = navi.session_id != previous_session
+      route = navi.route
+      if not force and not new_session and route.sequence == self.carrot_navi_route_sequence:
+        route_available = route.present and bool(route.polyline)
+        if not route_available or self.navi_points_active or not self.params.get_bool("IsOnroad"):
+          return
+      self.carrot_navi_route_session_id = navi.session_id
+      self.carrot_navi_route_sequence = route.sequence
+      points = route.polyline if route.present else ()
+      if not points and force:
+        self.carrot_navi_route_owned = False
+        return
+      if not points and not route_owned:
+        return
+
+    coords = [
+      {"latitude": latitude, "longitude": longitude}
+      for latitude, longitude in points
+    ]
+    self.navi_points = [(point["longitude"], point["latitude"]) for point in coords]
+    self.navi_points_start_index = 0
+    self.navi_points_active = bool(self.navi_points)
+    self.carrot_navi_route_owned = self.navi_points_active
+    # Keep the existing route consumer alive without asking navd to calculate a
+    # different route from the app's destination.
+    self.navd_active = self.navi_points_active
+    self.send_routes(coords)
 
   def carrot_navi_route(self):
 
+    if self.carrot_serv.active_carrot > 1:
+      if False and self.navd_active:  # mabox always active
+        self.navd_active = False
+        self.params.remove("NavDestination")
     is_onroad = self.params.get_bool("IsOnroad")
     if not is_onroad or not self.navi_points_active or not SHAPELY_AVAILABLE or (self.carrot_serv.active_carrot <= 1 and not self.navd_active):
-      # RouteSource owns geometry lifetime. Pausing computation offroad must not
-      # consume a route received before the car starts.
+      #print(f"navi_points_active: {self.navi_points_active}, active_carrot: {self.carrot_serv.active_carrot}")
+      if self.navi_points_active:
+        print("navi_points_active: ", self.navi_points_active, "active_carrot: ", self.carrot_serv.active_carrot, "navd_active: ", self.navd_active)
+        #haversine_cache.clear()
+        #curvature_cache.clear()
+        self.navi_points = []
+        self.navi_points_active = False
+        if self.active_carrot_last > 1:
+          #self.params.remove("NavDestination")
+          pass
       self.active_carrot_last = self.carrot_serv.active_carrot
       return [],[],300
 
@@ -662,7 +713,7 @@ class CarrotMan:
 
           while True:
             try:
-              #self.remote_addr = None
+              #self._clear_navigation_peer('udp')
               # 데이터 수신 (UDP는 recvfrom 사용)
               try:
                 data, remote_addr = sock.recvfrom(4096)  # 최대 4096 바이트 수신
@@ -671,15 +722,10 @@ class CarrotMan:
                 if not data:
                   raise ConnectionError("No data received")
 
-                if self.remote_addr is None:
-                  print("Connected to: ", remote_addr)
-                self.remote_addr = remote_addr
                 try:
-                  json_obj = json.loads(data.decode())
-                  self.carrot_serv.update(json_obj)
-                except Exception as e:
-                  print(f"carrot_man_thread: json error...: {e}")
-                  print(data)
+                  self._handle_navigation_udp(data, remote_addr, sock)
+                except Exception:
+                  self._navigation_ingress_rejected('invalid_navigation')
 
                 # 응답 메시지 생성 및 송신 (UDP는 sendto 사용)
                 #try:
@@ -690,22 +736,22 @@ class CarrotMan:
 
               except TimeoutError:
                 #print("Waiting for data (timeout)...")
-                self.remote_addr = None
+                self._clear_navigation_peer('udp')
                 time.sleep(1)
 
               except Exception as e:
                 print(f"carrot_man_thread: error...: {e}")
-                self.remote_addr = None
+                self._clear_navigation_peer('udp')
                 break
 
             except Exception as e:
               print(f"carrot_man_thread: recv error...: {e}")
-              self.remote_addr = None
+              self._clear_navigation_peer('udp')
               break
 
           time.sleep(1)
       except Exception as e:
-        self.remote_addr = None
+        self._clear_navigation_peer('udp')
         print(f"Network error, retrying...: {e}")
         time.sleep(2)
 
@@ -788,7 +834,6 @@ class CarrotMan:
     try:
       subprocess.run("rm -f /data/media/tmux.log; tmux capture-pane -pq -S-1000 > /data/media/tmux.log", shell=True, capture_output=True, text=False, check=True)
       subprocess.run("/data/openpilot/openpilot/selfdrive/apilot.py", shell=True, capture_output=True, text=False)
-      append_report('/data/media/tmux.log')
       return True
     except Exception as e:
       print(f"TMUX creation error: {e}")
@@ -1273,18 +1318,37 @@ class CarrotMan:
     return struct.unpack('!f', float_data)[0]
 
 
-  def send_routes(self, coords, from_navd=False, selected=False):
+  def send_routes(self, coords, from_navd=False):
+    original_count = len(coords)
     coords = limit_route_points(coords, NAVI_ROUTE_MAX_POINTS)
-    if not selected:
-      route = route_coordinates(coords)
-      if from_navd:
-        self.route_source.mapbox = route
+    if original_count > len(coords):
+      print(f"Route points limited: {original_count} -> {len(coords)}")
+
+    if from_navd:
+      if len(coords) > 0:
+        self.navi_points = [(c.longitude, c.latitude) for c in coords]
+        self.navi_points_start_index = 0
+        self.navi_points_active = True
+        print("Received points from navd:", len(self.navi_points))
+        self.navd_active = True
+
+        # 경로수신 -> carrotman active되고 약간의 시간지연이 발생함..
+        if not from_navd:
+          self.carrot_serv.active_count = 80
+          self.carrot_serv.active_sdi_count = self.carrot_serv.active_sdi_count_max
+          self.carrot_serv.active_carrot = 2
+
+        coords = [{"latitude": c.latitude, "longitude": c.longitude} for c in coords]
+        #print("navdNaviPoints=", self.navi_points)
       else:
-        self.route_source.legacy = route
-      return
+        print("Received points from navd: 0")
+        self.navi_points = []
+        self.navi_points_start_index = 0
+        self.navi_points_active = False
+        self.navd_active = False
+
     msg = messaging.new_message('navRoute', valid=True)
     msg.navRoute.coordinates = coords
-    msg.navRoute.carrotRouteId = self.nav_route_id
     self.pm.send('navRoute', msg)
 
   def carrot_route(self):
@@ -1310,21 +1374,53 @@ class CarrotMan:
               continue
             try:
               total_size = struct.unpack('!I', total_size_bytes)[0]
-              if total_size > NAVI_ROUTE_MAX_POINTS * 8 or total_size % 8:
-                raise ValueError('invalid legacy route size')
               # 전체 데이터를 한 번에 수신
               all_data = self.recvall(conn, total_size)
               if all_data is None:
                   print("Connection closed or incomplete data received")
                   continue
 
-              if total_size > NAVI_ROUTE_MAX_POINTS * 8 or total_size % 8:
-                raise ValueError("invalid legacy route size")
-              coords = []
+              self.navi_points = []
+              points = []
               for i in range(0, len(all_data), 8):
-                lon, lat = struct.unpack('!ff', all_data[i:i+8])
-                coords.append({'longitude': lon, 'latitude': lat})
+                x, y = struct.unpack('!ff', all_data[i:i+8])
+                self.navi_points.append((x, y))
+                coord = Coordinate.from_mapbox_tuple((x, y))
+                points.append(coord)
+              coords = [c.as_dict() for c in points]
+              self.navi_points_start_index = 0
+              self.navi_points_active = len(coords) > 0
+              print("Received points:", len(self.navi_points))
+              #print("Received points:", self.navi_points)
+
               self.send_routes(coords)
+              """
+              try:
+                module_name = "route_engine"
+                class_name = "RouteEngine"
+                moduel = importlib.import_module(module_name)
+                cls = getattr(moduel, class_name)
+                route_engine_instance = cls(name="Loaded at Runtime")
+
+                route_engine_instance.send_route_coords(coords, True)
+              except Exception as e:
+                print(f"route_engine error: {e}")
+
+              #msg = messaging.new_message('navRoute', valid=True)
+              #msg.navRoute.coordinates = coords
+              #self.pm.send('navRoute', msg)
+              """
+
+              if len(coords):
+                dest = coords[-1]
+                dest['place_name'] = "External Navi"
+                self.params.put("NavDestination", json.dumps(dest))
+              else:
+                self.navi_points = []
+                self.navi_points_start_index = 0
+                self.navd_active = False
+                self.params.remove("NavDestination")
+
             except Exception as e:
               print(e)
     except Exception as e:
@@ -1467,9 +1563,60 @@ class CarrotMan:
   def handle_route(self, payload: Any):
     points = self._extract_route_points(payload)
     if points is None:
+      print(f"Received route: unsupported payload type={type(payload).__name__}")
       return
     points = self._limited_route_points(points)
-    self.send_routes([{'latitude': lat, 'longitude': lon} for lon, lat in points])
+
+    arr = [{"x": lon, "y": lat, "valid": True} for lon, lat in points]
+    if not arr:
+      print("Received route: 0")
+      # navd route가 비어오면 비활성 처리
+      self.navi_points = []
+      self.navi_points_start_index = 0
+      self.navi_points_active = False
+      self.navd_active = False
+      return
+
+    # valid만 필터 (필요 없으면 제거)
+    valid_pts = [p for p in arr if isinstance(p, dict) and p.get("valid", True)]
+    if not valid_pts:
+      print("Received route: 0 valid")
+      self.navi_points = []
+      self.navi_points_start_index = 0
+      self.navi_points_active = False
+      self.navd_active = False
+      return
+
+    # x=lon, y=lat
+    coords = []
+    navi_points = []
+
+    for p in valid_pts:
+      try:
+        lon = float(p.get("x"))
+        lat = float(p.get("y"))
+      except Exception:
+        continue
+
+      navi_points.append((lon, lat))
+      coords.append({"latitude": lat, "longitude": lon})
+
+    self.navi_points = navi_points
+    self.navi_points_start_index = 0
+    self.navi_points_active = True
+    self.navd_active = True
+
+    print("Received points:", len(self.navi_points))
+
+    self.send_routes(coords)
+
+    if coords:
+      dest = dict(coords[-1])
+      dest["place_name"] = "External Navi"
+      try:
+        self.params.put("NavDestination", json.dumps(dest))
+      except Exception as e:
+        print("NavDestination put error:", e)
 
   def _put_traffic_light(self, lamp: str, remain: Any, distance: Any = 0, lat: Any = None, lon: Any = None):
     try:
@@ -1932,16 +2079,19 @@ class CarrotMan:
     return merged
 
 
-  def _is_stale_rgdata(self, timestamp_ms: int):
+  def _is_stale_rgdata(self, timestamp_ms: int, session_id: str = ''):
     if timestamp_ms <= 0:
       return False, 0
 
     with self._rgdata_ts_lock:
-      last_ts = self._last_rgdata_timestamp_ms
+      timestamps = self._legacy_rgdata_timestamps
+      last_ts = timestamps.get(session_id, 0)
       if timestamp_ms <= last_ts:
         return True, last_ts
 
-      self._last_rgdata_timestamp_ms = timestamp_ms
+      if len(timestamps) >= 16 and session_id not in timestamps:
+        timestamps.pop(next(iter(timestamps)))
+      timestamps[session_id] = timestamp_ms
       return False, last_ts
 
   def _dispatch_obj(self, obj: Any):
@@ -1971,16 +2121,28 @@ class CarrotMan:
 
     handled = False
 
-    if "complexCrossroad" in obj:
-      self._safe_dispatch_handler("complexCrossroad", self.handle_complex_crossroad, obj["complexCrossroad"])
-      handled = True
-
     if "rgdata" in obj:
-      stale, last_ts = self._is_stale_rgdata(event_time_ms)
+      stale, last_ts = self._is_stale_rgdata(event_time_ms, obj.get('_navigation_session_id', ''))
       if stale:
         print(f"[STALE DROP] rgdata ts={event_time_ms} <= last={last_ts}")
       else:
         self._safe_dispatch_handler("rgdata", self.handle_carrot_state, self._normalize_rgdata(obj["rgdata"]))
+      handled = True
+
+    if obj.get('_navigation_session_id'):
+      handled = self._store_legacy_aux(obj) or handled
+      if handled:
+        self._write_navi_debug_param(obj, event_type, event_time_ms)
+      return
+
+    # Auxiliary Tmap content must not overwrite another app's selected route/UI.
+    with self.carrot_serv.navigation_runtime.lock:
+      selected = self.carrot_serv.navigation_sources.select(time.monotonic()).snapshot
+      if selected is not None and selected.source is not NavigationSource.TMAP_LEGACY:
+        return
+
+    if "complexCrossroad" in obj:
+      self._safe_dispatch_handler("complexCrossroad", self.handle_complex_crossroad, obj["complexCrossroad"])
       handled = True
 
     if "vrtx" in obj:
@@ -2026,53 +2188,148 @@ class CarrotMan:
         queue_carrot_exception_tmux_send("navi http server")
         time.sleep(2)
 
+  def _init_navigation_ingress(self):
+    self._remote_addr_lock = threading.RLock()
+    self._navigation_peers = NavigationPeerState()
+    self._legacy_rgdata_timestamps = {}
+    self._navigation_ingress = NavigationIngress(
+      carrot_serv=self.carrot_serv, legacy_dispatch=self._dispatch_legacy_navi_frame,
+      record_transport_loss=self.carrot_serv.navigation_sources.record_transport_loss,
+      monotonic=lambda: time.monotonic(), reject=self._navigation_ingress_rejected)
+
+  @staticmethod
+  def _navigation_ingress_rejected(code):
+    print(f'navigation ingress rejected: {code}')
+
+  def _set_navigation_peer(self, transport, addr, token=None):
+    with self._remote_addr_lock:
+      if transport == 'tcp':
+        self.remote_addr = self._navigation_peers.set_tcp(token, addr)
+      else:
+        self.remote_addr = self._navigation_peers.set_fallback(transport, addr)
+      return self.remote_addr
+
+  def _clear_navigation_peer(self, transport, token=None):
+    with self._remote_addr_lock:
+      if transport == 'tcp':
+        self.remote_addr = self._navigation_peers.clear_tcp(token)
+      else:
+        self.remote_addr = self._navigation_peers.clear_fallback(transport)
+      return self.remote_addr
+
+  def _dispatch_legacy_navi_frame(self, obj, peer, received_mono_s, session_id):
+    if not isinstance(obj, dict) or 'schema' in obj:
+      return False
+    bound = bind_tmap_legacy_frame(obj, session_id, received_mono_s)
+    bound['_navigation_session_id'] = session_id
+    bound['_navigation_received_mono_s'] = received_mono_s
+    self._dispatch_obj(bound)
+    return True
+
+  def _store_legacy_aux(self, obj):
+    runtime = self.carrot_serv.navigation_runtime
+    session = obj['_navigation_session_id']
+    now_s = obj['_navigation_received_mono_s']
+    handled = False
+    for key in ('vrtx', 'route'):
+      if key in obj:
+        points = self._extract_route_points(obj[key])
+        if points is not None:
+          runtime.accept_legacy_aux(session, now_s,
+            route_points=tuple((lat, lon) for lon, lat in self._limited_route_points(points)))
+        handled = True
+    for key in ('sinf', 'ssinf'):
+      if key in obj:
+        traffic = self._legacy_traffic_state(obj[key], detailed=key == 'ssinf')
+        runtime.accept_legacy_aux(session, now_s,
+          traffic=traffic if traffic is not None else {'traffic_present': False, 'traffic_visible': False})
+        handled = True
+    if 'complexCrossroad' in obj:
+      with runtime.lock:
+        selected = runtime.store.select(now_s).snapshot
+        if selected is not None and selected.source is NavigationSource.TMAP_LEGACY and selected.session_id == session:
+          self.handle_complex_crossroad(obj['complexCrossroad'])
+      handled = True
+    return handled
+
+  @staticmethod
+  def _legacy_traffic_state(payload, detailed=False):
+    if not isinstance(payload, dict):
+      return None
+    lamp = None
+    remain = 0
+    if detailed:
+      for field, candidate, remain_field in (
+        ("left", "left", "left_remain_time"),
+        ("straight", "green", "straight_remain_time"),
+        ("right", "right", "right_remain_time"),
+        ("uturn", "uturn", "uturn_remain_time"),
+      ):
+        if str(payload.get(field, "")).upper() == "GREEN_LIGHT_ON":
+          lamp, remain = candidate, payload.get(remain_field, 0)
+          break
+      if lamp is None:
+        red_values = []
+        for field in ("straight", "left", "right", "uturn"):
+          if str(payload.get(field, "")).upper() == "RED_LIGHT_ON":
+            try:
+              red_values.append(int(payload.get(f"{field}_remain_time", 0) or 0))
+            except (TypeError, ValueError, OverflowError):
+              pass
+        if red_values:
+          lamp, remain = "red", max(red_values)
+    else:
+      for on_field, candidate, remain_field in (
+        ("redLightOn", "red", "redLightRemainTime"),
+        ("leftLightOn", "left", "leftLightRemainTime"),
+        ("greenLightOn", "green", "greenLightRemainTime"),
+        ("rightLightOn", "right", "rightLightRemainTime"),
+        ("uturnLightOn", "uturn", "uturnLightRemainTime"),
+      ):
+        if payload.get(on_field):
+          lamp, remain = candidate, payload.get(remain_field, 0)
+          break
+    try:
+      remain_s = int(float(remain or 0))
+      distance_m = float(payload.get("distance", 0) or 0)
+    except (TypeError, ValueError, OverflowError):
+      return None
+    if lamp is None or remain_s <= 0 or not math.isfinite(distance_m):
+      return None
+    return {
+      "traffic_present": True,
+      "traffic_visible": True,
+      "traffic_distance_m": distance_m,
+      "traffic_source": "ssinf" if detailed else "sinf",
+      "traffic_lamp": lamp,
+      "traffic_remain_s": remain_s,
+    }
+
+  def _serve_navi_client(self, conn, addr):
+    token = object()
+    self._set_navigation_peer('tcp', addr, token)
+    try:
+      self._navigation_ingress.serve_client(conn, addr)
+    finally:
+      self._clear_navigation_peer('tcp', token)
+
+  def _handle_navigation_udp(self, data, addr, sock):
+    def legacy_update(payload):
+      self._set_navigation_peer('udp', addr)
+      payload = dict(payload)
+      payload['_navigation_session_id'] = build_legacy_http_session_id(addr, 'udp')
+      payload['_navigation_received_mono_s'] = time.monotonic()
+      self.carrot_serv.update(payload)
+    return handle_navigation_udp_datagram(sock, data, addr,
+      self.get_local_ip(addr[0]), legacy_update)
+
   def carrot_navi_tcp_server(self, port: int = 7712):
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(("0.0.0.0", port))
-    server.listen(5)
-    print("TCP server listening", port)
-
-    while True:
-      conn, addr = server.accept()
-      self.remote_addr = addr
-      print("Connected:", addr)
-      conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-      try:
-        f = conn.makefile("r", encoding="utf-8", errors="ignore")
-        while True:
-          try:
-            line = f.readline()
-          except socket.timeout:
-            print("TCP timeout: closing connection", addr)
-            break
-
-          if not line:
-            break
-
-          s = line.strip()
-          if not s:
-            continue
-
-          try:
-            obj = json.loads(s)
-          except Exception:
-            obj = s
-
-          try:
-            self._dispatch_obj(obj)
-          except Exception as e:
-            print("dispatch error:", e, "raw:", repr(s[:200]))
-
-      except Exception as e:
-        print("TCP error:", e)
-
-      finally:
-        try:
-          conn.close()
-        except Exception:
-          pass
-        self.remote_addr = None
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+      server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+      server.bind(("0.0.0.0", port))
+      server.listen(5)
+      serve_navigation_tcp(server, self._serve_navi_client,
+                           on_reject=self._navigation_ingress_rejected)
 
   async def carrot_http_post(self, request: web.Request):
     tmap_version = request.match_info.get("tmap_version", "")
@@ -2089,6 +2346,8 @@ class CarrotMan:
       if not raw_body:
         raise ValueError("empty body")
       obj = json.loads(raw_body)
+      if not isinstance(obj, dict) or 'schema' in obj:
+        raise ValueError('only legacy Tmap objects are accepted on HTTP')
       #if isinstance(obj, dict):
       #  print(f"[HTTP] json keys={list(obj.keys())[:10]}")
       #else:
@@ -2103,10 +2362,11 @@ class CarrotMan:
     if isinstance(obj, dict):
       obj["_tmap_version"] = tmap_version
     if isinstance(peer, tuple) and len(peer) >= 1 and peer[0]:
-      self.remote_addr = (peer[0], self.broadcast_port)
+      self._set_navigation_peer('http', (peer[0], self.broadcast_port))
 
     try:
-      self._dispatch_obj(obj)
+      self._dispatch_legacy_navi_frame(obj, peer, time.monotonic(),
+                                     build_legacy_http_session_id(peer, tmap_version))
       #print(f"[HTTP] dispatch ok version={tmap_version}")
       #print(obj)
       return web.json_response({
@@ -2174,9 +2434,6 @@ def main():
   threading.Thread(target=carrot_man.kisa_app_thread, daemon=True).start()
   threading.Thread(target=carrot_man.carrot_navi_thread, daemon=True).start()
   threading.Thread(target=carrot_man.carrot_navi_http_thread, daemon=True).start()
-  # K9ExtHud=1 taxi meter remote app (UDP 7720, opened only while K9ExtHud=1; k9_meter_link.py)
-  from openpilot.selfdrive.carrot.k9_meter_link import K9MeterUdp
-  threading.Thread(target=K9MeterUdp(carrot_man.params, carrot_man.params_memory).run, daemon=True).start()
 
   while True:
     try:

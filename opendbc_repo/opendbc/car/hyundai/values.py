@@ -7,8 +7,6 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.structs import CarParams
 from opendbc.car.docs_definitions import CarFootnote, CarHarness, CarDocs, CarParts, Column
 from opendbc.car.fw_query_definitions import FwQueryConfig, Request, p16
-from opendbc.car.hyundai.pedal_interceptor import RAY_PEDAL_INTERCEPTOR_PARAMS
-from opendbc.car.pedal_interceptor import PedalInterceptorParams
 
 Ecu = CarParams.Ecu
 
@@ -85,6 +83,7 @@ class HyundaiSafetyFlags(IntFlag):
   CANFD_LKA_STEERING_ALT = 128
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
+  CLASSIC_CGW_BLINKER = 1024  # ClassicCgwBlinker: our CGW1 behind the stock one, classic CAN (hyundai/hyundaiLegacy) only
   CANFD_CLUSTER_DIRECT_TX = 2048
   CANFD_SPAS_BLINKERS = 4096
   PEDAL_INTERCEPTOR = 8192
@@ -144,11 +143,6 @@ class HyundaiFlags(IntFlag):
   FCEV = 2 ** 25
 
   ALT_LIMITS_2 = 2 ** 26
-  CANFD_CLUSTER_DIRECT_TX = 2 ** 27
-
-  CANFD_SPAS_BLINKERS = 2 ** 28
-
-  PEDAL_INTERCEPTOR = 2 ** 29
 
   CC_ONLY_CAR = 2 ** 31
 
@@ -164,9 +158,6 @@ class HyundaiExtFlags(IntFlag):
   CORNER_RADAR_OBJECTS_430 = 2 ** 14  # 0x430-0x437 left + 0x440-0x447 right IONIQ 9 corner radar bins
   RADAR_GROUP4 = 2 ** 15  # 0x500-0x507 Denso DNMWR006 stable radar tracks
   EV_MODE_STATUS_230 = 2 ** 16  # ECAN 0x230/DLC32 exposes the hybrid power-flow mode used for the EV indicator
-  BOSCH_RADAR = 2 ** 17  # passive Bosch MRRevo14F 0x601-0x612 receive provider (see BOSCH_MRREVO14F_CAR)
-  BOSCH_RADAR_BUS1 = 2 ** 18  # Observed receive src=1; otherwise use LKAS camera CAN (src=2)
-  CANFD_INDICATOR_HOLD = 2 ** 19  # Observed camera ADRV_0x1EA/DLC32 for an external indicator hold
 
 class Footnote(Enum):
   CANFD = CarFootnote(
@@ -517,6 +508,12 @@ class CAR(Platforms):
     ],
     CarSpecs(mass=1553, wheelbase=2.85, steerRatio=13.27, tireStiffnessFactor=0.5),
   )
+  KIA_K5_DL3_24_HEV = HyundaiCanFDPlatformConfig(
+    [
+      HyundaiCarDocs("Kia K5 Hybrid 2024", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_k])),
+    ],
+    CarSpecs(mass=1553, wheelbase=2.85, steerRatio=13.27, tireStiffnessFactor=0.5),
+  )
   KIA_K8_HEV_1ST_GEN = HyundaiCanFDPlatformConfig(
     [HyundaiCarDocs("Kia K8 Hybrid (with HDA II) 2023", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_q]))],
     # mass: https://carprices.ae/brands/kia/2023/k8/1.6-turbo-hybrid, steerRatio: guesstimate from K5 platform
@@ -811,7 +808,7 @@ class CAR(Platforms):
   )
   KIA_K9 = HyundaiPlatformConfig(
     [HyundaiCarDocs("Kia K9 2016-2019", "All", car_parts=CarParts.common([CarHarness.hyundai_h]))],
-    CarSpecs(mass=2010, wheelbase=3.105, steerRatio=14.5, tireStiffnessFactor=0.7),  # K9 RJ 3.8 AWD 19인치: 축거 3,105 mm, 공차 2,010 kg (신고값, 보노보노 10/28 21:34); 조향비 14.5 그대로 (차는 CustomSR 129 = 12.9, 보노보노 10/28 21:48 "바꾸지마라")
+    CarSpecs(mass=2075, wheelbase=3.15, steerRatio=14.5, tireStiffnessFactor=0.7),
     flags=HyundaiFlags.LEGACY,
   )
   KIA_EV_SK3 = HyundaiPlatformConfig(
@@ -1063,46 +1060,7 @@ LEGACY_SAFETY_MODE_CAR = CAR.with_flags(HyundaiFlags.LEGACY)
 #       HyundaiFlags.CANFD_RADAR_SCC | HyundaiFlags.CANFD_NO_RADAR_DISABLE | )
 UNSUPPORTED_LONGITUDINAL_CAR = CAR.with_flags(HyundaiFlags.LEGACY) | CAR.with_flags(HyundaiFlags.UNSUPPORTED_LONGITUDINAL)
 
-# Non-CAN-FD platforms reported to use the Bosch MRRevo14F front radar. Only HYUNDAI_ELANTRA (Elantra AD) is
-# vehicle-validated; the others are candidates and enable the passive receiver only when the full object set is seen.
-BOSCH_MRREVO14F_CAR = {CAR.HYUNDAI_ELANTRA, CAR.HYUNDAI_ELANTRA_GT_I30, CAR.HYUNDAI_KONA, CAR.HYUNDAI_KONA_EV,
-                       CAR.HYUNDAI_KONA_EV_2022, CAR.KIA_FORTE}
-BOSCH_MRREVO14F_OBJECT_ADDRS = range(0x601, 0x613)
-
-
-def bosch_mrrevo14f_bus(candidate, flags: int, fingerprint: dict, buses) -> int | None:
-  """First bus in `buses` on which every 0x601-0x612 object message is seen with 8 bytes, else None.
-
-  Bosch streams its objects on a rewired radar/camera bus, so the receive bus is selected from observation;
-  Panda connector names must not be treated as src IDs.
-  """
-  if candidate not in BOSCH_MRREVO14F_CAR or flags & HyundaiFlags.CANFD:
-    return None
-  for bus in buses:
-    if all(fingerprint.get(bus, {}).get(addr) == 8 for addr in BOSCH_MRREVO14F_OBJECT_ADDRS):
-      return bus
-  return None
-
-
 DBC = CAR.create_dbc_map()
-
-# Calibration availability is separate from road-validation status. Other
-# vehicle adapters can supply their own profile without changing the protocol.
-PEDAL_INTERCEPTOR_PARAMS: dict[str, PedalInterceptorParams] = {
-  CAR.KIA_RAY_EV: RAY_PEDAL_INTERCEPTOR_PARAMS,
-}
-
-
-def get_pedal_interceptor_params(CP) -> PedalInterceptorParams | None:
-  required_flags = HyundaiFlags.CC_ONLY_CAR | HyundaiFlags.PEDAL_INTERCEPTOR
-  return PEDAL_INTERCEPTOR_PARAMS.get(CP.carFingerprint) if CP.flags & required_flags == required_flags else None
-
-
-def is_ray_pedal_control(CP) -> bool:
-  return (CP.brand == "hyundai" and CP.openpilotLongitudinalControl
-          and getattr(CP, "carFingerprint", "") == CAR.KIA_RAY_EV
-          and get_pedal_interceptor_params(CP) is not None)
-
 
 if __name__ == "__main__":
   cars = []

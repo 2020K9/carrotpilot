@@ -20,14 +20,11 @@ from cluster_config import (
   EGO_FORWARD_M,
   GREEN,
   LIGHT_CLUSTER_THEME,
-  RED,
   VEHICLE_LENGTH_M,
-  WHITE,
 )
 from cluster_models import ClusterAlert, ClusterUiState, DetectedVehicle, LaneMarking, ModelPathPoint, RadarPoint, RouteOverlay
 import cluster_renderer
 from cluster_renderer import ClusterUiRenderer
-from cluster_route_replay import RouteLogParser, frame_to_state
 import cluster_scene
 from cluster_scene import (
   MeshStrip,
@@ -636,9 +633,7 @@ def test_ev_mode_indicator_draws_green_only_when_valid_and_active(valid, active,
     assert kwargs == {"anchor": "center", "cache": True}
 
 
-def test_ev_mode_indicator_fits_between_three_digit_speeds(monkeypatch) -> None:
-  # Layout test: select the model indicator without consulting device Params.
-  monkeypatch.setattr("openpilot.selfdrive.carrot.signal_display.display_requested", lambda: False)
+def test_ev_mode_indicator_fits_between_three_digit_speeds() -> None:
   renderer = object.__new__(ClusterUiRenderer)
   renderer._current_theme = lambda: LIGHT_CLUSTER_THEME
   renderer._speed_bg_texture = None
@@ -674,22 +669,19 @@ def test_ev_mode_indicator_fits_between_three_digit_speeds(monkeypatch) -> None:
   assert cruise_left - ev_right >= 3.0
 
 
-@pytest.mark.parametrize(('active', 'external', 'expected'), (
-  (False, '', None), (True, '', 'eGPU'), (False, 'jetSON', 'jetSON'),
-  (False, 'MAC', 'MAC'), (False, 'Jetlink', 'Jetlink'), (True, 'jetSON', 'eGPU'),
-))
-def test_egpu_indicator_draws_only_while_active(monkeypatch, active, external, expected) -> None:
+@pytest.mark.parametrize(("active", "expected_draws"), ((False, 0), (True, 1)))
+def test_egpu_indicator_draws_only_while_active(monkeypatch, active, expected_draws) -> None:
   renderer = object.__new__(ClusterUiRenderer)
   texts = []
   renderer._draw_text = lambda *args, **kwargs: texts.append((args, kwargs))
   monkeypatch.setattr(cluster_renderer.rl, "draw_rectangle_rounded", lambda *_args: None)
   monkeypatch.setattr(cluster_renderer.rl, "draw_rectangle_rounded_lines_ex", lambda *_args: None)
 
-  renderer._draw_egpu_status(_cluster_state(egpu_active=active, external_compute_label=external))
+  renderer._draw_egpu_status(_cluster_state(egpu_active=active))
 
-  assert len(texts) == int(expected is not None)
+  assert len(texts) == expected_draws
   if texts:
-    assert texts[0][0][0] == expected
+    assert texts[0][0][0] == "eGPU"
     assert texts[0][0][4] == GREEN
     assert texts[0][1] == {"anchor": "center"}
 
@@ -738,7 +730,6 @@ def test_driving_mode_indicator_hides_unknown_values(mode) -> None:
 
 @pytest.mark.parametrize("traffic_state", (1, 2))
 def test_traffic_states_share_the_slot_beside_driving_mode(monkeypatch, traffic_state) -> None:
-  monkeypatch.setattr("openpilot.selfdrive.carrot.signal_display.display_requested", lambda: False)
   renderer = object.__new__(ClusterUiRenderer)
   renderer._traffic_red_texture = SimpleNamespace(width=56, height=56)
   renderer._traffic_green_texture = SimpleNamespace(width=56, height=56)
@@ -792,54 +783,6 @@ def test_speed_gear_badge_has_transparent_interior() -> None:
   assert len(boxes) == 1
   assert boxes[0][0][5] == (0, 0, 0, 0)
 
-
-def _speed_gear_badge_colors(state: ClusterUiState) -> tuple[tuple, tuple, tuple]:
-  renderer = object.__new__(ClusterUiRenderer)
-  boxes = []
-  texts = []
-  renderer._current_theme = lambda: LIGHT_CLUSTER_THEME
-  renderer._rounded_rect = lambda *args, **kwargs: boxes.append(args)
-  renderer._draw_text_with_stroke = lambda *args, **kwargs: texts.append(args)
-
-  renderer._draw_speed_gear_badge(state)
-
-  assert len(boxes) == 1 and len(texts) == 1
-  return texts[0][4], texts[0][5], boxes[0][6]
-
-
-def test_speed_gear_badge_turns_red_only_while_brake_lights_are_on() -> None:
-  road = CLUSTER_CAMERA_VIEW_MODE_ROAD_CAMERA
-  muted = LIGHT_CLUSTER_THEME.muted
-
-  assert _speed_gear_badge_colors(_cluster_state(gear_text="D", brake_lights=True, camera_view_mode=road)) == (RED, (5, 9, 12), RED)
-  assert _speed_gear_badge_colors(_cluster_state(gear_text="D", brake_lights=False, camera_view_mode=road)) == (WHITE, (5, 9, 12), WHITE)
-  assert _speed_gear_badge_colors(_cluster_state(gear_text="D", camera_view_mode=road)) == (WHITE, (5, 9, 12), WHITE)
-  assert _speed_gear_badge_colors(_cluster_state(gear_text="U", brake_lights=True, camera_view_mode=road)) == (RED, (5, 9, 12), RED)
-  assert _speed_gear_badge_colors(_cluster_state(gear_text="U", brake_lights=False, camera_view_mode=road)) == (muted, (5, 9, 12), muted)
-  assert _speed_gear_badge_colors(_cluster_state(gear_text="U", camera_view_mode=road)) == (muted, (5, 9, 12), muted)
-  assert _speed_gear_badge_colors(_cluster_state(gear_text="D", brake_lights=True, camera_view_mode=0)) == (RED, (5, 9, 12), (5, 9, 12, 245))
-  assert _speed_gear_badge_colors(_cluster_state(gear_text="D", brake_lights=False, camera_view_mode=0)) == (WHITE, (5, 9, 12), (5, 9, 12, 245))
-
-
-def test_speed_gear_badge_returns_to_white_after_brake_lights_turn_off_or_disappear() -> None:
-  parser = RouteLogParser()
-  road = CLUSTER_CAMERA_VIEW_MODE_ROAD_CAMERA
-  colors = []
-  for t, car_state in enumerate((
-    SimpleNamespace(gearShifter="drive", brakeLights=True),
-    SimpleNamespace(gearShifter="drive", brakeLights=False),
-    SimpleNamespace(gearShifter="drive", brakeLights=True),
-    SimpleNamespace(gearShifter="drive"),
-  )):
-    state = replace(frame_to_state(parser._frame_from_car_state(car_state, float(t))), camera_view_mode=road)
-    colors.append(_speed_gear_badge_colors(state))
-
-  assert colors == [
-    (RED, (5, 9, 12), RED),
-    (WHITE, (5, 9, 12), WHITE),
-    (RED, (5, 9, 12), RED),
-    (WHITE, (5, 9, 12), WHITE),
-  ]
 
 def test_speed_block_draws_driving_mode_before_traffic_state() -> None:
   renderer = object.__new__(ClusterUiRenderer)

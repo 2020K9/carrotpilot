@@ -9,12 +9,8 @@ CHECK_IMPORTS = '--check-imports' in sys.argv
 
 if __name__ == '__main__' and not CHECK_IMPORTS:
   if Path('/etc/nv_tegra_release').is_file():
-    from k9_tailscale import start_as_root as k9_tailscale  # 2026-12-01: hand-installed Tailscale survives reboot
-    k9_tailscale()
     from install_updates import migrate_running_release
     migrate_running_release()
-    from k9_nf_cleanup import start_as_root as k9_nf_cleanup  # 2026-11-25: retired NaN tracer / logkeep leftovers
-    k9_nf_cleanup()
   from boot_update import wait_for_runtime
   wait_for_runtime()
 
@@ -32,8 +28,6 @@ from host_health import health_worker
 from host_lpm import SessionLease
 from blink_protocol import Host as BlinkerHost, CAPABILITY as BLINKER_CAPABILITY, BEGIN as BLINKER_BEGIN, ACK as BLINKER_ACK, DATA as BLINKER_DATA
 from wifi_protocol import CAPABILITY as WIFI_CAPABILITY, MESSAGE as WIFI_MESSAGE, receive as receive_wifi
-from host_soft_reset import CAPABILITY as SOFT_RESET_CAPABILITY, progress as soft_reset_progress
-from host_reboot import CAPABILITY as REBOOT_CAPABILITY, REQUEST as REBOOT_REQUEST, RESPONSE as REBOOT_RESPONSE, host_request as reboot_request
 from model_library import CAPABILITY as LIBRARY_CAPABILITY, REQUEST as LIBRARY_REQUEST, RESPONSE as LIBRARY_RESPONSE, host_request as library_request
 from jetlink import protocol as P
 from jetlink import request_chunks, deferred_map, packed_codec, output_projection
@@ -52,10 +46,7 @@ class DisplayTelemetry:
     connected = False
     try:
       status = json.loads(Path('/dev/shm/carrot-jetlink-hud-status.json').read_text())
-      # The panel is fed only while the comma's snapshots reach it (hud.py 'snapshot.ok'); frames
-      # still going out with failed or stale snapshots are not a connected HUD.
-      connected = (0 <= time.monotonic() - status['updated'] < 2 and
-                   status.get('snapshot', {}).get('ok') is True)
+      connected = 0 <= time.monotonic() - status['updated'] < 2
     except (OSError, ValueError, KeyError, TypeError):
       pass
     return {**self.original.read(), 'carrot_hud_connected': connected,
@@ -66,11 +57,9 @@ class DisplayTelemetry:
 class CarrotSession(Session):
   def _send(self, msg_type, seq, parts=(), flags=0):
     if msg_type == P.Msg.INFER_RESP and self.telemetry.health is not None:
-      _, status, gpu_us, _, total_us = P.unpack_infer_resp(parts[0])
+      status = P.unpack_infer_resp(parts[0])[1]
       if status != P.Status.OK:
         self.telemetry.health.record_error('Inference', f'result status {status}')
-      else:
-        self.telemetry.health.note_inference(gpu_us, total_us)  # HUD diagnostics, memory only
     return super()._send(msg_type, seq, parts, flags)
 
   def _error(self, seq, error, detail=''):
@@ -99,9 +88,6 @@ class CarrotSession(Session):
   def _send_json(self, msg_type, seq, obj, flags=0):
     if msg_type == P.Msg.ENGINE_RESP and obj.get('state') == 'failed' and self.telemetry.health is not None:
       self.telemetry.health.record_error('Engine', obj.get('detail', 'failed'))
-    if msg_type == P.Msg.ENGINE_RESP and obj.get('state') == 'ready' and self.telemetry.health is not None:
-      self.telemetry.health.mark('engine_ready')
-      self.telemetry.health.note_model(obj.get('sha256'))
     if msg_type == P.Msg.HELLO_RESP:
       host = 'mac' if sys.platform == 'darwin' else (
         'jetson' if Path('/etc/nv_tegra_release').is_file() else 'unknown')
@@ -109,10 +95,7 @@ class CarrotSession(Session):
       obj = {**obj, HUD_CAPABILITY: legacy_display, NAVI_CAPABILITY: legacy_display,
              PUMP_CAPABILITY: legacy_display, WIFI_CAPABILITY: host == 'jetson', 'carrot_host': host,
              HUD_WIFI_CAPABILITY: self.hud_wifi_supported,
-             HUD_USB_CAPABILITY: host == 'jetson' and legacy_display, LIBRARY_CAPABILITY: host == 'jetson',
-             REBOOT_CAPABILITY: host == 'jetson', SOFT_RESET_CAPABILITY: host == 'jetson'}
-      if host == 'jetson':
-        obj['carrot_soft_reset'] = soft_reset_progress()   # web step text (대감님 11/26 23:21)
+             HUD_USB_CAPABILITY: host == 'jetson' and legacy_display, LIBRARY_CAPABILITY: host == 'jetson'}
       if host == 'jetson' and self.blinker.supported():
         obj[BLINKER_CAPABILITY] = True
       if self.deferred_negotiated:
@@ -120,25 +103,10 @@ class CarrotSession(Session):
       if host == 'jetson':
         obj[request_chunks.CAPABILITY] = request_chunks.descriptor()
         obj['carrot_source_commit'] = (ROOT / 'SOURCE_COMMIT').read_text().strip()
-        try:   # 11/26 06:18: owner of the bundle's checkout, for the comma HUD J line ('' = old bundle)
-          obj['carrot_source_origin'] = (ROOT / 'SOURCE_ORIGIN').read_text().splitlines()[0].strip()[:200]
-        except (OSError, IndexError):
-          obj['carrot_source_origin'] = ''
         obj['carrot_boot_update_installed'] = Path('/opt/carrot-jetlink/boot-update-required').is_file()
     return super()._send_json(msg_type, seq, obj, flags)
 
   def handle(self, msg):
-    if msg.msg_type == REBOOT_REQUEST:
-      if msg.seq <= self.last_seq:
-        return
-      self.last_seq = msg.seq
-      # No vehicle condition (대감님 11/19 08:29); one reboot command per server process; host only.
-      if Path('/etc/nv_tegra_release').is_file():
-        result = reboot_request(msg.payload)
-      else:
-        result = {'ok': False, 'reason': 'not a jetson'}
-      self._send_json(REBOOT_RESPONSE, msg.seq, result)
-      return
     if msg.msg_type == LIBRARY_REQUEST:
       if msg.seq <= self.last_seq:
         return
@@ -154,9 +122,6 @@ class CarrotSession(Session):
     if getattr(self, 'power_lease', None) is not None:
       self.power_lease.touch()
     if msg.msg_type == P.Msg.HELLO_REQ:
-      health = getattr(getattr(self, 'telemetry', None), 'health', None)
-      if health is not None:
-        health.mark('hello')
       if getattr(self, 'blinker', None) is not None:
         self.blinker.close()
         self.blinker = BlinkerHost()
@@ -182,9 +147,6 @@ class CarrotSession(Session):
       raise request_chunks.LinkError('interrupted chunked request')
     if msg.msg_type == P.Msg.ENGINE_REQ:
       self.deferred_maps.clear()
-      health = getattr(getattr(self, 'telemetry', None), 'health', None)
-      if health is not None:
-        health.mark('engine_req')   # model preparation requested (Jetson waiting screen loading %, boot_display.py)
     if msg.msg_type == deferred_map.MESSAGE:
       if msg.seq <= self.last_seq:
         return

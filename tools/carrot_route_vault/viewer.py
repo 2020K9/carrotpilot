@@ -299,23 +299,6 @@ class RouteViewer:
       raise web.HTTPBadRequest(text="invalid model file")
     return resolved
 
-  def _jetson_download_path(self, release: Any, filename: Any) -> Path:
-    version, name = str(release or ""), str(filename or "")
-    if not JETSON_RELEASE_RE.fullmatch(version) or name not in JETSON_DOWNLOAD_TYPES:
-      raise web.HTTPNotFound(text="Jetson download not found")
-    root = self.storage_root.resolve()
-    path = root
-    try:
-      for part in ("downloads", "jetson", version, name):
-        path = path / part
-        if path.is_symlink():
-          raise web.HTTPNotFound(text="Jetson download not found")
-      if not path.is_file() or root not in path.resolve().parents:
-        raise web.HTTPNotFound(text="Jetson download not found")
-      return path.resolve()
-    except OSError as exc:
-      raise web.HTTPNotFound(text="Jetson download not found") from exc
-
   def _catalog_sync(self) -> list[dict[str, Any]]:
     root = self.routes_root
     if not root.is_dir():
@@ -1178,7 +1161,6 @@ class RouteViewer:
       app.router.add_get(f"{prefix}/devices/{{device}}/routes/preserved", self.api_share_device_routes)
 
     app.router.add_get("/models/{family}/{filename}", self.model_file)
-    app.router.add_get("/downloads/jetson/{release}/{filename}", self.jetson_download)
     app.router.add_get("/routes/{directory}/{selection}", self.public_page)
     app.router.add_get("/routes/{directory}/{selection}/manifest", self.api_public_manifest)
     app.router.add_get(

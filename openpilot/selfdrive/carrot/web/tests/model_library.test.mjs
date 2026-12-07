@@ -23,7 +23,7 @@ function setupDocument() {
 }
 const data = { effective: 'n16', selected: 'flip-flop', reboot_required: true, models: [
   { id: 'n16', name: 'N16 Nav', noo: true, hidden: false, protected: true, egpu_bytes: 100, jetson_bytes: null },
-  { id: 'flip-flop', name: 'Flip Flop', noo: false, hidden: false, protected: true, egpu_bytes: 200, jetson_bytes: 300 },
+  { id: 'flip-flop', name: 'Flip Flop', noo: false, hidden: false, protected: true, egpu_bytes: 200, jetson_bytes: 300, jetson_sha256: 'f'.repeat(64) },
 ] };
 test('model choice distinguishes current/pending/NOO and preserves in-flight choice across polls', t => {
   const old = globalThis.document;
@@ -35,15 +35,11 @@ test('model choice distinguishes current/pending/NOO and preserves in-flight cho
   assert.deepEqual(select.children.map(x => x.value), ['n16', 'flip-flop']);
   assert.match(select.children[0].textContent, /NOO supported/);
   assert.match(select.children[1].textContent, /NOO not supported/);
-  assert.match(root.querySelector('p').textContent, /This boot N16/);
+  assert.match(root.querySelector('p').textContent, /eGPU this boot N16/);
   assert.equal(root.querySelector('strong').textContent, 'Flip Flop');
   assert.equal(root.querySelector('select'), undefined);
   assert.equal(root.querySelector('button').textContent, 'Change model');
   assert.equal(root.children.length, 2);
-  const [badge, details] = root.children[0].children;
-  assert.equal(badge.className, 'egpu-model-card__icon');
-  assert.equal(badge.textContent, 'HB');
-  assert.equal(details.querySelector('strong').textContent, 'Flip Flop');
   root.querySelector('button').events.click();
   assert.equal(elements.get('modelLibraryDialog').open, true);
   elements.get('btnCloseModelLibrary').events.click();
@@ -109,4 +105,120 @@ test('status updates preserve the open dialog and focused selection across inven
   assert.equal(elements.get('modelLibraryDialog').open, true);
   assert.equal(root.dataset.state, 'error');
   assert.equal(root.querySelector('p').textContent, 'eGPU unavailable');
+});
+
+test('shows the model a Jetlink host runs or prepares and the pick sent to it', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { root, editor } = setupDocument();
+  const host = { sha256: 'f'.repeat(64), preparation: null };
+  renderLibrary({ ...data, app_pick: { model: 'n16' } }, true, host);
+  const lines = editor.children.map(x => x.textContent || '');
+  assert.ok(lines.some(x => x === 'Jetlink host running: Flip Flop · NOO not supported'));
+  assert.ok(lines.some(x => x === 'Sent to Jetlink host: N16 Nav'));
+  renderLibrary(data, true, { ...host, preparation: { stage: 'upload', fraction: 0.5, message: 'Uploading' } });
+  assert.ok(editor.children.some(x => x.textContent === 'Jetlink host preparing: Flip Flop · NOO not supported · Uploading · 50%'));
+  // A phone or tablet switches while parked: its state shows without opening the dialog.
+  renderLibrary({ ...data, reboot_required: false }, true, host);
+  assert.equal(root.querySelector('p').textContent, 'Internal model: CD210 · Jetlink host running: Flip Flop · NOO not supported');
+});
+
+test('internal model choice lists CD210 and Cheddar and saves with the internal action', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { root, editor } = setupDocument();
+  const internal_model = { selected: 'cd210', models: [{ id: 'cd210', name: 'CD210' }, { id: 'cheddar', name: 'Cheddar' }] };
+  const calls = [];
+  globalThis.postJson = async (url, body) => {
+    calls.push([url, body]);
+    return { library: { ...data, internal_model: { ...internal_model, selected: body.model } } };
+  };
+  renderLibrary({ ...data, reboot_required: false, internal_model });
+  const internal = editor.querySelector('select');
+  assert.deepEqual(internal.children.map(x => x.value), ['cd210', 'cheddar']);
+  assert.equal(internal.value, 'cd210');
+  assert.match(root.querySelector('p').textContent, /^Internal model: CD210/);
+  internal.value = 'cheddar';
+  await internal.events.change();
+  assert.deepEqual(calls, [['/api/egpu/model/library', { action: 'internal', model: 'cheddar' }]]);
+  assert.equal(editor.querySelector('select').value, 'cheddar');
+  assert.match(root.querySelector('p').textContent, /Internal model: Cheddar/);
+  assert.equal(editor.dataset.busy, undefined);
+});
+
+test('internal model shows what the last drive ran, including a Cheddar load failure', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const models = [{ id: 'cd210', name: 'CD210' }, { id: 'cheddar', name: 'Cheddar' }];
+  const texts = editor => editor.children.filter(e => e.tag === 'p').map(e => e.textContent);
+  let { root, editor } = setupDocument();
+  renderLibrary({ ...data, reboot_required: false, internal_model: { selected: 'cheddar', models,
+    last: { selected: 'cheddar', running: 'cd210', error: 'model files: missing' } } });
+  assert.match(root.querySelector('p').textContent, /^Internal model: CD210 · Cheddar failed/);
+  assert.ok(texts(editor).includes('Last drive ran: CD210 · Cheddar could not be loaded; the drive ran on CD210 (model files: missing)'));
+  ({ root, editor } = setupDocument());
+  renderLibrary({ ...data, reboot_required: false, internal_model: { selected: 'cheddar', models,
+    last: { selected: 'cheddar', running: 'cheddar', error: null } } });
+  assert.match(root.querySelector('p').textContent, /^Internal model: Cheddar/);
+  assert.ok(texts(editor).includes('Last drive ran: Cheddar'));
+  ({ root, editor } = setupDocument());
+  renderLibrary({ ...data, reboot_required: false, internal_model: { selected: 'cheddar', models,
+    last: { selected: 'cd210', running: 'cd210', error: null } } });
+  assert.ok(texts(editor).includes('Last drive ran: CD210 · Cheddar applies at the next ignition'));
+});
+
+test('internal model choices include POPv2 and an uninstalled model is not selectable', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { root, editor } = setupDocument();
+  const models = [{ id: 'cd210', name: 'CD210', available: true }, { id: 'cheddar', name: 'Cheddar', available: false },
+    { id: 'popv2', name: 'POPv2', available: true }];
+  renderLibrary({ ...data, reboot_required: false, internal_model: { selected: 'popv2', models,
+    last: { selected: 'popv2', running: 'cd210', error: 'model files: missing' } } });
+  const select = editor.querySelector('select');
+  assert.deepEqual(select.children.map(x => x.value), ['cd210', 'cheddar', 'popv2']);
+  assert.equal(select.children[1].disabled, true);
+  assert.match(select.children[1].textContent, /not installed/);
+  assert.match(root.querySelector('p').textContent, /^Internal model: CD210 · POPv2 failed/);
+});
+
+test('Orin trial selection and rollback use the dedicated host preference', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { editor } = setupDocument();
+  const calls = [];
+  globalThis.postJson = async (_url, body) => {
+    calls.push(body);
+    return { library: { ...data, orin_model: body.model } };
+  };
+  const selector = () => editor.children.find(e => e.textContent.includes('Orin USB')).children[0];
+  renderLibrary({ ...data, orin_model: 'default' });
+  for (const id of ['n16-kr-v8', 'n16', 'default']) {
+    const select = selector();
+    select.value = id;
+    await select.events.change();
+    assert.equal(selector().value, id);
+  }
+  assert.deepEqual(calls, ['n16-kr-v8', 'n16', 'default'].map(model => ({ action: 'orin', model })));
+});
+
+test('USB selection updates immediately while the host still serves the old model', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { editor } = setupDocument();
+  const library = { ...data, orin_model: 'n16', app_pick: { model: 'n16' } };
+  const host = { state: 'ready', severity: 'ok', sha256: '01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a' };
+  globalThis.postJson = async (_url, body) => ({ library: { ...library, orin_model: body.model } });
+  renderLibrary(library, true, host);
+  const select = editor.children.find(e => e.textContent.includes('Orin USB')).children[0];
+  select.value = 'n16-kr-v8';
+  await select.events.change();
+  const lines = () => editor.children.map(e => e.textContent);
+  assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8 · waiting for reconnect'));
+  assert.ok(lines().includes('Jetlink host running: N16 Nav · NOO supported'));
+  assert.ok(!lines().includes('Sent to Jetlink host: N16 Nav'));
+  renderLibrary({ ...library, orin_model: 'n16-kr-v8' }, false, {
+    ...host, sha256: '82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e',
+  });
+  assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8'));
 });

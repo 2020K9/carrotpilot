@@ -4,31 +4,19 @@ import os
 import argparse
 import subprocess
 import sys
-import logging
 
 
 def migrate_running_release(runtime=Path('/opt/carrot-jetlink')):
   """A signed runtime can migrate its own updater without per-car SSH setup.
 
   Published images already grant the jetlink service account passwordless sudo.
-  Updater migration takes effect next boot. The power check runs at the server
-  entry point before backend imports and inference, once per boot.
+  Enable only next boot so installing never interrupts the current session.
   """
-  try:
-    subprocess.run(['sudo', '-n', sys.executable, str(runtime / 'current/tools/jetlink/install_updates.py'),
-                    '--performance-runtime'], check=True, timeout=45)
-  except (OSError, subprocess.SubprocessError) as exc:
-    logging.getLogger('jetlink').warning('Jetson startup power setup or performance observer unavailable: %s', type(exc).__name__)
   if Path('/etc/systemd/system/carrot-jetlink-boot-display.service').is_file():
     migrate_boot_display(runtime)
   if not (runtime / 'current/tools/jetlink/boot_update.py').is_file():
     return
   if (runtime / 'boot-update-required').is_file():
-    if updater_needs_refresh(runtime):
-      # Detached: waits for the boot gate's update lock, never delays inference.
-      subprocess.Popen(['sudo', '-n', sys.executable, str(runtime / 'current/tools/jetlink/install_updates.py'),
-                        '--refresh-updater'], start_new_session=True,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return
   subprocess.run(['sudo', '-n', sys.executable, str(runtime / 'current/tools/jetlink/install_updates.py'),
                   '--bootstrap-only'], check=True, timeout=30)
@@ -39,36 +27,6 @@ BOOT_DISPLAY_OVERRIDE = """[Service]
 ExecStart=
 ExecStart=/opt/carrot-jetlink/venv/bin/python /opt/carrot-jetlink/current/tools/jetlink/boot_display.py
 """
-
-PERFORMANCE_UNIT = """[Unit]
-Description=Read-only Jetson performance samples for route diagnostics
-PartOf=carrot-jetlink.service
-ConditionPathExists=/opt/carrot-jetlink/current/tools/jetlink/host_performance.py
-[Service]
-ExecStart=/usr/bin/python3 /opt/carrot-jetlink/current/tools/jetlink/host_performance.py
-Restart=on-failure
-RestartSec=5
-RuntimeDirectory=carrot-jetlink-performance
-RuntimeDirectoryMode=0755
-Nice=19
-IOSchedulingClass=idle
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-ProtectKernelTunables=yes
-ProtectControlGroups=yes
-ReadWritePaths=/run/carrot-jetlink-performance
-"""
-
-
-def configure_runtime_performance(unit=Path('/run/systemd/system/carrot-jetlink-performance-observer.service')):
-  # /run survives signed-runtime activation but is recreated at boot, including
-  # protected images. Root is needed only to read BPMP debugfs and nvpmodel.
-  temporary = unit.with_suffix('.new')
-  temporary.write_text(PERFORMANCE_UNIT)
-  temporary.replace(unit)
-  subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=5)
-  subprocess.run(['systemctl', 'restart', unit.name], check=True, timeout=5)
 
 
 def migrate_boot_display(runtime):
@@ -90,74 +48,6 @@ def configure_runtime_boot_display():
   temporary.replace(BOOT_DISPLAY_DROPIN)
   subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=10)
   subprocess.run(['systemctl', 'try-restart', 'carrot-jetlink-boot-display'], check=True, timeout=15)
-
-
-UPDATER_NAMES = ['finalize_sd_image.py', 'hud_protocol.py', 'release-signing-public.pem',
-                 'wifi_protocol.py', 'local_release.py', 'usb_release.py', 'boot_update.py', 'update_host.py']
-MODEL_SELECTION_MARK = b'\nMODEL_SELECTION = 1\n'
-REJECTED_STARTS_PREVIOUS_MARK = b'\nREJECTED_STARTS_PREVIOUS = 1\n'
-JCD210_CLEANUP_MARK = b'\nJCD210_CLEANUP = 1\n'  # 2026-12-03: refreshed updater prunes Jcd210 leftovers
-
-
-def updater_needs_refresh(runtime):
-  """Installed updater predates shared bundles (it ties a bundle to its pin)."""
-  try:
-    installed = (runtime / 'updater/update_host.py').read_bytes()
-    running = (runtime / 'current/tools/jetlink/update_host.py').read_bytes()
-  except OSError:
-    return False
-  if MODEL_SELECTION_MARK in running and MODEL_SELECTION_MARK not in installed:
-    return True
-  if JCD210_CLEANUP_MARK in running and JCD210_CLEANUP_MARK not in installed:
-    return True
-  try:
-    installed = (runtime / 'updater/boot_update.py').read_bytes()
-    running = (runtime / 'current/tools/jetlink/boot_update.py').read_bytes()
-  except OSError:
-    return False
-  return REJECTED_STARTS_PREVIOUS_MARK in running and REJECTED_STARTS_PREVIOUS_MARK not in installed
-
-
-def refresh_updater(runtime=Path('/opt/carrot-jetlink'), wait=1200.):
-  """Copy this signed release's updater files over the installed slot, then prune.
-
-  Same files and order as bootstrap(); the boot-update policy marker and the
-  launcher/legacy folders are left untouched. Runs under the update lock.
-  """
-  import fcntl
-  import time
-  source = runtime / 'current/tools/jetlink'
-  if not updater_needs_refresh(runtime):
-    return False
-  with Path('/run/carrot-jetlink-update.lock').open('w') as lock:
-    deadline = time.monotonic() + wait
-    while True:
-      try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        break
-      except BlockingIOError:
-        if time.monotonic() > deadline:
-          return False
-        time.sleep(5)
-    if not updater_needs_refresh(runtime):
-      return False
-    target = runtime / 'updater'
-    for name in UPDATER_NAMES:
-      if not (source / name).is_file():
-        continue
-      temporary = target / (name + '.new')
-      with temporary.open('wb') as stream:
-        stream.write((source / name).read_bytes())
-        stream.flush()
-        os.fsync(stream.fileno())
-      temporary.chmod(0o644)
-      temporary.replace(target / name)
-    if hasattr(os, 'sync'):
-      os.sync()
-    sys.path.insert(0, str(target))
-    import update_host
-    update_host.prune()
-  return True
 
 
 def bootstrap(root, source, defer_this_boot=False):
@@ -190,10 +80,6 @@ def bootstrap(root, source, defer_this_boot=False):
 def configure(root, source):
   root = Path(root)
   bootstrap(root, source)
-  # Optional only for older offline payloads that predate automatic power setup.
-  if (Path(source) / 'power_setup.py').is_file():
-    from power_setup import configure as configure_power
-    configure_power(root, source)
   systemd = root / 'etc/systemd/system'
   command = '/opt/carrot-jetlink/venv/bin/python /opt/carrot-jetlink/updater/update_host.py'
   units = {
@@ -244,16 +130,8 @@ if __name__ == '__main__':
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('--boot-display-runtime', action='store_true', help='Use the signed display runtime for this boot only')
   parser.add_argument('--bootstrap-only', action='store_true', help='Migrate an installed runtime; enable from its next boot without OS writes')
-  parser.add_argument('--refresh-updater', action='store_true', help='Refresh an installed updater that predates shared bundles, then prune old releases')
-  parser.add_argument('--performance-runtime', action='store_true', help='Apply startup Super mode and start performance sampling')
   args = parser.parse_args()
-  if args.refresh_updater:
-    refresh_updater()
-  elif args.performance_runtime:
-    from power_setup import run_once
-    run_once()
-    configure_runtime_performance()
-  elif args.boot_display_runtime:
+  if args.boot_display_runtime:
     configure_runtime_boot_display()
   elif args.bootstrap_only:
     source = Path('/opt/carrot-jetlink/current/tools/jetlink')

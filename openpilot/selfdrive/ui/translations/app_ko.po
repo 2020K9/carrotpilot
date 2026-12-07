@@ -250,18 +250,6 @@ msgid "Change Language"
 msgstr "언어 변경"
 
 #: openpilot/selfdrive/selfdrived/events.py
-msgid "Auto Hold Active"
-msgstr "오토홀드 작동 중"
-
-#: openpilot/selfdrive/selfdrived/events.py
-msgid "전방 물체 주의"
-msgstr "전방 물체 주의"
-
-#: openpilot/selfdrive/selfdrived/events.py
-msgid "전방을 확인하고 감속을 준비하세요"
-msgstr "전방을 확인하고 감속을 준비하세요"
-
-#: openpilot/selfdrive/selfdrived/events.py
 msgid "Changing Lanes"
 msgstr "차선을 변경합니다"
 
@@ -653,10 +641,6 @@ msgstr "로딩 중"
 #: openpilot/selfdrive/ui/layouts/sidebar.py
 msgid "LTE"
 msgstr "LTE"
-
-#: openpilot/selfdrive/selfdrived/events.py
-msgid "Clamp steering correction active"
-msgstr "클램프 조향 보정 작동"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Lane Departure Detected"
@@ -1580,46 +1564,3 @@ msgstr "전방 안전 시스템 오류"
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Front Safety System Fault: Check Vehicle"
 msgstr "전방 안전 시스템 오류: 차량을 점검하세요"
-
-msgid "comma Connect is disabled"
-msgstr "comma Connect가 꺼져 있습니다"
-
-#: openpilot/selfdrive/ui/layouts/settings/device.py
-msgid "Jetson Reboot"
-msgstr "젯슨 재부팅"
-
-#: openpilot/selfdrive/ui/layouts/settings/device.py
-msgid "REBOOT"
-msgstr "재부팅"
-
-#: openpilot/selfdrive/ui/layouts/settings/device.py
-msgid "Reboot the Jetson that runs the driving model. Works in any state, including while driving."
-msgstr "주행 모델을 돌리는 젯슨을 재부팅합니다. 주행 중을 포함해 어떤 상태에서도 됩니다."
-
-#: openpilot/selfdrive/ui/layouts/settings/device.py
-msgid "Are you sure you want to reboot the Jetson?"
-msgstr "젯슨을 재부팅하시겠습니까?"
-
-#: openpilot/selfdrive/ui/layouts/settings/jetson_reboot.py
-msgid "sending..."
-msgstr "보내는 중..."
-
-#: openpilot/selfdrive/ui/layouts/settings/jetson_reboot.py
-msgid "Jetson rebooting"
-msgstr "젯슨 재부팅 중"
-
-#: openpilot/selfdrive/ui/layouts/settings/jetson_reboot.py
-msgid "Jetson not connected"
-msgstr "젯슨 미연결"
-
-#: openpilot/selfdrive/ui/layouts/settings/jetson_reboot.py
-msgid "rejected: {}"
-msgstr "거부: {}"
-
-#: openpilot/selfdrive/ui/layouts/settings/jetson_reboot.py
-msgid "Jetson needs the new bundle (next boot)"
-msgstr "젯슨 새 판 필요"
-
-#: openpilot/selfdrive/ui/layouts/settings/jetson_reboot.py
-msgid "reboot command failed"
-msgstr "재부팅 명령 실패"

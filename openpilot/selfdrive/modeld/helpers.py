@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from openpilot.common.file_chunker import get_manifest_path
-from openpilot.selfdrive.modeld.big_model import selected_manifest
+from openpilot.selfdrive.modeld.big_model import active_manifest, read_state
 
 MODELS_DIR = Path(__file__).resolve().parent / 'models'
 TG_INPUT_DEVICES_PATH = MODELS_DIR / 'tg_input_devices.json'
@@ -26,7 +26,6 @@ USBGPU_TRANSIENT_INIT_TEXT = (
   "f0 out failed: -1",
   "libusb_open: no such device",
   "amd:0 does not exist",
-  "bulk out 0x02 failed: input/output error",
 )
 VisionStreamT = TypeVar("VisionStreamT")
 
@@ -62,18 +61,13 @@ def get_tg_input_devices(process_name: str, usbgpu: bool):
   except FileNotFoundError:
     return _default_tg_input_devices(process_name, usbgpu)
 
-# Pinned runtime directory written next to a Cheddar pkl by cheddar_runtime.py.
-CHEDDAR_RUNTIME_DIR = '.cheddar-runtime'
-
 def modeld_pkl_path(usbgpu: bool, model_sha256: str | None = None):
-  # carrot model selector: load a custom-compiled model dir instead of the built-in one
-  models_dir = Path(override) if (override := os.getenv('MODELD_MODELS_DIR')) else MODELS_DIR
   if not usbgpu:
-    return models_dir / 'driving_tinygrad.pkl'
+    return MODELS_DIR / 'driving_tinygrad.pkl'
   if model_sha256 is None:
-    model = selected_manifest()
+    model = active_manifest()
     model_sha256 = model.sha256 if model is not None else 'unavailable'
-  return models_dir / f'big_driving_{model_sha256[:16]}_tinygrad.pkl'
+  return MODELS_DIR / f'big_driving_{model_sha256[:16]}_tinygrad.pkl'
 
 def dump_oob(obj, f):
   with tempfile.TemporaryFile(dir=".") as tmp:
@@ -183,7 +177,7 @@ def usbgpu_pcie_not_ready(error: BaseException | str) -> bool:
 
 
 def active_usbgpu_compiled_path() -> Path | None:
-  model = selected_manifest()
+  model = active_manifest()
   if model is None:
     return None
   from openpilot.selfdrive.modeld.precompiled_model import installed
@@ -196,7 +190,7 @@ def active_usbgpu_compiled_path() -> Path | None:
 
 
 def usbgpu_compile_pending() -> bool:
-  model = selected_manifest()
+  model = active_manifest()
   if model is None:
     return False
   from openpilot.selfdrive.modeld.precompiled_model import installed
@@ -207,7 +201,18 @@ def usbgpu_compile_pending() -> bool:
 
 
 def usbgpu_compiled_path() -> Path | None:
-  return active_usbgpu_compiled_path()
+  if (path := active_usbgpu_compiled_path()) is not None:
+    return path
+
+  current = active_manifest()
+  if current is not None and current.precompiled_only:
+    return None
+  previous = read_state()['previous']
+  if previous is not None:
+    path = modeld_pkl_path(usbgpu=True, model_sha256=previous.sha256)
+    if Path(get_manifest_path(path)).is_file():
+      return path
+  return None
 
 
 def usbgpu_compiled() -> bool:

@@ -9,33 +9,6 @@ from openpilot.selfdrive.modeld.jetlink.compat import ProtocolChoice
 from jetlink.transport.base import LinkTimeout
 
 
-@pytest.mark.parametrize('state,level', [('loading', 20), ('connecting', 20), ('ready', 20), ('retrying', 40), ('blocked', 40)])
-def test_connection_event_records_deferral_identity_and_real_severity(tmp_path, monkeypatch, state, level):
-  from logging.handlers import BufferingHandler
-  from openpilot.common.logging_extra import SwagLogger
-  logger = SwagLogger()
-  records = BufferingHandler(20)
-  logger.addHandler(records)
-  # Exercise the real event severity without starting the device's ZMQ sink.
-  monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', SimpleNamespace(cloudlog=logger))
-  monkeypatch.setattr(daemon, 'STATUS', tmp_path / 'status.json')
-  monkeypatch.setattr(daemon, 'LAST_STATUS_EVENT', None)
-  peer = {'carrot_host': 'jetson', 'carrot_source_commit': 'a' * 40, 'loaded': 'b' * 64}
-  preparation = {'stage': 'waiting', 'message': 'Jetlink model setup requires ignition off'}
-  for _ in range(2):
-    daemon.publish(state, peer=peer, preparation=preparation, error='')
-  assert len(records.buffer) == 1
-  record = records.buffer[0]
-  assert record.levelno == level
-  assert record.msg['message'] == preparation['message']
-  assert record.msg['loaded_sha256'] == peer['loaded']
-  assert record.msg['requested_sha256'] == daemon.JETSON_SPEC.sha256
-  assert record.msg['source_commit'] == peer['carrot_source_commit']
-  preparation['message'] = 'Jetson disconnected'
-  daemon.publish(state, peer=peer, preparation=preparation)
-  assert len(records.buffer) == 2
-
-
 def test_greet_only_changes_protocol_for_next_connection_after_failure():
   choice = ProtocolChoice('auto')
   transport = SimpleNamespace(protocol_version=choice.version)
@@ -96,17 +69,6 @@ def test_phone_checks_data_role_not_power_role(tmp_path, monkeypatch, mode):
 def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch, mode, scenario):
   calls = []
   power_steps = []
-  priorities = []
-  class Priority:
-    def __init__(self):
-      self.started = False
-      self.closed = False
-      priorities.append(self)
-    def start(self, peer, *, bulk_usb):
-      self.started = True
-    def close(self):
-      self.closed = True
-  monkeypatch.setattr(daemon, 'UsbCompletionPriority', Priority)
   monkeypatch.setattr(daemon, 'UsbInputPower', lambda: SimpleNamespace(step=lambda: power_steps.append(len(calls))))
   attached = [True]
   reports = []
@@ -120,12 +82,7 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
       return tmp_path / 'local.sock'
     return Path(value)
   monkeypatch.setattr(daemon, 'Path', path)
-  locks = []
-  def open_lock(*args):
-    lock = (tmp_path / 'owner.lock').open('w')
-    locks.append(lock)
-    return lock
-  monkeypatch.setattr(daemon, 'open', open_lock, raising=False)
+  monkeypatch.setattr(daemon, 'open', lambda *a: (tmp_path / 'owner.lock').open('w'), raising=False)
   monkeypatch.setattr(daemon.fcntl, 'flock', lambda *a: None)
   monkeypatch.setattr(daemon, 'transport_mode', lambda: mode)
   monkeypatch.setenv('JETLINK_PROTOCOL', '3' if scenario == 'usb-pinned' else 'auto')
@@ -238,8 +195,6 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
   monkeypatch.setattr(daemon, 'serve_local', serve)
   with pytest.raises(KeyboardInterrupt):
     daemon.main()
-  assert len(locks) == 1 and locks[0].closed
-  assert all(priority.closed for priority in priorities)
   assert power_steps and power_steps[0] == 0  # Before gadget setup in every configured mode.
   assert calls[0] == ('setup', mode)
   if scenario == 'constructor-unsafe':

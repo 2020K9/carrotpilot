@@ -1,5 +1,4 @@
 import { createSettingsAuxLoaders, createSettingsSnapshotLoader } from "./api.js";
-import * as units from "./units.js";
 import { createSettingsAuxState } from "./aux_state.js";
 import { createSettingsCatalogState } from "./catalog.js";
 import {
@@ -98,7 +97,6 @@ export function installSettingsRuntimeFacade(target = globalThis, options = {}) 
   });
 
   const runtime = Object.freeze({
-    units,
     store,
     aux,
     catalog: createSettingsCatalogState(),

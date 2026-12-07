@@ -13,22 +13,17 @@ import openpilot.system.sentry as sentry
 from openpilot.common.utils import atomic_write
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params, ParamKeyFlag
-from openpilot.common.atc_params import migrate_atc_params
-from openpilot.common.lateral_geometry_params import migrate_lateral_geometry_params
-from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.common.repo_update import release_boot_lock
 from openpilot.common.text_window import TextWindow
 from openpilot.system.hardware import HARDWARE
 from openpilot.system.manager.camera_config import configure_wide_camera
 from openpilot.selfdrive.monitoring.config import configure_monitoring
-from openpilot.selfdrive.car.k9_stop_mode_migration import migrate_k9_stop_mode
-from openpilot.selfdrive.controls.lib.k9_lane import migrate_k9_lane
-from openpilot.system.k9_nf_cleanup import cleanup_async as cleanup_k9_nf_async
+from openpilot.common.stopping_params import get_stopping_speed
+from openpilot.system.manager.xiaoge_startup import XiaogeStartupGate
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes
 from openpilot.system.manager.update_status import UpdateStatus
-from openpilot.system.manager.xiaoge_startup import XiaogeStartupGate
 from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_ID
 from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.system.version import get_build_metadata
@@ -81,7 +76,6 @@ def manager_init() -> UpdateStatus:
   params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
   params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
   params.clear_all(ParamKeyFlag.CLEAR_ON_IGNITION_ON)
-  Params('/dev/shm/params').remove('NavDestinationTemporary')
   if build_metadata.release_channel:
     params.clear_all(ParamKeyFlag.DEVELOPMENT_ONLY)
 
@@ -89,11 +83,6 @@ def manager_init() -> UpdateStatus:
     params.put_bool("RecordFront", True)
 
   configure_monitoring(params)
-  migrate_k9_stop_mode(params)  # before card starts (it reads K9StopMode live); 2026-10-24 menu trim
-  migrate_k9_lane(params)  # before modeld / controlsd start; 2026-10-25 lane menu merge (old 4 switches -> K9LaneAssist)
-  cleanup_k9_nf_async()  # 2026-11-25: remove /data/media/0/k9_logs and k9_nf_trace left by the retired NaN tracer / logkeep
-  migrate_atc_params(params)
-  migrate_lateral_geometry_params(params)
 
   # set unset params to their default value
   for k in params.all_keys():
@@ -165,7 +154,6 @@ def manager_cleanup() -> None:
 
   cloudlog.info("everything is dead")
 
-
 def clear_ignition_on_params(params: Params) -> None:
   # dm2d can have a session-disable write queued in Params' async writer. Stop
   # it first so an old-session write cannot land after the ignition reset.
@@ -223,7 +211,6 @@ def manager_thread(update_status: UpdateStatus) -> None:
       params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
     elif not started and started_prev:
       params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
-      Params('/dev/shm/params').remove('NavDestinationTemporary')
 
     ignition = any(ps.ignitionLine or ps.ignitionCan for ps in sm['pandaStates'] if ps.pandaType != log.PandaState.PandaType.unknown)
     if ignition and not ignition_prev:
@@ -276,9 +263,6 @@ def manager_thread(update_status: UpdateStatus) -> None:
 def main() -> None:
   try:
     update_status = manager_init()
-    # Carrot model selector: compile any pending model before processes start.
-    from openpilot.carrot.model_selector.boot_compile import run as _ms_boot_compile
-    _ms_boot_compile()
     write_supported_cars_files()
   finally:
     release_boot_lock()
@@ -328,9 +312,8 @@ if __name__ == "__main__":
     # Show last 3 lines of traceback
     error = traceback.format_exc(-3)
     error = "Manager failed to start\n\n" + error
-    if os.getenv("CARROT_STARTUP_RECOVERY") != "1":
-      with TextWindow(error) as t:
-        t.wait_for_exit()
+    with TextWindow(error) as t:
+      t.wait_for_exit()
 
     raise
 

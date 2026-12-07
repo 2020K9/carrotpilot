@@ -1,21 +1,21 @@
 {
   "format": 1,
-  "source_commit": "180b7caccbf38abe31f24da909810a4e9abeda39",
+  "source_commit": "7c6be06a5b67b49f48b4a68a5a73336ff199c529",
   "runtime": {
     "arch": "aarch64",
     "l4t": "36.4.7",
     "tensorrt": "10.3.0"
   },
   "bundle": {
-    "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-jetlink-host-180b7caccbf38abe31f24da909810a4e9abeda39/precompiled-runtime.tar.gz",
-    "sha256": "727406d6ca5bd7daadd92989ae7ce35e9f377bfa79dff2cc6c6058917fee7382",
-    "size": 71246984
+    "url": "https://upload.shind0.synology.me/models/jetlink-host-7c6be06a5b67b49f48b4a68a5a73336ff199c529/precompiled-runtime.tar.gz",
+    "sha256": "026453481bdfa271ff9cd4d96067f49ba4e95a7b4bfb8f131c351556113bf5b2",
+    "size": 64925178
   },
   "model": {
-    "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-comma4-big-light-speed-2-b4dead3e/big_driving_supercombo.onnx",
+    "url": "https://upload.shind0.synology.me/models/comma4-big-light-speed-2-b4dead3e/big_driving_supercombo.onnx",
     "sha256": "909a140019050a9d7f00db22dd4f4085928d2af9474a82244672ddab964f95a8",
     "size": 768749892
   },
   "storage_format": 1,
-  "signature": "+U5cj3YER/WfBQB91k02WfgtdgM8xB/HCMGw9210d0EB02gqYDHNFaoVLDtlN9mgLesCsoJGfmky4fBS7h0/Cw=="
+  "signature": "t1Nfywf182b6pF41UUg9g+QxP1A8auQF0lw6yWUZpqu/1htoZetExAaYQQiAICXfCFmI8Jeg2my3Gl8FyyBxAw=="
 }

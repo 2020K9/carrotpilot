@@ -13,7 +13,6 @@ from openpilot.cereal import log
 from openpilot.common.params import Params
 #from openpilot.selfdrive.controls.lib.lane_planner import LanePlanner
 from openpilot.selfdrive.controls.lib.lane_planner_2 import LanePlanner
-from openpilot.selfdrive.controls.lib.lane_model_speed import LaneModelSpeedGuard
 from collections import deque
 
 TRAJECTORY_SIZE = 33
@@ -75,7 +74,7 @@ class LateralPlanner:
     self.lat_mpc = LateralMpc()
     self.reset_mpc(np.zeros(4))
     self.curve_speed = 0
-    self.lane_model_speed_guard = LaneModelSpeedGuard(recovery_frames=int(1 / DT_MDL))
+    self.lanemode_possible_count = 0
     self.laneless_only = True
 
   def reset_mpc(self, x0=None):
@@ -110,8 +109,7 @@ class LateralPlanner:
     # Parse model predictions
     md = sm['modelV2']
     model_active = False
-    if (len(md.position.x) == TRAJECTORY_SIZE and len(md.orientation.x) == TRAJECTORY_SIZE and
-        len(md.velocity.x) == TRAJECTORY_SIZE):
+    if len(md.position.x) == TRAJECTORY_SIZE and len(md.orientation.x) == TRAJECTORY_SIZE:
       model_active = True
       self.path_xyz = np.column_stack([md.position.x, md.position.y, md.position.z])
       self.t_idxs = np.array(md.position.t)
@@ -122,10 +120,13 @@ class LateralPlanner:
       self.v_plan = np.clip(car_speed, MIN_SPEED, np.inf)
       self.v_ego = self.v_plan[0]
       self.plan_a = np.array(md.acceleration.x)
-      self.laneless_only = not self.lane_model_speed_guard.update(sm['carState'].vEgo, md.velocity.x[0], md.velocity.x[-1])
-    else:
-      self.lane_model_speed_guard.update(sm['carState'].vEgo, float('nan'), float('nan'))
-      self.laneless_only = True
+      if md.velocity.x[-1] < md.velocity.x[0] * 0.7:  # TODO: 모델이 감속을 요청하는 경우 속도테이블이 레인모드를 할수 없음. 속도테이블을 새로 만들어야함..
+        self.lanemode_possible_count = 0
+        self.laneless_only = True
+      else:
+        self.lanemode_possible_count += 1
+        if self.lanemode_possible_count > int(1/DT_MDL):
+          self.laneless_only = False
 
     # Parse model predictions
     self.LP.parse_model(md)
@@ -152,7 +153,6 @@ class LateralPlanner:
     self.LP.lane_width_left = md.meta.laneWidthLeft
     self.LP.lane_width_right = md.meta.laneWidthRight
     self.LP.curvature = measured_curvature
-    self.LP.k9_path_offset = self.pathOffset    # used only with K9LaneAssist 1 (F1), see lane_planner_2 A1
     self.path_xyz, self.lanelines_active = self.LP.get_d_path(sm['carState'], v_ego_car, self.t_idxs, self.path_xyz, self.curve_speed)
 
     if self.lanelines_active:
@@ -166,27 +166,7 @@ class LateralPlanner:
     self.latDebugText = self.LP.debugText
     #self.lanelines_active = True if self.LP.d_prob > 0.3 and self.LP.lanefull_mode else False
 
-    if not getattr(self.LP, 'k9_path_offset_applied', False):
-      self.path_xyz[:, 1] += self.pathOffset
-
-    # K9Clamp (experimental, see controls/lib/k9_clamp.py): 0 / unreadable = off -> path untouched, nothing below changes.
-    from openpilot.selfdrive.controls.lib.k9_clamp import PathClamp, read_cfg, lane_change_block
-    if getattr(self, 'k9_path_clamp', None) is None:
-      self.k9_path_clamp = PathClamp(DT_MDL)
-    k9_clamp_cfg = read_cfg(self.params)   # all 5 K9Clamp settings, live
-    k9_clamp_blocked = k9_clamp_cfg.enabled and lane_change_block(
-      md, getattr(sm['carState'], 'leftBlinker', False), getattr(sm['carState'], 'rightBlinker', False),
-      getattr(carrot, 'atc_active', False))
-    self.path_xyz, k9_clamp_changed = self.k9_path_clamp.apply(self.path_xyz, md, v_ego_car, k9_clamp_cfg,
-                                                               k9_clamp_blocked,
-                                                               (getattr(self.LP, "l_prob", 0.0), getattr(self.LP, "r_prob", 0.0)) if k9_clamp_cfg.enabled else None)
-    if k9_clamp_changed and self.lanelines_active:
-      self.plan_yaw, self.plan_yaw_rate = yaw_from_path_no_scipy(
-        self.path_xyz, self.v_plan,
-        smooth_window=5,
-        clip_rate=2.0,
-        align_first_yaw=None
-      )
+    self.path_xyz[:, 1] += self.pathOffset
 
     self.lat_mpc.set_weights(self.lateralPathCost, self.lateralMotionCost,
                              LATERAL_ACCEL_COST, LATERAL_JERK_COST,
@@ -285,13 +265,11 @@ class LateralPlanner:
 
     self.x_sol = self.lat_mpc.x_sol
 
-    k9pc = getattr(self, 'k9_path_clamp', None)
     debugText = (
       f"{'lanemode' if self.lanelines_active else 'laneless'} | " +
       f"{self.LP.lane_width_left:.1f}m | " +
       f"{self.LP.lane_width:.1f}m | " +
       f"{self.LP.lane_width_right:.1f}m | " +
-      f"{f'clamp={k9pc.sides}{k9pc.max_correction * 100.0:.0f}cm | ' if k9pc is not None and k9pc.max_correction > 0.005 else ''}" +
       f"{f'offset={self.LP.offset_total * 100.0:.1f}cm turn={np.clip(self.curve_speed, -200, 200):.0f}km/h' if self.lanelines_active else ''}"
     )
 

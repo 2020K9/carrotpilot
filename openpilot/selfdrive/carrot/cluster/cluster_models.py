@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 from cluster_config import DEFAULT_LANE_WIDTH_M, WHITE
@@ -49,10 +49,6 @@ class LaneMarking:
     width: int = 5
     model_points: tuple[ModelPathPoint, ...] = ()
     model_lateral_shift_m: float = 0.0
-    # Presentation-only: inner detected line side and whether it is hidden only by
-    # a confidence dip with current valid geometry (default-HUD short hold).
-    confidence_hold_side: str | None = None
-    confidence_dip: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,7 +393,6 @@ class ClusterUiState:
     surround_view_active: bool
     lanes: tuple[LaneMarking, ...]
     onroad: bool = False
-    car_fingerprint: str = ""
     active_lane_line: bool | None = None
     camera_view_mode: int = 0
     extra_left_lane_visible: bool = False
@@ -408,12 +403,6 @@ class ClusterUiState:
     right_road_edge_points: tuple[ModelPathPoint, ...] = ()
     left_road_edge_lateral_shift_m: float = 0.0
     right_road_edge_lateral_shift_m: float = 0.0
-    # Presentation-only: current edge points hidden only by the near-lane gate,
-    # for the default HUD's short road-edge hold. Not read by radar/objects.
-    left_road_edge_hold_points: tuple[ModelPathPoint, ...] = ()
-    right_road_edge_hold_points: tuple[ModelPathPoint, ...] = ()
-    left_road_edge_hold_lateral_shift_m: float = 0.0
-    right_road_edge_hold_lateral_shift_m: float = 0.0
     throttle: float = 0.0
     brake: float = 0.0
     model_path: tuple[ModelPathPoint, ...] = ()
@@ -451,7 +440,6 @@ class ClusterUiState:
     brake_press_prob: float = 0.0
     disengage_risk: float = 0.0
     hard_brake_predicted: bool = False
-    brake_lights: bool = False
     lane_change_available_left: bool | None = None
     lane_change_available_right: bool | None = None
     lane_change_prob: float = 0.0
@@ -497,23 +485,18 @@ class ClusterUiState:
     traffic_state: int = 0
     driving_mode: int | None = None
     git_status: GitBranchStatus | None = None
-    # 11/26 06:18: bottom-left C4/J version lines, (text, kind) segments; () = the old branch row
-    version_lines: tuple = ()
     actual_fps: float | None = None
     cluster_core_usage_text: str | None = None
     cpu_usage_percent: float | None = None
     cpu_temp_c: float | None = None
     memory_used_percent: float | None = None
     disk_used_percent: float | None = None
-    comma_resources: tuple[float | None, float | None, float | None] | None = None  # deviceState CPU avg / GPU / memory %
-    comma_diag: dict | None = field(default=None, compare=False, hash=False)  # K9HudNavdy 2 (cluster_live.live_comma_diag)
     network_address: str | None = None
     network_connected: bool = False
     egpu_active: bool = False
-    external_compute_label: str = ''
     external_nav_active: bool = False
-    k9_noo_active: bool = False   # 12/02: NOO acting now (k9_drive_badges.noo_active)
-    k9_atc_active: bool = False   # 12/02: AutoTurnControl acting now (k9_drive_badges.atc_active)
+    navi_owner: str = ''
+    navi_lifecycle: str = ''
     vehicle_navi_available: bool = False
     steering_output: float | None = None
     steering_output_normalized: float | None = None
@@ -526,39 +509,9 @@ class ClusterUiState:
     cruise_override_kph: float | None = None
     cruise_override_label: str | None = None
     cruise_override_color_mode: int = 0
-    vehicle_navi_curve_speed_kph: float | None = None
-    vehicle_navi_curve_is_ramp: bool = False
-    vehicle_navi_junction_badge: str = ""
     recorded_cutin_active: bool = False
     recorded_cutin_sound: bool = False
     alert: ClusterAlert | None = None
-    # Fresh modelV2 inner lane-line probabilities (0..1). None means unknown:
-    # absent, invalid, nonfinite, out of range or stale model data.
-    left_lane_line_confidence: float | None = None
-    right_lane_line_confidence: float | None = None
-    # SR / SAD lateral control actually uses (cluster_lat_values). None = unknown -> '-'.
-    applied_steer_ratio: float | None = None
-    applied_steer_delay_s: float | None = None
-    # display only, None = '-': liveDelay calPerc % and learned lag [s] (cluster_lat_values.learned_delay);
-    # liveTorqueParameters calPerc % and the latAccelFactor [m/s^2] / friction lateral control applies (applied_torque)
-    delay_learn_perc: int | None = None
-    delay_learn_s: float | None = None
-    torque_learn_perc: int | None = None
-    torque_learn_lat_accel_factor: float | None = None
-    torque_learn_friction: float | None = None
-    # 2026-10-30: liveTorqueParameters Filtered (what torqued learned), shown above the applied values
-    torque_filtered_lat_accel_factor: float | None = None
-    torque_filtered_friction: float | None = None
-    # 2026-11-11: liveParameters.steerRatio (learned steer ratio), HUD line 5
-    learned_steer_ratio: float | None = None
-    # K9LaneAssist line above SR / SAD (cluster_lat_values.lane_values_text): lane-centre offset [m]
-    # (+ right, None = '--'), controlsState.k9LaneState (None = unknown) and k9LaneAccel [m/s^2].
-    k9_lane_offset_m: float | None = None
-    k9_lane_state: int | None = None
-    k9_lane_accel: float | None = None
-    # car centre (comma) <-> left / right inner lane line [m] (cluster_lat_values.lane_gaps_m, None = '--')
-    k9_lane_gap_left_m: float | None = None
-    k9_lane_gap_right_m: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

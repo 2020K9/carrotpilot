@@ -160,15 +160,17 @@ struct OnroadEvent @0xc4fa6047f024e718 {
 
     torqueNNLoad @118;
     updateRebootRequired @125;
-    driverMonitorFallback @126;
+    jetlinkLost @126;
     systemReady @127;
     impactDetected @128;
     impactDashcamReboot @129;
-    teslaTrafficStopWarning @130;
+    # Native allocation: source e8e152db uses @126, already jetlinkLost here.
+    # Source-log adapters must map semantic names instead of copying raw ordinals.
+    driverMonitorFallback @130;
+    teslaTrafficStopWarning @134;
     teslaTrafficStopTakeover @131;
     pandaCanFault @132;
     stockSccFault @133;
-    k9ClampActive @134;
 
     soundsUnavailableDEPRECATED @47;
   }
@@ -869,11 +871,6 @@ struct ControlsState @0x97ff69c53601abf1 {
   forceDecel @51 :Bool;
 
   activeLaneLine @67 : Bool;
-  # K9LaneAssist (experimental, display only): 0 switch off, 1 on but not holding, 2 both-lines centre hold,
-  # 3 one-line hold; k9LaneAccel = lateral accel the holds add [m/s^2], + = toward the right
-  k9LaneState @68 :UInt8;
-  k9LaneAccel @69 :Float32;
-  k9ClampActive @70 :Bool;  # K9Clamp 1: laneless clamp steering correction large (selfdrived -> k9ClampActive ding)
 
   lateralControlState :union {
     pidState @53 :LateralPIDState;
@@ -986,7 +983,22 @@ struct ControlsState @0x97ff69c53601abf1 {
   }
 }
 
+struct JetlinkFrameStatus {
+  source @0 :Source;
+  phase @1 :Text;
+  lossLatched @2 :Bool;
+  generation @3 :Text;
+  frameId @4 :UInt32;
+  executionMs @5 :Float32;
+  validated @6 :Bool;
+  enum Source {
+    native @0;
+    jetlink @1;
+  }
+}
+
 struct DrivingModelData {
+  jetlink @8 :JetlinkFrameStatus;
   frameId @0 :UInt32;
   frameIdExtra @1 :UInt32;
   frameDropPerc @6 :Float32;
@@ -1030,6 +1042,7 @@ struct XYZTData @0xc3cbae1fd505ae80 {
 }
 
 struct ModelDataV2 {
+  jetlink @27 :JetlinkFrameStatus;
   frameId @0 :UInt32;
   frameIdExtra @20 :UInt32;
   frameAge @1 :UInt32;

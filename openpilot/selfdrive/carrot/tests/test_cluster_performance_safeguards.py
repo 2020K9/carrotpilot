@@ -165,7 +165,7 @@ def test_cluster_autorun_restarts_without_delay_after_orientation_change(monkeyp
   realtime_module.drop_realtime = lambda: None
   monkeypatch.setitem(sys.modules, "openpilot.common.realtime", realtime_module)
   monkeypatch.setattr(cluster_autorun, "_hud_output_allowed", lambda _params: True)
-  monkeypatch.setattr(cluster_autorun, "_wait_for_usbgpu_startup", lambda _params, **_kwargs: None)
+  monkeypatch.setattr(cluster_autorun, "_wait_for_usbgpu_startup", lambda _params: None)
   monkeypatch.setattr(cluster_autorun, "_run_cluster_once", run_cluster_once)
   monkeypatch.setattr(
     usb_display_module,
@@ -316,7 +316,7 @@ def test_cluster_run_drops_realtime_before_affinity_despite_legacy_overrides(mon
 
   cluster_run.configure_cluster_scheduling()
 
-  assert calls == ["SCHED_OTHER", (4, False)]
+  assert calls == ["SCHED_OTHER", (7, False)]
 
 
 def test_cluster_run_stops_if_dropping_realtime_fails(monkeypatch):
@@ -417,10 +417,8 @@ def test_lfa_icon_uses_active_color_rotation_and_c4_lane_overlay(monkeypatch):
   assert draws[1][7] == 0.0
 
 
-def test_lane_floor_keeps_blinking_after_physical_signal_ends_outside_default_hud(monkeypatch):
-  # The default HUD (screen 0 / camera view 0) keeps the lane floor steady; see
-  # test_cluster_lane_highlight_steady.py. Other modes keep the blink.
-  renderer = ClusterUiRenderer(screen_mode=cluster_renderer.CLUSTER_SCREEN_MODE_DEBUG)
+def test_lane_floor_keeps_blinking_after_physical_signal_ends(monkeypatch):
+  renderer = ClusterUiRenderer()
   times = iter((100.0, 100.75, 101.0))
   monkeypatch.setattr(cluster_renderer.time, "perf_counter", lambda: next(times))
   state = replace(
@@ -649,9 +647,7 @@ def test_cluster_autorun_falls_back_only_for_h264_initialization(monkeypatch):
     if len(calls) == 1:
       raise H264PipelineInitializationError("native initialization failed")
 
-  cluster_run.configure_cluster_graphics = lambda: None
   cluster_run.main = run_cluster
-  cluster_run.configure_cluster_graphics = lambda: None
   monkeypatch.setattr(carrot_package, "cluster_run", cluster_run, raising=False)
   monkeypatch.setitem(sys.modules, "selfdrive.carrot.cluster_run", cluster_run)
   monkeypatch.setattr(
@@ -722,9 +718,7 @@ def test_cluster_autorun_does_not_fallback_after_runtime_failure(monkeypatch):
     calls.append(sys.argv[:])
     raise RuntimeError("render loop failed")
 
-  cluster_run.configure_cluster_graphics = lambda: None
   cluster_run.main = run_cluster
-  cluster_run.configure_cluster_graphics = lambda: None
   monkeypatch.setattr(carrot_package, "cluster_run", cluster_run, raising=False)
   monkeypatch.setitem(sys.modules, "selfdrive.carrot.cluster_run", cluster_run)
   monkeypatch.setattr(

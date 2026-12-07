@@ -15,18 +15,15 @@ from collections import deque
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
-from opendbc.car.hyundai.stop_object import signal_stop_object_requested
 from opendbc.car.volkswagen.values import MEB_CURVATURE_PID_KP, MEB_CURVATURE_PID_KI, MEB_CURVATURE_PID_KF, MEB_CURVATURE_MAX
 
-from openpilot.selfdrive.car.voice_indicator import set_lane_change_blinkers
-from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, get_lag_adjusted_curvature, is_volkswagen_meb, LatLimitUp, laneless_curvature_smooth_tau
+from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, get_lag_adjusted_curvature, is_volkswagen_meb
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_CONTROL_SPEED
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.steer_ratio import resolve_vehicle_model_steer_ratio
-from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate, lateral_vehicle_parameters
 
 
 from openpilot.common.realtime import DT_CTRL, DT_MDL
@@ -37,12 +34,10 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.selfdrive.carrot.carrot_controls import CarrotControls
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
-from openpilot.selfdrive.monitoring.dm_alerts import driver_monitoring_hud_alert
-from openpilot.selfdrive.carrot.bluetooth.physical import HoldReader
-from openpilot.selfdrive.selfdrived.vehicle_faults import inhibit_faulted_controls
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
+LaneChangeDirection = log.LaneChangeDirection
 LAT_CURVATURE_SATURATION_ACCEL = 0.1  # infiniteCable2 LatControlCurvature: 곡률 기반 steer_limited 임계 (m/s^2 환산)
 
 ACTUATOR_FIELDS = tuple(car.CarControl.Actuators.schema.fields.keys())
@@ -64,20 +59,18 @@ class Controls:
     cloudlog.info("controlsd got CarParams")
 
     self.CI = interfaces[self.CP.carFingerprint](self.CP)
-    self.physical_blinker_hold = HoldReader(self.CP, self.params)
+
+    self.disable_dm = False
 
     self.sm = messaging.SubMaster(['liveDelay', 'liveParameters', 'liveTorqueParameters', 'modelV2', 'selfdriveState',
                                    'liveCalibration', 'livePose', 'longitudinalPlan', 'carState', 'carOutput',
                                    'carrotMan', 'lateralPlan', 'radarState',
                                    'driverMonitoringState', 'onroadEvents', 'driverAssistance'], poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
-    self.lat_err_frames = 0
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
-    self.lateral_startup = LateralStartupGate()
-    self.lateral_started = False
 
     # VW MEB(ID.4/ID.5)에서만 사용. infiniteCable2 LatControlCurvature 정확 복제:
     # EnableCurvatureController=1(기본 ON) 상태의 곡률 폐루프 PID + useCarSteerCurvature 보정
@@ -88,7 +81,6 @@ class Controls:
                                                       pos_limit=MEB_CURVATURE_MAX, neg_limit=-MEB_CURVATURE_MAX)
                               if self.is_vw_meb else None)
     self.atc_turn_speed = self.params.get_int("AutoTurnControlSpeedTurn")
-    self.k9_lat_limit = LatLimitUp(self.params)   # K9LatLimitUp (실험중): 1 Hz param read, applied without restart
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -119,17 +111,15 @@ class Controls:
 
   def state_control(self):
     CS = self.sm['carState']
-    lateral_ready = self.lateral_startup.update(self.sm, CS, 'carState')
 
     # Update VehicleModel
-    lp = self.sm['liveParameters'] if lateral_ready else lateral_vehicle_parameters(self.sm, self.CP)
+    lp = self.sm['liveParameters']
     x = max(lp.stiffnessFactor, 0.1)
     # All platforms, including VW MEB, honor the manual ratio and live scaling.
     # Invalid persisted rates still fall back to the unscaled learned ratio.
     sr = resolve_vehicle_model_steer_ratio(lp.steerRatio,
                                            self.params.get_float("SteerRatioRate"),
                                            self.params.get_float("CustomSR"))
-    self.VM.update_geometry(getattr(lp, "centerToFrontRatio", 0.0))
     self.VM.update_params(x, sr)
 
     steer_angle_without_offset = math.radians(CS.steeringAngleDeg - lp.angleOffsetDeg)
@@ -151,7 +141,9 @@ class Controls:
     # carrot
     gear = car.CarState.GearShifter
     driving_gear = CS.gearShifter not in (gear.neutral, gear.park, gear.reverse, gear.unknown)
-    lateral_enabled = driving_gear and self.params.get_bool("AlwaysLateral")
+    jetlink_status = self.sm['modelV2'].jetlink
+    jetlink_lost = jetlink_status.lossLatched or (jetlink_status.source == 'jetlink' and not self.sm.all_checks(['modelV2']))
+    lateral_enabled = driving_gear and self.params.get_bool("AlwaysLateral") and not jetlink_lost
     #self.soft_hold_active = CS.softHoldActive #car.OnroadEvent.EventName.softHold in [e.name for e in self.sm['onroadEvents']]
 
     # Check which actuators can be enabled
@@ -162,24 +154,17 @@ class Controls:
                                            CS.steerFaultTemporary, CS.steerFaultPermanent, below_min_speed,
                                            CS.standstill, steer_at_standstill)
     CC.latActive = self.carrot_controls.lat_suspend_control(CS, CC.latActive)
-    # Wait only for the first readiness confirmation, including AlwaysLateral.
-    CC.latActive = CC.latActive and lateral_ready
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and self.CP.openpilotLongitudinalControl
-    inhibit_faulted_controls(CC, self.sm['onroadEvents'])
-
-    # AlwaysLateral must also stop while manager drains workers for this reboot.
-    if self.params.get_bool("ImpactDashcamReboot"):
-      CC.enabled = CC.latActive = CC.longActive = False
 
     actuators = CC.actuators
 
-    set_lane_change_blinkers(CC, model_v2.meta)
+    # Enable blinkers while lane changing
+    if model_v2.meta.laneChangeState != LaneChangeState.off:
+      CC.leftBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.left
+      CC.rightBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.right
 
     if not CC.latActive:
       self.LaC.reset()
-    if CC.latActive and not self.lateral_started:
-      self.desired_curvature = self.curvature
-      self.lateral_started = True
     if not CC.longActive:
       self.LoC.reset()
 
@@ -196,45 +181,15 @@ class Controls:
     lat_plan = self.sm['lateralPlan']
     curve_speed_abs = abs(self.sm['carrotMan'].vTurnSpeed)
     self.lanefull_mode_enabled = (lat_plan.useLaneLines and curve_speed_abs > self.params.get_int("UseLaneLineCurveSpeed"))
-    if CC.latActive and len(lat_plan.curvatures) > 0 and (lat_plan.useLaneLines if self.is_vw_meb else self.lanefull_mode_enabled):
-      lat_smooth_seconds = self.params.get_float("LatSmoothSec") * 0.01
-      steer_actuator_delay = self.params.get_float("SteerActuatorDelay") * 0.01
-      if steer_actuator_delay == 0.0:
-        steer_actuator_delay = self.sm['liveDelay'].lateralDelay
+    lat_smooth_seconds = self.params.get_float("LatSmoothSec") * 0.01
+    steer_actuator_delay = self.params.get_float("SteerActuatorDelay") * 0.01
+    if steer_actuator_delay == 0.0:
+      steer_actuator_delay = self.sm['liveDelay'].lateralDelay 
     
     def smooth_value(val, prev_val, tau):
       alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
       return alpha * val + (1 - alpha) * prev_val
 
-    # K9OneLaneHold (experimental, see controls/lib/k9_one_lane_hold.py): 0 / unknown = off -> k9_olh_add is 0.0 and the
-    # laneless command below is computed exactly as before.
-    from openpilot.selfdrive.controls.lib.k9_one_lane_hold import k9_one_lane_hold_step
-    k9_olh_add = k9_one_lane_hold_step(self, CS, CC, model_v2, LaneChangeState.off)
-    # K9LaneCenter (experimental, see controls/lib/k9_lane_center.py): 0 / unknown = off -> k9_lc_add is 0.0 and the
-    # laneless command below is computed exactly as before.
-    from openpilot.selfdrive.controls.lib.k9_lane_center import k9_lane_center_step
-    k9_lc_add = k9_lane_center_step(self, CS, CC, model_v2, LaneChangeState.off)
-    # K9LaneAssist 1 (k9_lane_mix, 보노보노 2026-10-25 23:38): one of the two holds pushes at a time, hand-over without a step,
-    # combined caps 0.25 m/s^2 (0.6 inside the one-line minimum gap) / 0.15 m/s^3. Both 0.0 (switch 0) -> 0.0.
-    from openpilot.selfdrive.controls.lib.k9_lane_mix import k9_lane_mix_step
-    k9_lane_add = k9_lane_mix_step(self, k9_lc_add, k9_olh_add, CS.vEgo)
-    # K9LaneAssist HUD values (display only, controlsState.k9LaneState / k9LaneAccel; nothing reads them back)
-    mix = getattr(self, 'k9_mix', None)
-    if getattr(self, 'k9_lc_mode', 0) != 1:
-      self.k9_lane_state = 0
-    elif mix is not None and mix.owner in (2, 3) and (k9_lane_add != 0.0 or mix.owner == 3 and self.k9_olh.active
-                                                      or mix.owner == 2 and self.k9_lc.active):
-      self.k9_lane_state = mix.owner
-    else:
-      self.k9_lane_state = 1
-    self.k9_lane_accel = k9_lane_add * float(CS.vEgo) ** 2
-    lane_cmd_active = False
-    # K9Clamp (experimental, see controls/lib/k9_clamp.py): 0 / unreadable = off -> the correction is 0.0 and not added.
-    from openpilot.selfdrive.controls.lib.k9_clamp import SteerCorrector, atc_active_from_carrot_man, read_cfg, lane_change_block
-    if getattr(self, 'k9_clamp', None) is None:
-      self.k9_clamp = SteerCorrector(DT_CTRL)
-    k9_clamp_cfg = read_cfg(self.params)   # all 5 K9Clamp settings, live
-    k9_clamp_laneless = False
     if not CC.latActive:
       new_desired_curvature = self.curvature
     elif self.is_vw_meb:
@@ -248,65 +203,15 @@ class Controls:
       else:
         new_desired_curvature = float(model_v2.action.desiredCurvature)  # raw 모델곡률 (if2 기본과 동일)
     elif self.lanefull_mode_enabled:
-      lane_cmd_active = True
       if len(lat_plan.curvatures) == 0:
         new_desired_curvature = self.curvature
       else:
         curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
-        if k9_lane_add != 0.0:
-          # K9LaneAssist 1 (2026-10-26 conflict audit C1): laneless -> lane mode, the hold push ramps out at its jerk limit
-          # (the holds see laneless False) instead of dropping in one tick. 0.0 with the switch off / nothing to ramp out.
-          curvature = curvature + k9_lane_add
         new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
     else:      
-      dc_model = model_v2.action.desiredCurvature
-      if k9_lane_add != 0.0:
-        dc_model = dc_model + k9_lane_add   # K9LaneAssist 1: lane-centre hold, both lines or one line (laneless only)
-      # K9Clamp 1 (k9_clamp.py): push away from a too-close lane line / road edge (laneless only). Off -> 0.0, not added.
-      k9_clamp_laneless = True
-      k9_clamp_add = self.k9_clamp.update(model_v2, CS.vEgo, k9_clamp_cfg, k9_clamp_cfg.enabled and lane_change_block(
-        model_v2, CS.leftBlinker, CS.rightBlinker, atc_active_from_carrot_man(self.sm['carrotMan'])))
-      if k9_clamp_add != 0.0:
-        dc_model = dc_model + k9_clamp_add
-      # carrot 4e9f9869: low-speed (<30 km/h) laneless damping on the (K9-adjusted) target
-      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, dc_model, self.desired_curvature)
-      new_desired_curvature = smooth_value(dc_model, self.desired_curvature, laneless_tau)
-    if not k9_clamp_laneless:
-      self.k9_clamp.reset()
+      new_desired_curvature = smooth_value(model_v2.action.desiredCurvature, self.desired_curvature, 0.1)
 
-    # K9LaneFix (experimental, see controls/lib/k9_lane_fix.py): read every control tick like the other lateral params
-    # here; a changed number restarts the hand-over state. 0 / unknown = off (fix is None and nothing below runs).
-    from openpilot.selfdrive.controls.lib.k9_lane_fix import k9_lane_fix_mode, k9_lane_fix_profile
-    k9_mode = k9_lane_fix_mode(self.params)
-    if k9_mode != getattr(self, 'k9_lane_fix_mode', None):
-      self.k9_lane_fix_mode = k9_mode
-      self.k9_handover_k = -1
-      self.k9_lane_cmd_prev = None
-    fix = k9_lane_fix_profile(k9_mode)
-    if fix is not None:
-      # K9LaneFix hand-over: from the first tick after controlsd stops following the lane-mode plan and goes back to the
-      # model desiredCurvature, cap the per-tick command change at entry_jerk (lateral jerk, m/s^3) until the normal step
-      # fits under the cap or entry_t s have passed. clip_curvature below is applied unchanged.
-      if not CC.latActive or self.is_vw_meb or model_v2.meta.laneChangeState != LaneChangeState.off:
-        self.k9_handover_k = -1
-      elif lane_cmd_active != (self.k9_lane_cmd_prev if self.k9_lane_cmd_prev is not None else lane_cmd_active):
-        self.k9_handover_k = -1 if lane_cmd_active else 0
-      k = self.k9_handover_k
-      if k >= 0:
-        max_dk = fix["entry_jerk"] * DT_CTRL / max(CS.vEgo, 1.0) ** 2
-        step = new_desired_curvature - self.desired_curvature
-        if abs(step) <= max_dk or k * DT_CTRL >= fix["entry_t"]:
-          self.k9_handover_k = -1
-        else:
-          new_desired_curvature = self.desired_curvature + float(np.clip(step, -max_dk, max_dk))
-          self.k9_handover_k = k + 1
-      self.k9_lane_cmd_prev = lane_cmd_active
-
-    # K9LatLimitUp 1: carrot-dev clip_curvature limits (drive_helpers.LatLimitUp; no state = 0, the old limits)
-    k9_lat_limit = getattr(self, "k9_lat_limit", None)
-    lat_limit_up = k9_lat_limit.step(self.sm.frame, CS.vEgo, self.desired_curvature, lp.roll) if k9_lat_limit is not None else False
-    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll,
-                                                               lat_limit_up=lat_limit_up)
+    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
 
     actuators.curvature = float(self.desired_curvature)
 
@@ -359,20 +264,6 @@ class Controls:
 
     return CC, lac_log
 
-  def lat_hud_state(self, lat_active, lac_log):
-    # HUDControl.latHudState for the Hyundai CAN-FD CCNC cluster (CcncClusterDisplay) lane highlight: 0 lat off,
-    # 1 laneless, 2 lane mode, 3 angle error over the saturation threshold for 0.3 s, 4 controller saturated.
-    # Other brands' carcontrollers do not read it.
-    err = abs(getattr(lac_log, 'steeringAngleDesiredDeg', 0.) - getattr(lac_log, 'steeringAngleDeg', 0.))
-    self.lat_err_frames = self.lat_err_frames + 1 if lat_active and err > STEER_ANGLE_SATURATION_THRESHOLD else 0
-    if not lat_active:
-      return 0
-    if lac_log.saturated:
-      return 4
-    if self.lat_err_frames >= int(0.3 / DT_CTRL):
-      return 3
-    return 2 if self.lanefull_mode_enabled else 1
-
   def publish(self, CC, lac_log):
     CS = self.sm['carState']
 
@@ -403,7 +294,6 @@ class Controls:
       setSpeed = speeds[-1] / vCluRatio
 
     hudControl = CC.hudControl
-    hudControl.physicalBlinkerHold = self.physical_blinker_hold.read(CS.canValid)
 
     hudControl.activeCarrot = self.sm['carrotMan'].activeCarrot
     hudControl.atcDistance = self.sm['carrotMan'].xDistToTurn
@@ -467,13 +357,6 @@ class Controls:
     hudControl.leadVisible = self.sm['longitudinalPlan'].hasLead
     hudControl.leadDistanceBars = self.sm['selfdriveState'].personality.raw + 1
     hudControl.visualAlert = self.sm['selfdriveState'].alertHudVisual
-    hudControl.driverMonitoringAlert = driver_monitoring_hud_alert(self.sm)
-    # Read only by the Hyundai CAN-FD CCNC cluster (CcncClusterDisplay / CcncTrafficBackground): traffic-light
-    # background, lane highlight, target ring at the gap openpilot keeps, and stock texts for openpilot alerts.
-    hudControl.trafficState = self.sm['longitudinalPlan'].trafficState
-    hudControl.latHudState = self.lat_hud_state(CC.latActive, lac_log)
-    hudControl.desiredDistance = self.sm['longitudinalPlan'].desiredDistance
-    hudControl.alertType = self.sm['selfdriveState'].alertType
 
     radarState = self.sm['radarState']
     leadOne = radarState.leadOne
@@ -481,12 +364,6 @@ class Controls:
     hudControl.leadRelSpeed = leadOne.vRel if leadOne.status else 0
     hudControl.leadRadar = 1 if leadOne.radar else 0
     hudControl.leadDPath = leadOne.dPath
-    hudControl.signalStopObject = signal_stop_object_requested(
-      self.CP, CS, CC, lp, radarState,
-      inputs_ready=self.sm.all_checks(['longitudinalPlan', 'radarState']) and
-                   0 <= (self.sm.frame - self.sm.recv_frame['longitudinalPlan']) * DT_CTRL <= 0.2 and
-                   0 <= (self.sm.frame - self.sm.recv_frame['radarState']) * DT_CTRL <= 0.2,
-    )
 
     meta = self.sm['modelV2'].meta
     if False: # command
@@ -545,9 +422,10 @@ class Controls:
     cs.upAccelCmd = float(self.LoC.pid.p)
     cs.uiAccelCmd = float(self.LoC.pid.i)
     cs.ufAccelCmd = float(self.LoC.pid.f)
-    cs.forceDecel = bool((not self.sm['driverMonitoringState'].dm2Disabled and
-                          self.sm['driverMonitoringState'].alertLevel == log.DriverMonitoringState.AlertLevel.three) or
-                         (self.sm['selfdriveState'].state == State.softDisabling))
+    cs.forceDecel = False
+    if self.params.get_int("DisableDM") == 0:
+      cs.forceDecel = bool((self.sm['driverMonitoringState'].alertLevel == log.DriverMonitoringState.AlertLevel.three) or
+                           (self.sm['selfdriveState'].state == State.softDisabling))
 
 
     lat_tuning = self.CP.lateralTuning.which()
@@ -559,10 +437,6 @@ class Controls:
       cs.lateralControlState.torqueState = lac_log
 
     cs.activeLaneLine = self.lanefull_mode_enabled
-    cs.k9LaneState = int(getattr(self, 'k9_lane_state', 0))
-    cs.k9LaneAccel = float(getattr(self, 'k9_lane_accel', 0.0))
-    k9c = getattr(self, 'k9_clamp', None)
-    cs.k9ClampActive = bool(k9c is not None and k9c.alert_active and CC.latActive)
     self.pm.send('controlsState', dat)
 
     # carControl

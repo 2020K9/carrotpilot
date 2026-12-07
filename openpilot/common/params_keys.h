@@ -37,8 +37,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DoShutdown", {CLEAR_ON_MANAGER_START, BOOL}},
     {"DoUninstall", {CLEAR_ON_MANAGER_START, BOOL}},
     {"DriverTooDistracted", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
-    {"DrivingModelName", {PERSISTENT, STRING}},
-    {"PendingModelName", {PERSISTENT, STRING}},
     {"AlphaLongitudinalEnabled", {PERSISTENT | DEVELOPMENT_ONLY, BOOL}},
     {"ExperimentalMode", {PERSISTENT, BOOL}},
     {"ExperimentalModeConfirmed", {PERSISTENT, BOOL}},
@@ -92,9 +90,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ObdMultiplexingEnabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"Offroad_CarUnrecognized", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"Offroad_CarrotAutoUpdateFailed", {PERSISTENT, JSON}},
-    // Retired manual wait: clear saved holds when the updated manager starts.
-    {"JetsonLegacyUpdatePending", {CLEAR_ON_MANAGER_START, BOOL}},
-    {"Offroad_JetsonLegacyUpdate", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ConnectivityNeeded", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ConnectivityNeededPrompt", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ExcessiveActuation", {CLEAR_ON_MANAGER_START, JSON}},
@@ -107,9 +102,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Offroad_UpdateFailed", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_DriverMonitoringUncertain", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"OnroadCycleRequested", {CLEAR_ON_MANAGER_START, BOOL}},
-    {"ImpactDashcamNotice", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
-    {"ImpactDashcamFeedback", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
-    {"ImpactDashcamReboot", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"OpenpilotEnabledToggle", {PERSISTENT, BOOL, "1"}},
     {"PandaHeartbeatLost", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"PandaSomResetTriggered", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
@@ -144,6 +136,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"UsbGpuLoading", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION | CLEAR_ON_IGNITION_ON, BOOL}},
     {"UsbGpuActive", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION | CLEAR_ON_IGNITION_ON, BOOL}},
     {"UsbGpuStartupFailed", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
+    {"JetlinkMode", {CLEAR_ON_MANAGER_START, INT, "0"}},
+    {"JetlinkActive", {CLEAR_ON_MANAGER_START, BOOL}},
+    {"JetlinkLossLatched", {CLEAR_ON_MANAGER_START, BOOL}},
+    {"JetlinkStatus", {CLEAR_ON_MANAGER_START, STRING}},
+    {"JetlinkValidation", {PERSISTENT, STRING}},
     {"UseWideCamera", {PERSISTENT, BOOL, "1"}},
     {"Version", {PERSISTENT, STRING}},
 
@@ -191,8 +188,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowPathModeLane", {PERSISTENT, INT, "14"}},
     {"ShowPathColorLane", {PERSISTENT, INT, "13"}},
     {"ShowPlotMode", {PERSISTENT, INT, "0"}},
-    {"TimezoneName", {PERSISTENT, STRING}},                     // 로컬 타임존 IANA 이름 (예: "Asia/Seoul"), 앱/WiFi/GPS로 해석되면 기록
-    {"TimezoneSource", {PERSISTENT, STRING}},                   // 타임존 출처 우선순위 추적 ("app" > "wifi" > "gps")
+    {"ShowNavMap", {PERSISTENT, INT, "0"}},
+    {"InternalDrivingModel", {PERSISTENT, INT, "0"}},
+    {"InternalDrivingModelStatus", {CLEAR_ON_MANAGER_START, JSON}},
+    {"TimezoneName", {PERSISTENT, STRING, ""}},                // 로컬 타임존 IANA 이름 (예: "Asia/Seoul"), 앱/WiFi/GPS로 해석되면 기록
+    {"TimezoneSource", {PERSISTENT, STRING, ""}},              // 타임존 출처 우선순위 추적 ("app" > "wifi" > "gps")
     {"CarrotTireTrajectory", {PERSISTENT, INT, "0"}},
     {"ShowCustomBrightness", {PERSISTENT, INT, "100"}},
     {"ShowModelView", {PERSISTENT, INT, "0"}},
@@ -203,7 +203,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ClusterHudBrightness", {PERSISTENT, INT, "0"}},
     {"ClusterHudOrientation", {PERSISTENT, INT, "0"}},
     {"ClusterHudMirror", {PERSISTENT, INT, "0"}},
-    {"ClusterHudK9Style", {PERSISTENT, INT, "0"}},
     {"ClusterHudEncoder", {PERSISTENT, INT, "0"}},
     {"ClusterHudPriority", {PERSISTENT, INT, "10"}},  // Retired: ignored; HUD always uses SCHED_OTHER.
     {"ClusterHudTheme", {PERSISTENT, INT, "0"}},
@@ -220,6 +219,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HDPuse", {PERSISTENT, INT, "0"}},
     {"CcncClusterDisplay", {PERSISTENT, INT, "0"}},
     {"CcncTrafficBackground", {PERSISTENT, INT, "0"}},
+    {"CcncFrontRadarSide", {PERSISTENT, INT, "0"}},
 
     {"AutoCruiseControl", {PERSISTENT, INT, "0"}},
     {"SoftHoldOnCancel", {PERSISTENT, BOOL, "0"}},
@@ -236,6 +236,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AlwaysLateral", {PERSISTENT, INT, "1"} },
     {"DisableMinSteerSpeed", {PERSISTENT, INT, "0"}},
     {"AutoCurveSpeedLowerLimit", {PERSISTENT, INT, "30"}},
+    {"AutoCurveSpeedTurnLowerLimit", {PERSISTENT, INT, "0"}},
     {"AutoCurveSpeedFactor", {PERSISTENT, INT, "120"}},
 
     {"AutoTurnControl", {PERSISTENT, INT, "0"}},
@@ -247,25 +248,16 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoTurnControlSpeedTurn", {PERSISTENT, INT, "20"}},
     {"AutoTurnControlTurnEnd", {PERSISTENT, INT, "6"}},
     {"AutoTurnMapChange", {PERSISTENT, INT, "0"}},
+    {"MapCarHeading", {PERSISTENT, INT, "2"}},
+    {"NavModelCommand", {PERSISTENT, INT, "0"}},
+    {"JetlinkJoinDriving", {PERSISTENT, INT, "1"}},
+    {"JetlinkJoinDrivingDefaulted", {PERSISTENT, BOOL}},  // migration marker
 
     {"AutoNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
     {"AutoNaviRearCameraHoldDistance", {PERSISTENT, INT, "100"}},
     {"AutoNaviSpeedCtrlMode", {PERSISTENT, INT, "2"}},
     {"VehicleNaviCanControl", {PERSISTENT, INT, "0"}},
     {"VehicleNaviSchoolZoneControl", {PERSISTENT, BOOL, "0"}},
-    {"VehicleNaviCurveControl", {PERSISTENT, BOOL, "0"}},
-    {"VehicleNaviCurveMppControl", {PERSISTENT, BOOL, "1"}},
-    {"VehicleNaviRampCurveControl", {PERSISTENT, BOOL, "1"}},
-    {"VehicleNaviCurveSpeedFactor", {PERSISTENT, INT, "100"}},
-    {"VehicleNaviCurveCtrlEnd", {PERSISTENT, INT, "3"}},
-    {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},
-    {"VehicleNaviDecelCancel", {PERSISTENT, BOOL, "0"}},
-    {"VehicleNaviDecelCancelBox", {PERSISTENT, BOOL, "1"}},
-    {"VehicleNaviDecelCancelMobileZone", {PERSISTENT, BOOL, "1"}},
-    {"VehicleNaviDecelCancelBump", {PERSISTENT, BOOL, "1"}},
-    {"VehicleNaviDecelCancelUnknown", {PERSISTENT, BOOL, "0"}},
-    {"VehicleNaviDecelCancelEarlyWarning", {PERSISTENT, BOOL, "0"}},
-    {"VehicleNaviSectionAvgControl", {PERSISTENT, BOOL, "0"}},
     {"VehicleSpeedCameraControlMode", {PERSISTENT, INT, "1"}},
     {"VehicleSpeedCameraDistanceTime", {PERSISTENT, INT, "60"}},
     {"AutoRoadSpeedLimitOffset", {PERSISTENT, INT, "-1"}},
@@ -283,26 +275,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     {"StopDistanceCarrot", {PERSISTENT, INT, "550"}},
     {"StoppingAccel", {PERSISTENT, INT, "-50"}},
-    {"K9StopMode", {PERSISTENT, INT, "0"}},
-    {"K9StopModeVer", {PERSISTENT, INT}},  // K9StopMode menu version marker (one-time migration, k9_stop_mode_migration.py)
-    {"K9LaneFix", {PERSISTENT, INT, "0"}},  // old lane switch, migrated to K9LaneAssist (k9_lane.py), no effect
-    {"K9LRView", {PERSISTENT, INT, "0"}},   // old lane switch, migrated to K9LaneAssist (k9_lane.py), no effect
-    {"K9ExtHud", {PERSISTENT, INT, "-1"}},
-    {"K9MeterSeason", {PERSISTENT, INT, "0"}},
-    {"K9HudNavdy", {PERSISTENT, INT, "1"}},  // K9 D HUD 1 한 장면형 + 오른쪽 진단 창 / 0 = 1 + 흔들림 줄임 (11/21, 2·3 저장값은 1로 동작)
-    {"K9MeterCmd", {CLEAR_ON_MANAGER_START, STRING}},    // K9ExtHud=1 meter button press "<token>:<start|pause|settle>" (memory)
-    {"K9MeterState", {CLEAR_ON_MANAGER_START, STRING}},  // K9ExtHud=1 meter state for the buttons (memory)
-    {"K9OneLaneHold", {PERSISTENT, INT, "0"}},  // old lane switch, migrated to K9LaneAssist (k9_lane.py), no effect
-    {"K9LaneCenter", {PERSISTENT, INT, "0"}},   // old lane switch, migrated to K9LaneAssist (k9_lane.py), no effect
-    {"K9LaneAssist", {PERSISTENT, INT, "0"}},
-    {"K9LaneCenterGain", {PERSISTENT, INT, "100"}},
-    {"K9LatLimitUp", {PERSISTENT, INT, "0"}},  // 0 off / 1 carrot-dev clip_curvature limits 6.5/4.5 m/s^2, 7.0 m/s^3, 0.4 (drive_helpers.py)
-    {"K9Clamp", {PERSISTENT, INT, "0"}},  // 0 off / 1 lane-line & road-edge minimum-distance clamp (k9_clamp.py)
-    {"K9ClampLaneCm", {PERSISTENT, INT, "135"}},  // K9Clamp min distance from a lane line [cm] (ej ClampMinDistLane)
-    {"K9ClampEdgeCm", {PERSISTENT, INT, "115"}},  // K9Clamp min distance from a road edge [cm] (ej ClampMinDistEdge)
-    {"K9ClampGain", {PERSISTENT, INT, "10"}},     // K9Clamp laneless steering correction gain x0.1 (ej ClampSteerGain)
-    {"K9ClampAlert", {PERSISTENT, INT, "1"}},     // K9Clamp correction alert 0 off / 1 on (ej ClampSteerAlert)
-    {"K9LaneVer", {PERSISTENT, INT}},  // K9LaneAssist menu merge marker (one-time migration, k9_lane.py)
     {"CruiseButtonMode", {PERSISTENT, INT, "0"}},
     {"CancelButtonMode", {PERSISTENT, INT, "0"}},
     {"LfaButtonMode", {PERSISTENT, INT, "0"}},
@@ -323,8 +295,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"MyDrivingMode", {PERSISTENT, INT, "3"}},
     {"MyDrivingModeAuto", {PERSISTENT, INT, "0"}},
     {"TrafficLightDetectMode", {PERSISTENT, INT, "2"}},
-    {"SignalAssistMode", {PERSISTENT, INT, "0"}},
-    {"LeadBrakeLights", {PERSISTENT, BOOL, "0"}},
 
     {"SteerActuatorDelay", {PERSISTENT, INT, "0"}},
     {"CenterToFrontRatioEnabled", {PERSISTENT, BOOL}},  // Retired: migration only
@@ -360,14 +330,18 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SoftwareMenu", {PERSISTENT, INT, "1"}},
 
     {"HyundaiCameraSCC", {PERSISTENT, INT, "0"}},
-    {"HyundaiCanfdClusterDirectTx", {PERSISTENT, BOOL, "0"}},
     {"FingerPrints", {PERSISTENT | CLEAR_ON_MANAGER_START, STRING}},
     {"IsLdwsCar", {PERSISTENT, INT, "0"}},
     {"CanfdHDA2", {PERSISTENT, INT, "0"}},
     {"CanfdBlinkerControl", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerKick", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerKickMode", {PERSISTENT, INT, "1"}},
+    {"CanfdBlinkerKickNoLever", {PERSISTENT, BOOL, "0"}},
+    {"CanfdBlinkerKickNoStock", {PERSISTENT, BOOL, "0"}},
+    {"CanfdBlinkerKickTest", {CLEAR_ON_MANAGER_START, INT, "0"}},
     {"CanfdBlinkerTest", {CLEAR_ON_MANAGER_START, INT, "0"}},
+    {"ClassicCgwBlinker", {PERSISTENT, BOOL, "0"}},
+    {"ClassicCgwBlinkerTest", {CLEAR_ON_MANAGER_START, INT, "0"}},
     {"CanfdDebug", {PERSISTENT, INT, "0"}},
 
     {"SoundVolumeAdjust", {PERSISTENT, INT, "100"}},
@@ -394,15 +368,20 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HapticFeedbackWhenSpeedCamera", {PERSISTENT, INT, "0"}},
     {"UseLaneLineSpeed", {PERSISTENT, INT, "0"}},
     {"UseLaneLineCurveSpeed", {PERSISTENT, INT, "0"}},
+    {"LanelessCentering", {PERSISTENT, INT, "0"}},
+    {"JetlinkLaneChangeBoost", {PERSISTENT, INT, "100"}},
+    {"PocketLaneHold", {PERSISTENT, INT, "0"}},
 
     {"AdjustLaneOffset", {PERSISTENT, INT, "0"}},
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "0"}},
     {"LaneChangeDelay", {PERSISTENT, INT, "0"}},
     {"LaneChangeBsd", {PERSISTENT, INT, "0"}},
+    {"AtcLaneChangeNoBsd", {PERSISTENT, INT, "0"}},
+    {"AtcLaneCount", {PERSISTENT, INT, "1"}},
+    {"AtcTurnPointShift", {PERSISTENT, INT, "1"}},
+    {"AtcMerge", {PERSISTENT, INT, "1"}},
     {"LaneLineCheck", {PERSISTENT, INT, "0"}},
     {"AutoBlinkerControl", {PERSISTENT, INT, "0"}},
-    {"BlinkerLatchedTurn", {PERSISTENT, INT, "0"}},
-    {"LaneChangeLeverWait", {PERSISTENT, BOOL, "0"}},
     {"MaxAngleFrames", {PERSISTENT, INT, "89"}},
 
     {"LatMpcPathCost", {PERSISTENT, INT, "200"}},
@@ -431,7 +410,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     {"SpeedFromPCM", {PERSISTENT, INT, "2"}},
     {"MaxTimeOffroadMin", {PERSISTENT, INT, "60"}},
-    {"TeslaWakeOnCAN", {PERSISTENT, BOOL, "1"}},
     {"TeslaAutoTurnSignals", {PERSISTENT, BOOL, "0"}},
     {"TeslaAutoSpeedLimit", {PERSISTENT, BOOL, "0"}},
     {"TeslaCanTrafficStop", {PERSISTENT, BOOL, "0"}},
@@ -439,11 +417,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TeslaModelDesireSignals", {PERSISTENT, BOOL, "0"}},
     {"TeslaModelPathSignals", {PERSISTENT, BOOL, "0"}},
 
-    {"DisableDM", {PERSISTENT, INT, "0"}},  // retired; read only for one-time streaming migration
-    {"DriverMonitoringEnabled", {PERSISTENT, BOOL, "1"}},
-    {"DriverMonitoringSessionDisabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
-    {"DriverMonitoringMode", {PERSISTENT, INT, "0"}},
-    {"CarrotVisionEnabled", {PERSISTENT, BOOL, "0"}},
+    {"DisableDM", {PERSISTENT, INT, "0"}},
     {"MuteDoor", {PERSISTENT, INT, "0"}},
     {"MuteSeatbelt", {PERSISTENT, INT, "0"}},
 
@@ -471,10 +445,34 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CommaPedalEnabled", {PERSISTENT, INT, "0"}},
     {"HardwareC3xLite", {PERSISTENT, INT, "0"}},
     {"ShareData", {PERSISTENT, INT, "0"}},
+    {"OnnxComputeMode", {PERSISTENT, INT, "0"}},
     {"OnnxBsdEnabled", {PERSISTENT, INT, "0"}},
     {"OnnxLaneThreshold", {PERSISTENT, INT, "25"}},
     {"OnnxLaneIntervalMs", {PERSISTENT, INT, "400"}},
     {"OnnxBsdThreshold", {PERSISTENT, INT, "94"}},
     {"OnnxBsdSmoothingMs", {PERSISTENT, INT, "200"}},
     {"OnnxBsdIntervalMs", {PERSISTENT, INT, "250"}},
+    // dev-md upstream contracts; native consumers are tracked in issue #338.
+    {"JetsonLegacyUpdatePending", {CLEAR_ON_MANAGER_START, BOOL}},
+    {"Offroad_JetsonLegacyUpdate", {CLEAR_ON_MANAGER_START, JSON}},
+    {"ImpactDashcamNotice", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
+    {"ImpactDashcamFeedback", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
+    {"ImpactDashcamReboot", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
+    {"VehicleNaviDecelCancel", {PERSISTENT, BOOL, "0"}},
+    {"VehicleNaviDecelCancelBox", {PERSISTENT, BOOL, "1"}},
+    {"VehicleNaviDecelCancelMobileZone", {PERSISTENT, BOOL, "1"}},
+    {"VehicleNaviDecelCancelBump", {PERSISTENT, BOOL, "1"}},
+    {"VehicleNaviDecelCancelUnknown", {PERSISTENT, BOOL, "0"}},
+    {"VehicleNaviDecelCancelEarlyWarning", {PERSISTENT, BOOL, "0"}},
+    {"VehicleNaviSectionAvgControl", {PERSISTENT, BOOL, "0"}},
+    {"SignalAssistMode", {PERSISTENT, INT, "0"}},
+    {"LeadBrakeLights", {PERSISTENT, BOOL, "0"}},
+    {"HyundaiCanfdClusterDirectTx", {PERSISTENT, BOOL, "0"}},
+    {"BlinkerLatchedTurn", {PERSISTENT, INT, "0"}},
+    {"LaneChangeLeverWait", {PERSISTENT, BOOL, "0"}},
+    {"TeslaWakeOnCAN", {PERSISTENT, BOOL, "1"}},
+    {"DriverMonitoringEnabled", {PERSISTENT, BOOL, "1"}},
+    {"DriverMonitoringSessionDisabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
+    {"DriverMonitoringMode", {PERSISTENT, INT, "0"}},
+    {"CarrotVisionEnabled", {PERSISTENT, BOOL, "0"}},
 };

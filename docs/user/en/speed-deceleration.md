@@ -2,20 +2,27 @@
 
 [한국어](../ko/speed-deceleration.md)
 
+> **Experimental Naver branch in this fork:** Tmap and Naver feed the common
+> controller. A new guidance session can change the navigation owner. Transport
+> loss alone retains the last valid snapshot until its lease expires: 2 seconds
+> for Naver, 4 for legacy Tmap and 10 for Carrot Navi v2. Explicit Naver stop or
+> arrival ends the session immediately; the same session ID cannot reactivate.
+> The navigation owner and actual deceleration provider can differ. Bump, camera,
+> route and device validation remain in progress; this is not driving acceptance.
+
+A verified current Naver bump with positive remaining distance uses the same
+target, approach, endpoint and accelerator behavior as Tmap. Missing road
+category is not treated as highway, but explicit highway categories (0/1) still
+block bump control. Stale or ambiguously paired distances are not reused, so
+deceleration may be unavailable. Full mapping and real-drive acceptance remain
+separate work.
+
 > [!NOTE]
 > This is the canonical English user guide maintained with the `carrot-wip` code. When user-visible behavior changes, update this document together with the related code and tests.
 
-This page explains all **speed and deceleration settings** in the current code: event targets, deceleration distance, stock-navigation CAN, road-limit adjustment, speed bumps, curve/route/model speed, and traffic-light stop adjustment.
+This page explains all **23 speed and deceleration settings** in the current code: event targets, deceleration distance, stock-navigation CAN, road-limit adjustment, speed bumps, curve/route/model speed, and traffic-light stop adjustment.
 
 Change them in **Carrot Web → Settings → Driving control → Speed and deceleration**.
-
-### Speed and distance units
-
-Turn off **Use Metric System (IsMetric)** in Device settings to show speed settings, presets, defaults, popular values and change history in mph. Distance settings use ft, or mi for settings with a longer distance range. Numeric entry and +/− adjustments use the displayed unit. Examples explicitly labeled km/h, cm or m in descriptions retain those reference units.
-
-Existing saved values and profiles are not migrated. Settings already interpreted in the selected speed unit, including cruise presets and button increments, keep their numeric values with the correct label. Settings stored in fixed km/h, cm or m are converted in the editor; entries are rounded to the existing integer storage precision and the resulting value is shown. Confirming an unchanged entry does not rewrite it.
-
-Holding cruise +/− moves to the next/previous 10 km/h boundary in metric mode or 10 mph boundary in imperial mode. Existing acceleration, minimum/maximum speed and section-control relock conditions still apply.
 
 > [!CAUTION]
 > These settings can affect desired speed and the deceleration plan. Route, speed-limit, distance, and model inputs can be missing, late, or incorrect. The driver must always monitor the road and intervene immediately.
@@ -77,8 +84,6 @@ The event type, limit, and distance must all be valid. An average-speed zone ret
 When external navigation is connected, deceleration and countdowns use external navigation only. Stock cameras, bumps, sections, 30 km/h zone caps, and stock-navigation speed displays are excluded even if external navigation has no current guidance or enforcement item. After disconnection or receive timeout is detected, stock navigation becomes available again according to its settings.
 
 `VehicleNaviCanControl` selects when exact camera and speed-bump distances from stock navigation are used on supported Hyundai/Kia CAN-FD vehicles. The modes below apply only without an external navigation connection. Always apply in mode `1` means independent of stock route guidance.
-
-Hyundai/Kia/Genesis CAN-FD vehicles receiving the same stock-navigation distance format use this support regardless of model name. The alternate address confirmed on the GV80 shares the existing policy, including route requirements and the PV5 current-warning requirement.
 
 The Kia EV4 uses stock-navigation camera and speed-bump distances and route information. Section average-speed integration is undergoing validation. Route-dependent modes require valid current-route information, and empty EV4 route messages do not extend its freshness period.
 
@@ -289,22 +294,13 @@ There are three distinct sources:
 - **Route-turn speed** from route/turn input
 - **Applied model driving speed** from the model's overall desired velocity
 
-### Stock-navigation curve, ramp and junction assistance
+Automatic turn control (ATC) handles a **U-turn** and **arrival** separately. openpilot cannot steer a U-turn, so the driver turns: ATC chimes the turn sound once 150 m before it and slows only to the turn speed (`AutoTurnControlSpeedTurn`); the original slowed to 1 km/h, a crawl in the middle of the lane. Arrival does not slow the car: the destination may be mid-lane or inside a car park, so the navigation announces it and the driver decides where to stop.
 
-Shared by vehicles receiving the supported Hyundai/Kia/Genesis CAN-FD stock-navigation formats. External navigation takes priority. Curve control releases on route recalculation, expiry or loss of road information, and operates only on highways and ramps. A model name alone does not establish support.
+**Corner exit:** once the wheel unwinds more than 20 % from a corner's peak of at least 45°, the curve limits (vision curve speed, route turn speed, ATC turn speed) no longer ask for less than the current speed. They read the curve still ahead, so the car kept braking past the apex, was slowest at the exit and re-accelerated late enough for a following car to close in. They still cap the acceleration as they rise; winding the wheel again (a tightening corner) or straightening below 15° returns to normal.
 
-| Setting | Behavior |
-|---|---|
-| `VehicleNaviCurveControl` | Main switch for main-road and ramp curve deceleration; off by default |
-| `VehicleNaviCurveMppControl` | Also permits a predicted path without a destination; default on, requires the main switch |
-| `VehicleNaviRampCurveControl` | Permits ramp curves with a confirmed nearby exit and one matching turn signal; default on, requires the main switch |
-| `VehicleNaviCurveSpeedFactor` | Target-speed scale 50–200%, default 100%; lower values lower the target |
-| `VehicleNaviCurveCtrlEnd` | Completion lead time 0–10 seconds before the curve point, default 3; higher finishes earlier |
-| `VehicleNaviJunctionAssist` | Separate switch, default off. Within 300 m of a junction and above 36 km/h, caps acceleration at 0.8 m/s²; the accelerator releases it |
+**Accelerator before a turn:** pressing the accelerator under a curve limit keeps that speed as a floor. Within 150 m of a navigation left, right or U-turn the floor, once the pedal is released, follows the curve limit down at no more than 1.3 times it and does not rise again for that limit. While the pedal is pressed it is not limited. Forks and curves away from a turn are unchanged.
 
-Unknown exit direction and hazard lights exclude ramp curves. The curve minimum speed and navigation deceleration rate also apply. Other lower speed candidates remain effective even when the curve factor is increased. Junction assistance does not add lane changing or automatic overtaking.
-
-A valid stock-navigation curve calculation may still be displayed with control off. The displayed value is not a guaranteed safe road speed.
+**Sparse route lines:** on open roads the navigation polyline has vertices 130-530 m apart, so a gentle curve arrives as one bent vertex. A vertex bending 40° or less is spread over a quarter of its shorter neighbouring segment (6-60 m) instead of read as a kink; a sharper one (a junction turn) stays a corner. The ramp from 중부대로 up to 성남이천로 (a real radius of about 365 m) had been read as a 31 m corner and limited to 24 km/h.
 
 ### `AutoCurveSpeedFactor`
 
@@ -320,6 +316,16 @@ The relationship is approximately inverse-square-root: changing 100% to 120% pro
 
 This floor applies to vision-curve and route-turn candidates. For vision curves, it applies to the curve target before remaining distance determines the current approach ceiling. Raising it prevents those sources from selecting a lower speed, which can leave insufficient slowing for a sharp curve. It is not an automatically safe minimum.
 
+### `AutoCurveSpeedTurnLowerLimit`
+
+An intersection-turn floor (km/h, default `0` = off). Only while ATC is in a left/right turn (`turn left`/`turn right`, from about 43-60 m before the turn point) and for 8 s afterwards, the vision-curve and route-turn candidates use this floor instead of `AutoCurveSpeedLowerLimit`. The 8 s keep it through the turn after the navigation has already moved on to the next instruction.
+
+- Ordinary curves, ramps and the ATC approach speed (`AutoTurnControlSpeedTurn`) are unchanged.
+- A value above `AutoCurveSpeedLowerLimit` has no effect.
+- Example: with `AutoCurveSpeedLowerLimit` 22, a 10 m-radius intersection taken at 22 km/h asks 3-4 m/s² of lateral acceleration and can saturate the steering. At 12 the turn slows further, to about 12-17 km/h depending on the model curvature and route shape.
+
+It is not an automatically safe minimum either; the driver still checks following traffic and the road.
+
 ### `TurnSpeedControlMode`
 
 | Value | Vision curve | Route turn |
@@ -333,6 +339,10 @@ In mode 2, route-turn speed enters only when turn distance is roughly between -5
 
 > [!IMPORTANT]
 > Mode `0` does not disable every model-derived speed function. `ApplyModelSpeed` changes cruise set speed separately.
+
+Route-based deceleration uses the actual path up to 300m ahead of the current position projected onto the route. A first map segment longer than 300m is clipped within that horizon; the following segment is not extended backwards. This route-clipping correction does not change the curve-speed floor, ATC target or accelerator-override settings.
+
+The route speed comes from the curvature of that path resampled every 2m with its heading smoothed over about 6m, so a sharp vertex of the route line is treated as the arc a car actually drives. Each point allows `√(1.8m/s² ÷ curvature)`, and the limit at the current position lets the car reach it after about 2 seconds of response at the `AutoNaviSpeedDecelRate` deceleration (the planner brakes only once the ceiling falls below the speed, so it trails the ramp). For example, a 560m-radius curve allows about 114km/h and a 10m-radius intersection turn about 15km/h.
 
 ### `MapTurnSpeedFactor`
 
@@ -418,3 +428,31 @@ Automatic CAN diagnostic logs are generated only when currently received vehicle
 - Setting ranges/defaults: `openpilot/selfdrive/carrot_settings.json`, `openpilot/common/params_keys.h`
 
 [Back to Understanding Settings](settings.md)
+# Naver test-branch camera lifetime
+
+When Naver supplies no valid road speed limit, LIMIT shows `--`, not the initial 30 or a previous navigator's value. A camera enforcement limit is not substituted for a road limit; valid cameras retain their CAM display and deceleration. Model/road-based automatic cruise-set-speed adjustment that depends on the road limit is skipped while that limit is unknown, preserving the current set speed. This does not mean Naver road-limit mapping is complete.
+
+Disabling a safety type takes effect on an already cached event immediately.
+Re-enabling waits for a fresh safety update; it does not restore old distance.
+
+The existing status area displays `NAVER` / `TMAP` for the guidance owner.
+Reduction labels identify the actual provider: `N bump`, `T route`, or
+`HDA cam`, for example. A brief TCP disconnection does not remove the owner
+before its lease expires; explicit stop/arrival does. `vNAVI` means vehicle
+navigation availability, not Naver guidance. Older recordings retain legacy labels.
+
+Naver route coordinates feed the same curve-speed and accelerator override
+controller as Tmap. The current curve-control settings and brake/reset rules
+apply. Identical geometry does not restart route progress. A route received
+less than 5 seconds before the first guidance start may be adopted; a route
+received after a terminal session is not carried into a new session. If no
+fresh route arrives after restarting guidance, restart the map app and capture
+the next trip. This is test-branch behavior, not verified real-curve acceptance.
+
+Navigation ownership and the safety provider are separate. While Tmap or Naver
+guidance remains connected, a valid external camera/bump takes priority; when
+that safety item is absent, stale or passed, enabled vehicle/HDA candidates may
+be used without ending guidance. Vehicle capabilities vary by car; HDA fallback
+does not invent bump data. Existing rear-camera hold and external bump release
+distance are preserved. Identical Naver safety heartbeats do not restart a
+consumed distance or freshness timer. A new safety revision can replace it.

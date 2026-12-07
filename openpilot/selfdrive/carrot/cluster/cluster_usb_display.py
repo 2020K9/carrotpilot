@@ -14,7 +14,6 @@ from typing import Any
 
 from openpilot.common.usbgpu_bus_lock import usbgpu_bus_lock
 
-from cluster_tx_stats import TX
 from cluster_utils import clamp
 
 VENDOR_ROOT = Path(__file__).resolve().parent / ".vendor" / "turing-smart-screen-python-main"
@@ -274,9 +273,6 @@ class TuringUsbDisplay:
         self._turbojpeg = None
         self._turbojpeg_unavailable = False
         self._jpeg_buffer = BytesIO()
-        self._last_jpeg: bytes | None = None
-        self._last_jpeg_key = None
-        self.jpeg_reused_frames = 0
         self._h264_chunk_gap_s = 0.0
         # Keep sync + setting atomic with frame writes.
         self._usb_lock = threading.RLock()
@@ -299,7 +295,7 @@ class TuringUsbDisplay:
         if self.profile_enabled:
             self._profile_samples.append((name, (time.perf_counter() - start_time) * 1000.0))
 
-    def _load_protocol_helpers(self) -> None:
+    def open(self) -> None:
         if not VENDOR_LIBRARY.exists():
             raise RuntimeError(f"TURZX vendor library not found: {VENDOR_LIBRARY}")
         self._add_libusb_search_path()
@@ -333,9 +329,6 @@ class TuringUsbDisplay:
         self._cmd_play_h264_chunk = CMD_PLAY_H264_CHUNK
         self._cmd_get_stream_status = CMD_GET_STREAM_STATUS
         self._cmd_stop_stream = CMD_STOP_STREAM
-
-    def open(self) -> None:
-        self._load_protocol_helpers()
         self._connect_device()
         try:
             self._initialize_device()
@@ -667,10 +660,7 @@ class TuringUsbDisplay:
         try:
             self._send_frame(self._cmd_upload_png, frame)
         except Exception as exc:
-            TX.fail()
             self._handle_frame_error(exc)
-        else:
-            TX.sent()
 
     def send_jpeg(self, frame: bytes) -> None:
         if self.dev is None or self._send_jpeg is None:
@@ -678,10 +668,7 @@ class TuringUsbDisplay:
         try:
             self._send_frame(self._cmd_upload_jpeg, frame)
         except Exception as exc:
-            TX.fail()
             self._handle_frame_error(exc)
-        else:
-            TX.sent()
 
     def start_h264_stream(self, requested_chunk_size: int = 0) -> int:
         if self.dev is None:
@@ -733,7 +720,7 @@ class TuringUsbDisplay:
 
         chunk_size = self._h264_chunk_size(requested_chunk_size)
         self._h264_chunk_gap_s = 0.0
-        if getattr(self, "uses_host_usb", True) and _usbgpu_transfer_active():
+        if _usbgpu_transfer_active():
             negotiated_chunk_size = chunk_size
             chunk_size = min(chunk_size, USBGPU_H264_MAX_CHUNK_SIZE)
             self._h264_chunk_gap_s = USBGPU_H264_CHUNK_GAP_S
@@ -771,11 +758,11 @@ class TuringUsbDisplay:
         is_last: bool = False,
         wait_for_ack: bool = True,
         require_ack_response: bool = True,
-    ) -> bool | None:
+    ) -> None:
         if self.dev is None:
             raise RuntimeError("USB display is not open")
         if not chunk:
-            return None
+            return
         try:
             if wait_for_ack:
                 try:
@@ -786,7 +773,7 @@ class TuringUsbDisplay:
                     if require_ack_response:
                         raise
                     self._h264_flow_control(target_queue_depth=2)
-                    return False   # soft ack: no confirmation, not counted as sent
+                    return
                 if require_ack_response:
                     self._check_frame_response(response)
                 else:
@@ -798,24 +785,7 @@ class TuringUsbDisplay:
         except Exception as exc:
             raise RuntimeError(f"TURZX USB H264 chunk upload failed: {exc}") from exc
 
-    def encode_jpeg(self, rgba: Any, width: int, height: int, *, unchanged: bool = False) -> bytes:
-        """JPEG of one RGBA frame. unchanged=True (the caller compared the pixels: they equal the previous frame's)
-        returns the previous JPEG when it was made at the same size / quality / encoder: same input, same bytes, no
-        encode (meter_improve). The TURZX upload command only takes whole frames (CMD_UPLOAD_JPEG = size + bytes,
-        no x/y), so a frame is always sent whole; only the work of encoding an unchanged one is saved."""
-        key = (int(width), int(height), int(self.jpeg_quality), self.jpeg_encoder, self._turbojpeg_unavailable)
-        if unchanged and self._last_jpeg is not None and self._last_jpeg_key == key:
-            profile_stage = self._profile_start()
-            self.jpeg_reused_frames += 1
-            self._profile_add("usb.encode.reuse_previous", profile_stage)
-            return self._last_jpeg
-        jpeg = self._encode_jpeg_any(rgba, width, height)
-        self._last_jpeg = jpeg
-        self._last_jpeg_key = (int(width), int(height), int(self.jpeg_quality), self.jpeg_encoder,
-                               self._turbojpeg_unavailable)
-        return jpeg
-
-    def _encode_jpeg_any(self, rgba: Any, width: int, height: int) -> bytes:
+    def encode_jpeg(self, rgba: Any, width: int, height: int) -> bytes:
         if self.jpeg_encoder == "turbojpeg" or (
             self.jpeg_encoder == "auto" and not self._turbojpeg_unavailable
         ):

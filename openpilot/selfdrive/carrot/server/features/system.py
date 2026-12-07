@@ -1,11 +1,9 @@
 import asyncio
 import os
-import time
+import subprocess
 from typing import Any
 
 from aiohttp import web
-
-from openpilot.common.reboot import spawn_reboot
 
 from ..live_runtime.broker import RealtimeBroker
 from ..live_runtime.normalize import to_transport_safe
@@ -192,7 +190,7 @@ async def api_reboot(request: web.Request) -> web.Response:
       Params().put_bool("DoReboot", True)
     else:
       # Params-less development fallback only.
-      spawn_reboot()
+      subprocess.Popen(["sudo", "reboot"])
     return web.json_response({"ok": True})
   except Exception as e:
     return web.json_response({"ok": False, "error": str(e)}, status=500)
@@ -354,6 +352,7 @@ async def device_network_context(app: web.Application):
       await asyncio.sleep(DEVICE_NETWORK_REFRESH_INTERVAL_SEC)
 
   task = asyncio.create_task(refresh_loop(), name="device-network-refresh")
+  app["device_network_refresh_task"] = task
   try:
     yield
   finally:
@@ -362,6 +361,7 @@ async def device_network_context(app: web.Application):
       await task
     except asyncio.CancelledError:
       pass
+    app.pop("device_network_refresh_task", None)
 
 
 def register(app: web.Application) -> None:
