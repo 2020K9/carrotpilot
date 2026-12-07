@@ -11,6 +11,17 @@ pub const MODEL_URL: &str =
     "https://upload.shind0.synology.me/models/carrot-jetlink-cinque-v2/big_driving_supercombo.onnx";
 
 fn agent() -> ureq::Agent {
+    build_agent(0, false)
+}
+
+/// GitHub releases answer a release asset with a 302 to a signed
+/// `githubusercontent.com` URL, so that download follows https redirects only.
+/// `ensure` still checks the bytes against the pinned sha256 and size.
+fn release_agent() -> ureq::Agent {
+    build_agent(4, true)
+}
+
+fn build_agent(max_redirects: u32, https_only: bool) -> ureq::Agent {
     let certificates = rustls_native_certs::load_native_certs()
         .certs
         .iter()
@@ -25,9 +36,15 @@ fn agent() -> ureq::Agent {
         .timeout_global(None)
         .http_status_as_error(false)
         .accept_encoding(ureq::config::AutoHeaderValue::None)
-        .max_redirects(0)
+        .max_redirects(max_redirects)
+        .https_only(https_only)
         .build();
     openpilot_http_transport::socket_timeout_agent(config, Duration::from_secs(10))
+}
+
+/// A GitHub release asset is the one download whose 302 is followed.
+fn follows_release_redirect(url: &str) -> bool {
+    url.starts_with("https://github.com/") && url.contains("/releases/download/")
 }
 
 pub(super) fn model_file(
@@ -48,7 +65,12 @@ pub(super) fn model_file_from(
     progress: impl FnMut(&str, f64),
 ) -> Result<PathBuf, Error> {
     ensure(cache, spec, check, progress, || {
-        let response = agent()
+        let client = if follows_release_redirect(url) {
+            release_agent()
+        } else {
+            agent()
+        };
+        let response = client
             .get(url)
             .call()
             .map_err(|error| Error::Native(error.to_string()))?;
@@ -241,6 +263,19 @@ mod tests {
 #[cfg(test)]
 mod http_tests {
     use super::*;
+    #[test]
+    fn only_https_github_release_assets_follow_redirects() {
+        assert!(follows_release_redirect(
+            "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx"
+        ));
+        assert!(!follows_release_redirect(
+            "http://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/x.onnx"
+        ));
+        assert!(!follows_release_redirect(MODEL_URL));
+        assert!(!follows_release_redirect(
+            "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx"
+        ));
+    }
     #[test]
     fn native_download_agent_never_follows_model_redirects() {
         use std::{net::TcpListener, thread};
