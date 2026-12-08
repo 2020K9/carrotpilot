@@ -250,11 +250,14 @@ mod tests {
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
     #[test]
-    fn download_identity_matches_signed_public_release_and_source_contract() {
+    fn download_identity_matches_signed_public_release_and_n16_spec() {
         let release: serde_json::Value =
             serde_json::from_slice(include_bytes!("../../data/host_release.json")).unwrap();
-        let spec = ModelSpec::parse(crate::model_spec::LEGACY_JSON.as_bytes()).unwrap();
-        assert_eq!(release["model"]["url"], MODEL_URL);
+        let spec = ModelSpec::parse(include_bytes!("../../data/n16.json")).unwrap();
+        assert_eq!(
+            release["model"]["url"],
+            "https://github.com/2020K9/carrotpilot/releases/download/k9-comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx"
+        );
         assert_eq!(release["model"]["sha256"], spec.sha256);
         assert_eq!(release["model"]["size"], spec.nbytes);
     }
