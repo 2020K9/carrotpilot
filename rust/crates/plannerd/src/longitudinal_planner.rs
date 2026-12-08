@@ -81,7 +81,7 @@ pub struct LongitudinalPlanner {
     /// The stop-line decision the MPC and the stop hold follow: Tesla CAN, or
     /// the NOO model on other cars with NooSignalStop 1.
     pub stop_line_decision: Option<crate::tesla_traffic_stop::Decision>,
-    noo_stop: crate::tesla_traffic_stop::TeslaTrafficStop,
+    noo_stop: crate::noo_signal_stop::NooSignalStop,
     /// The NOO sample and decision of this cycle (`nooStop`), `None` when off.
     pub noo: Option<(
         crate::tesla_traffic_stop::Car,

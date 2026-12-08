@@ -84,8 +84,8 @@ impl LongitudinalPlanner {
             }
             self.stop_line_decision = Some(decision);
         } else if parameters.integer("NooSignalStop")? == 1 && input.noo.is_some() {
-            // Non-Tesla cars: the NOO model's light and stop line drive the same
-            // stop-line constraint (NooSignalStop, default 1).
+            // Non-Tesla cars: the NOO model's light and stop line (noo_signal_stop.rs:
+            // gas releases this red only, newest line distance, NooSignalStop default 1).
             let car = input.noo.clone().unwrap_or_default();
             let decision = self.noo_stop.update(
                 &car,

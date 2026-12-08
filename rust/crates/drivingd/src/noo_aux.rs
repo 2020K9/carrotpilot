@@ -12,13 +12,17 @@
 //! | 8, 9 | crosswalk visible logit, distance / 50 m |
 //! | 10-16 | logits: left solid, left dashed, right solid, right dashed, left yellow, right yellow, blue |
 //!
-//! The light is the model's colour (visible and colour probabilities at least 0.5), held for
-//! [`LIGHT_HOLD_S`] over single dropped frames, then the route turn rules: with a left turn or
-//! U-turn ahead a red with the left arrow on is green, with a right turn ahead there is no
-//! light (Korean right turns are the driver's).  The stop line is dead-reckoned with the car
-//! speed between sightings and kept until [`LOST_AFTER_M`] of driving without one, so it
-//! survives the line passing under the bonnet and a long stop.  plannerd's stop-line
-//! constraint (`tesla_traffic_stop.rs`, NooSignalStop) reads this.
+//! The light is the model's colour (light visible at least 0.5, red at least [`RED_MIN_PROB`],
+//! green and yellow at least 0.5), held for [`LIGHT_HOLD_S`] over single dropped frames; the
+//! left arrow is held the same way.  Then the route turn rules, only when the guided turn is
+//! at this light's intersection ([`turn_here`]): with a left turn or U-turn a red with the
+//! left arrow is green and a green without it is red (a straight green is not a left-turn
+//! signal; an unprotected left is the driver's), with a right turn there is no light
+//! (Korean right turns are the driver's).  The stop line needs [`STOP_CONFIRM`] consistent
+//! sightings before it is used, is dead-reckoned with the car speed between sightings and
+//! kept until [`LOST_AFTER_M`] of driving without one, so it survives the line passing under
+//! the bonnet and a long stop.  plannerd's NOO stop (`noo_signal_stop.rs`, NooSignalStop)
+//! reads this.
 use crate::{noo, Error};
 use openpilot_cereal::log_capnp::event;
 use openpilot_modeld::prediction::NOO_AUX_LEN;
@@ -27,7 +31,9 @@ pub const NONE: u8 = 0;
 pub const RED: u8 = 1;
 pub const GREEN: u8 = 2;
 pub const YELLOW: u8 = 3;
-/// A colour survives this long without a confident frame.
+/// Red probability needed for a red (test set: precision 53 % at 0.5, 88 % at 0.9).
+pub const RED_MIN_PROB: f32 = 0.9;
+/// A colour or the left arrow survives this long without a confident frame.
 pub const LIGHT_HOLD_S: f64 = 0.5;
 /// Driving this far without seeing the stop line drops it.
 pub const LOST_AFTER_M: f64 = 40.;
@@ -36,24 +42,40 @@ pub const STOP_RANGE_M: [f64; 2] = [1., 80.];
 /// A sighting this far from the track (or 25 %) is an outlier; three in a row restart it.
 pub const STOP_TOLERANCE_M: f64 = 5.;
 pub const STOP_GAIN: f64 = 0.3;
-/// Turn guidance this close changes the light (left, right).
+/// Consistent sightings, none more than [`LIGHT_HOLD_S`] apart, before a new line is used.
+pub const STOP_CONFIRM: u32 = 3;
+/// Turn guidance this close is read (left, right).
 pub const TURN_RANGE_M: [i32; 2] = [150, 100];
 /// Guidance older than this is forgotten.
 pub const TURN_MAX_AGE_S: f64 = 2.;
+/// The guided turn point is this far past the stop line when the turn is at its
+/// intersection; with no stop line the turn must be this close.
+pub const TURN_PAST_LINE_M: [f64; 2] = [-10., 50.];
+pub const TURN_NO_LINE_M: f64 = 60.;
 
 fn sigmoid(x: f32) -> f32 {
     1. / (1. + (-x).exp())
 }
 
-/// -1 left turn or U-turn within 150 m, +1 right turn within 100 m, else 0.
-pub fn turn(inputs: &noo::Inputs) -> i8 {
+/// The current guidance: -1 left turn or U-turn within 150 m, +1 right turn within 100 m,
+/// else 0, with its distance.
+pub fn turn(inputs: &noo::Inputs) -> (i8, f64) {
     let Some(g) = inputs.navi.as_ref().and_then(|n| n.current) else {
-        return 0;
+        return (0, f64::NAN);
     };
-    match noo::turn_class(g.turn_type) {
+    let side = match noo::turn_class(g.turn_type) {
         1 | 5 if (0..=TURN_RANGE_M[0]).contains(&g.distance_m) => -1,
         2 if (0..=TURN_RANGE_M[1]).contains(&g.distance_m) => 1,
         _ => 0,
+    };
+    (side, f64::from(g.distance_m))
+}
+
+/// Whether a guided turn `turn_m` ahead is at the intersection of the stop line `stop_m`.
+pub fn turn_here(turn_m: f64, stop_m: Option<f64>) -> bool {
+    match stop_m {
+        Some(s) => (TURN_PAST_LINE_M[0]..=TURN_PAST_LINE_M[1]).contains(&(turn_m - s)),
+        None => turn_m <= TURN_NO_LINE_M,
     }
 }
 
@@ -71,6 +93,7 @@ pub struct Output {
     pub stop_age_s: f64,
     pub crosswalk_prob: f32,
     pub crosswalk_m: f32,
+    /// The guided turn the rules used (0 when it is not at this intersection).
     pub turn: i8,
 }
 
@@ -81,16 +104,55 @@ pub struct Filter {
     seen_at: f64,
     since_seen_m: f64,
     outliers: u32,
+    /// A new line being confirmed: distance, sightings, last sighting time.
+    candidate: Option<(f64, u32, f64)>,
     light: u8,
     light_at: f64,
+    arrow_at: Option<f64>,
     turn: i8,
+    turn_m: f64,
     turn_at: f64,
 }
 
 impl Filter {
-    pub fn set_turn(&mut self, turn: i8, now: f64) {
+    pub fn set_turn(&mut self, (turn, distance_m): (i8, f64), now: f64) {
         self.turn = turn;
+        self.turn_m = distance_m;
         self.turn_at = now;
+    }
+
+    fn sighting(&mut self, seen: f64, now: f64) {
+        let tolerance = |d: f64| STOP_TOLERANCE_M.max(0.25 * d.abs());
+        if let Some(d) = self.stop_m {
+            self.stop_m = Some(if (seen - d).abs() <= tolerance(d) {
+                self.outliers = 0;
+                d + STOP_GAIN * (seen - d)
+            } else if self.outliers < 2 {
+                self.outliers += 1;
+                d
+            } else {
+                self.outliers = 0;
+                seen
+            });
+            self.seen_at = now;
+            self.since_seen_m = 0.;
+            return;
+        }
+        let candidate = match self.candidate {
+            Some((d, n, _)) if (seen - d).abs() <= tolerance(d) => {
+                (d + STOP_GAIN * (seen - d), n + 1, now)
+            }
+            _ => (seen, 1, now),
+        };
+        if candidate.1 >= STOP_CONFIRM {
+            self.candidate = None;
+            self.stop_m = Some(candidate.0);
+            self.outliers = 0;
+            self.seen_at = now;
+            self.since_seen_m = 0.;
+        } else {
+            self.candidate = Some(candidate);
+        }
     }
 
     pub fn update(&mut self, aux: &[f32; NOO_AUX_LEN], v_ego: f64, now: f64) -> Output {
@@ -100,13 +162,22 @@ impl Filter {
         if !(0. ..=0.5).contains(&dt) {
             // A clock jump or a long gap (model restart): nothing carried over.
             self.stop_m = None;
+            self.candidate = None;
             self.light = NONE;
+            self.arrow_at = None;
         }
         let step = v * dt.clamp(0., 0.2);
         if let Some(d) = self.stop_m.as_mut() {
             *d -= step;
         }
+        if let Some(c) = self.candidate.as_mut() {
+            c.0 -= step;
+        }
+        if self.candidate.is_some_and(|c| now - c.2 > LIGHT_HOLD_S) {
+            self.candidate = None;
+        }
         self.since_seen_m += step;
+        self.turn_m -= step;
 
         let probs: [f32; 5] = std::array::from_fn(|i| sigmoid(aux[i]));
         let stop_prob = sigmoid(aux[6]);
@@ -116,22 +187,7 @@ impl Filter {
             && seen.is_finite()
             && (STOP_RANGE_M[0]..STOP_RANGE_M[1]).contains(&seen)
         {
-            self.stop_m = Some(match self.stop_m {
-                Some(d) if (seen - d).abs() <= STOP_TOLERANCE_M.max(0.25 * d.abs()) => {
-                    self.outliers = 0;
-                    d + STOP_GAIN * (seen - d)
-                }
-                Some(d) if self.outliers < 2 => {
-                    self.outliers += 1;
-                    d
-                }
-                _ => {
-                    self.outliers = 0;
-                    seen
-                }
-            });
-            self.seen_at = now;
-            self.since_seen_m = 0.;
+            self.sighting(seen, now);
         }
         if self.stop_m.is_some_and(|d| d < -5.) || self.since_seen_m > LOST_AFTER_M {
             self.stop_m = None;
@@ -140,17 +196,18 @@ impl Filter {
         let model_light = if probs[0] < 0.5 {
             NONE
         } else {
-            let (k, p) = [(RED, probs[1]), (GREEN, probs[2]), (YELLOW, probs[3])]
-                .into_iter()
-                .fold(
-                    (NONE, 0.5_f32),
-                    |best, c| if c.1 >= best.1 { c } else { best },
-                );
-            if p >= 0.5 {
-                k
-            } else {
-                NONE
-            }
+            [
+                (RED, probs[1], RED_MIN_PROB),
+                (GREEN, probs[2], 0.5),
+                (YELLOW, probs[3], 0.5),
+            ]
+            .into_iter()
+            .filter(|c| c.1 >= c.2)
+            .fold(
+                (NONE, 0_f32),
+                |best, c| if c.1 >= best.1 { (c.0, c.1) } else { best },
+            )
+            .0
         };
         if model_light != NONE {
             self.light = model_light;
@@ -158,14 +215,19 @@ impl Filter {
         } else if now - self.light_at > LIGHT_HOLD_S {
             self.light = NONE;
         }
-        let turn = if now - self.turn_at <= TURN_MAX_AGE_S {
+        if probs[4] >= 0.5 {
+            self.arrow_at = Some(now);
+        }
+        let arrow = self.arrow_at.is_some_and(|t| now - t <= LIGHT_HOLD_S);
+        let turn = if now - self.turn_at <= TURN_MAX_AGE_S && turn_here(self.turn_m, self.stop_m) {
             self.turn
         } else {
             0
         };
         let light = match (turn, self.light) {
             (1, _) => NONE,
-            (-1, RED) if probs[4] >= 0.5 => GREEN,
+            (-1, RED) if arrow => GREEN,
+            (-1, GREEN) if !arrow => RED,
             (_, light) => light,
         };
         Output {
@@ -260,16 +322,31 @@ mod tests {
         a
     }
 
+    /// Three sightings at `d` (moving `v` m/s, 50 ms apart) from time `t`; returns the time.
+    fn confirm(f: &mut Filter, light: u8, d: f32, v: f64, mut t: f64) -> (Output, f64) {
+        let mut out = Output::default();
+        for k in 0..3 {
+            out = f.update(
+                &aux(light, false, Some(d - (v * 0.05) as f32 * k as f32)),
+                v,
+                t,
+            );
+            t += 0.05;
+        }
+        (out, t - 0.05)
+    }
+
     #[test]
     fn red_with_a_stop_line_is_tracked_and_dead_reckoned_under_the_bonnet() {
         let mut f = Filter::default();
-        let mut t = 0.;
-        let mut out = f.update(&aux(RED, false, Some(40.)), 10., t);
-        assert_eq!((out.light, out.stop_m), (RED, Some(40.)));
+        let (mut out, mut t) = confirm(&mut f, RED, 41., 10., 0.);
+        assert_eq!(out.light, RED);
+        assert!((out.stop_m.unwrap() - 40.).abs() < 0.1, "{:?}", out.stop_m);
         // 0.5 m per frame closer, a noisy sighting is pulled in by STOP_GAIN.
+        let before = out.stop_m.unwrap();
         t += 0.05;
-        out = f.update(&aux(RED, false, Some(41.5)), 10., t);
-        assert!((out.stop_m.unwrap() - (39.5 + 0.3 * 2.)).abs() < 1e-6);
+        out = f.update(&aux(RED, false, Some((before - 0.5 + 2.) as f32)), 10., t);
+        assert!((out.stop_m.unwrap() - (before - 0.5 + 0.3 * 2.)).abs() < 1e-3);
         // The line disappears: dead reckoning only.
         let before = out.stop_m.unwrap();
         for _ in 0..20 {
@@ -287,10 +364,42 @@ mod tests {
     }
 
     #[test]
+    fn a_new_stop_line_needs_three_consistent_sightings() {
+        let mut f = Filter::default();
+        // One frame then nothing: never used.
+        assert_eq!(f.update(&aux(RED, false, Some(30.)), 10., 0.).stop_m, None);
+        for k in 1..20 {
+            assert_eq!(
+                f.update(&aux(RED, false, None), 10., 0.05 * f64::from(k))
+                    .stop_m,
+                None
+            );
+        }
+        // Two then a far one: the far one starts again.
+        let mut t = 2.;
+        f.update(&aux(NONE, false, Some(30.)), 0., t);
+        t += 0.05;
+        f.update(&aux(NONE, false, Some(30.)), 0., t);
+        t += 0.05;
+        assert_eq!(f.update(&aux(NONE, false, Some(60.)), 0., t).stop_m, None);
+        t += 0.05;
+        assert_eq!(f.update(&aux(NONE, false, Some(30.)), 0., t).stop_m, None);
+        // Sightings too far apart in time do not add up.
+        let mut f = Filter::default();
+        for k in 0..5 {
+            assert_eq!(
+                f.update(&aux(NONE, false, Some(30.)), 0., 0.6 * f64::from(k))
+                    .stop_m,
+                None
+            );
+            f.update(&aux(NONE, false, None), 0., 0.6 * f64::from(k) + 0.3);
+        }
+    }
+
+    #[test]
     fn the_stop_line_is_lost_after_driving_without_it() {
         let mut f = Filter::default();
-        let mut t = 0.;
-        f.update(&aux(NONE, false, Some(70.)), 10., t);
+        let (_, mut t) = confirm(&mut f, NONE, 70., 10., 0.);
         let mut out = Output::default();
         for _ in 0..81 {
             t += 0.05;
@@ -302,8 +411,7 @@ mod tests {
     #[test]
     fn outliers_need_three_in_a_row_to_restart_the_line() {
         let mut f = Filter::default();
-        let mut t = 0.;
-        f.update(&aux(NONE, false, Some(30.)), 0., t);
+        let (_, mut t) = confirm(&mut f, NONE, 30., 0., 0.);
         for k in 0..3 {
             t += 0.05;
             let out = f.update(&aux(NONE, false, Some(60.)), 0., t);
@@ -325,16 +433,63 @@ mod tests {
     }
 
     #[test]
-    fn route_turns_change_the_light() {
+    fn a_weak_red_is_no_light() {
         let mut f = Filter::default();
-        f.set_turn(-1, 0.);
+        let mut a = aux(RED, false, None);
+        a[1] = 1.5; // 0.82
+        assert_eq!(f.update(&a, 5., 0.).model_light, NONE);
+        a[1] = 2.5; // 0.92
+        assert_eq!(f.update(&a, 5., 0.05).model_light, RED);
+        // A weak green still counts.
+        let mut g = aux(GREEN, false, None);
+        g[2] = 0.5;
+        assert_eq!(f.update(&g, 5., 0.1).model_light, GREEN);
+    }
+
+    #[test]
+    fn route_turns_change_the_light_at_their_intersection() {
+        let mut f = Filter::default();
+        // Left turn 40 m ahead, no stop line: this intersection.
+        f.set_turn((-1, 40.), 0.);
         assert_eq!(f.update(&aux(RED, true, None), 5., 0.05).light, GREEN);
-        assert_eq!(f.update(&aux(RED, false, None), 5., 0.1).light, RED);
-        f.set_turn(1, 0.1);
-        let out = f.update(&aux(RED, false, None), 5., 0.15);
+        // The arrow drops out for a frame: still green.
+        assert_eq!(f.update(&aux(RED, false, None), 5., 0.1).light, GREEN);
+        assert_eq!(f.update(&aux(RED, false, None), 5., 0.7).light, RED);
+        // A straight green without the arrow is a stop for the left turn.
+        let out = f.update(&aux(GREEN, false, None), 5., 0.75);
+        assert_eq!((out.light, out.model_light, out.turn), (RED, GREEN, -1));
+        assert_eq!(f.update(&aux(GREEN, true, None), 5., 0.8).light, GREEN);
+        // Right turn here: the driver's.
+        f.set_turn((1, 30.), 0.85);
+        let out = f.update(&aux(RED, false, None), 5., 0.9);
         assert_eq!((out.light, out.model_light), (NONE, RED));
         // Stale guidance is ignored.
-        assert_eq!(f.update(&aux(RED, false, None), 5., 2.2).light, RED);
+        assert_eq!(f.update(&aux(RED, false, None), 5., 3.).light, RED);
+    }
+
+    #[test]
+    fn a_turn_past_the_next_intersection_does_not_change_its_light() {
+        let mut f = Filter::default();
+        // Stop line 20 m, right turn 95 m: the turn is at a later intersection.
+        let (_, t) = confirm(&mut f, RED, 20., 0., 0.);
+        f.set_turn((1, 95.), t);
+        let out = f.update(&aux(RED, false, Some(20.)), 0., t + 0.05);
+        assert_eq!((out.light, out.turn), (RED, 0));
+        f.set_turn((-1, 95.), t + 0.05);
+        assert_eq!(
+            f.update(&aux(GREEN, false, Some(20.)), 0., t + 0.1).light,
+            GREEN
+        );
+        // The same turn 35 m past the line: this one.
+        f.set_turn((-1, 55.), t + 0.1);
+        assert_eq!(
+            f.update(&aux(GREEN, false, Some(20.)), 0., t + 0.15).light,
+            RED
+        );
+        // No stop line and the turn 100 m away: not this one.
+        let mut f = Filter::default();
+        f.set_turn((1, 100.), 0.);
+        assert_eq!(f.update(&aux(RED, false, None), 5., 0.05).light, RED);
     }
 
     #[test]
@@ -349,12 +504,12 @@ mod tests {
             }),
             recog: None,
         };
-        assert_eq!(turn(&at(12, 120)), -1);
-        assert_eq!(turn(&at(14, 50)), -1);
-        assert_eq!(turn(&at(12, 200)), 0);
-        assert_eq!(turn(&at(13, 80)), 1);
-        assert_eq!(turn(&at(13, 120)), 0);
-        assert_eq!(turn(&noo::Inputs::default()), 0);
+        assert_eq!(turn(&at(12, 120)), (-1, 120.));
+        assert_eq!(turn(&at(14, 50)).0, -1);
+        assert_eq!(turn(&at(12, 200)).0, 0);
+        assert_eq!(turn(&at(13, 80)), (1, 80.));
+        assert_eq!(turn(&at(13, 120)).0, 0);
+        assert_eq!(turn(&noo::Inputs::default()).0, 0);
     }
 
     #[test]
