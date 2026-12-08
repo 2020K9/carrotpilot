@@ -329,10 +329,9 @@ pub fn run(
             .update(
                 usb_navigation.is_some() || external.navigation_model(),
                 v_ego,
-                || {
-                    noo_vector.unwrap_or_else(|| {
-                        noo::vector(&noo::read(&subscribers.state, rpy, v_ego, noo_now))
-                    })
+                || match noo_inputs.as_ref() {
+                    Some(inputs) => noo::model_vector(inputs),
+                    None => noo::model_vector(&noo::read(&subscribers.state, rpy, v_ego, noo_now)),
                 },
             )
             .unwrap_or([0.; openpilot_modeld::navigation::NAVIGATION_LEN]);

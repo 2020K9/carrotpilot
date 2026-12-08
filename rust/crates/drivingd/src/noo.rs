@@ -16,7 +16,8 @@
 //! | 45 | route valid (route, not off route, car within 30 m of the line) |
 //! | 46 | 1 (v0) |
 //!
-//! Without the recognizer (or older than `RECOG_MAX_AGE_S`) 30-39 stay 0.
+//! Without the recognizer (or older than `RECOG_MAX_AGE_S`) 30-39 stay 0;
+//! the model input (`model_vector`) always leaves them 0, only the log has them.
 use crate::{bus, Error};
 use openpilot_cereal::log_capnp::event;
 use openpilot_messaging::state::State;
@@ -252,6 +253,19 @@ pub fn vector(inputs: &Inputs) -> [f32; NAVIGATION_LEN] {
         v[39] = f32::from(u8::from(recog.right_color == 2));
     }
     v
+}
+
+/// What the model gets: the recognizer slots (30-39) stay 0. The phone
+/// recognizer answers about once a second, too slow and too uneven to steer
+/// by; NOO models see stop lines and line types through the camera and learn
+/// them as extra outputs from the offline recognizer labels instead (a linear
+/// probe on N16's own features already finds line types and crosswalks, AUC
+/// 0.86-0.95). The log (`message`) keeps the recognizer values.
+pub fn model_vector(inputs: &Inputs) -> [f32; NAVIGATION_LEN] {
+    vector(&Inputs {
+        navi: inputs.navi.clone(),
+        recog: None,
+    })
 }
 
 /// The carrotNavi half, `None` without a fresh message.
@@ -564,6 +578,32 @@ mod tests {
         let empty = vector(&Inputs::default());
         assert_eq!(empty.iter().filter(|&&x| x != 0.).count(), 2);
         assert_eq!((empty[16], empty[46]), (1., 1.));
+    }
+
+    #[test]
+    fn the_model_never_gets_the_recognizer() {
+        let recog = Recog {
+            stop_m: Some(25.),
+            crosswalk_m: Some(30.),
+            left_kind: 1,
+            left_color: 2,
+            right_kind: 0,
+            right_color: 1,
+        };
+        let inputs = Inputs {
+            navi: Some(Navi {
+                current: Some(Guidance {
+                    turn_type: 13,
+                    distance_m: 50,
+                }),
+                ..Navi::default()
+            }),
+            recog: Some(recog),
+        };
+        let model = model_vector(&inputs);
+        assert!(model[30..40].iter().all(|&x| x == 0.));
+        assert_eq!(model[16 + RIGHT], 1.);
+        assert!(vector(&inputs)[30..40].iter().any(|&x| x != 0.));
     }
 
     #[test]
