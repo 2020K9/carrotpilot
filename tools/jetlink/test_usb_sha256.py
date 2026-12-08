@@ -200,7 +200,11 @@ def test_failed_transfer_or_probe_preserves_current(installed, monkeypatch, faul
       raise RuntimeError('synthetic probe failure')
     monkeypatch.setattr(update, 'probe_release', fail)
     gate = select_and_activate(value)
-    assert not gate.done and gate.state == 'failed'
+    # 2026-12-02 (대감님 06:00): a rejected candidate approves the retained previous
+    # release for this boot so model output is not left stopped; the comma still reads
+    # state 'failed' and the next boot retries the selected release.
+    assert gate.done and gate.state == 'failed' and 'retained' in gate.error
+    assert json.loads(boot.READY.read_text())['source_commit'] == installed.previous.name
     assert (installed.root / 'cache/last-loaded.json').read_text() == 'original-model'
   else:
     with pytest.raises(ValueError, match='checksum/length'):

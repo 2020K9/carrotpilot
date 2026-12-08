@@ -145,7 +145,12 @@ def test_failed_experiment_probe_preserves_official_release_and_model(env, monke
     raise RuntimeError('Synthetic inference failure')
   monkeypatch.setattr(update, 'probe_release', reject)
   gate = select_and_activate(env.selection)
-  assert not gate.done and gate.state == 'failed'
+  # 2026-12-02 (대감님 06:00): the retained official release is approved for this boot
+  # so inference is not left stopped; the comma still reads state 'failed' and the
+  # next boot retries the local experiment.
+  assert gate.done and gate.state == 'failed' and 'retained' in gate.error
+  assert boot.runtime_ready()
+  assert json.loads(boot.READY.read_text())['source_commit'] == env.previous.name
   assert (env.root / 'current').resolve() == env.previous
   assert (env.root / 'cache/last-loaded.json').read_text() == 'original-model'
 

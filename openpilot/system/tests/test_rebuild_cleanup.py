@@ -35,8 +35,11 @@ FORCE_REBUILD=0
 sudo() { return 1; }
 timeout() { echo simulated-clean; return 2; }
 ''' + ('' if real_git else 'git() { echo test-head; }\n') + mocks + '\n' + command
+    # A generous guard, not a behaviour check: consume_rebuild_request calls
+    # `sync -f`, which flushes the whole temporary filesystem and can take longer
+    # than a few seconds on a loaded CI runner. The assertions stay the same.
     return subprocess.run(['bash', '-c', script], env=dict(os.environ, SCONS_CACHE_DIR=str(self.cache)),
-                          capture_output=True, text=True, timeout=5)
+                          capture_output=True, text=True, timeout=60)
 
   def test_cleanup_success_despite_scons_failure(self):
     r = self.shell('consume_rebuild_request')
@@ -121,7 +124,7 @@ timeout() { echo simulated-clean; return 2; }
     block = self.source[self.source.index('  if ! consume_rebuild_request;'):self.source.index('  # Build Params before')]
     script = ('consume_rebuild_request() { return 1; }\nshow_startup_failure() { echo "$*"; }\nlaunch_test() {\n' +
               block + '\necho unexpected-params;\n}\nlaunch_test')
-    r = subprocess.run(['bash', '-c', script], capture_output=True, text=True, timeout=5)
+    r = subprocess.run(['bash', '-c', script], capture_output=True, text=True, timeout=60)
     self.assertNotEqual(r.returncode, 0)
     self.assertNotIn('unexpected', r.stdout)
     self.assertIn('cleanup failed', r.stdout)
