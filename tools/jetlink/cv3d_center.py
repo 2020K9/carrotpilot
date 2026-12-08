@@ -1,9 +1,9 @@
 """carrot-vision3d(당근 3D / TURZX 앱) 프레임을 젯슨 외부 HUD 가운데에 받아 그린다.
 
-전송 규약 (APK `assets/comma/cv3d-comma.sh` 안의 cv3d_comma.py 와 같은 것)
-  1. 폰 앱이 젯슨 TCP 7790 으로 접속한다.
+전송 규약 (APK `TurzxJetsonLink` / `assets/comma/cv3d-comma.sh` 호환)
+  1. TCP 7790 연결 성립 (폰 -> 젯슨 서버 접속, 또는 젯슨 -> 폰 서버 능동 접속)
   2. 젯슨(수신기)이 먼저 b'CV3D-JETSON 1\\n' 를 보낸다.
-  3. 폰이 JSON 한 줄을 보낸다.  예: {"cv3d":1,"w":462,"h":1920,...}
+  3. 폰이 JSON 한 줄을 보낸다.  예: {"cv3d":1,"w":462,"h":1920,"fps":15,"info":1}
   4. 이후 프레임마다  struct '>4sIIQ'  (magic b'CVF1', length, flags, capture_ms)
      flags 상위 바이트 = 폰이 보낸 fps, payload = H.264 Annex-B access unit.
 
@@ -16,11 +16,15 @@
 from __future__ import annotations
 
 import argparse
+import errno
+import ipaddress
 import json
 import os
 from pathlib import Path
+import selectors
 import socket
 import struct
+import subprocess
 import threading
 import time
 
@@ -30,7 +34,11 @@ MAX_FRAME = 2 << 20                  # cv3d_comma.py 와 같은 상한 (2 MiB)
 HELLO = b"CV3D-JETSON 1\n"           # 수신기가 먼저 말한다 (폰 앱은 이 순서를 기대한다)
 DEFAULT_PORT = 7790
 STALE_S = 3.0                        # 이보다 오래된 프레임은 쓰지 않는다 (폰이 끊긴 상태)
+IDLE_TIMEOUT_S = 15.0                # 데이터 무응답 시 반열림 소켓 정리 후 재접속
 ROTATE_ENV = "CV3D_ROTATE"           # 270(기본) / 90 / 0 — 화면이 거꾸로면 90 으로 바꾼다
+PEERS_ENV = "CV3D_PEERS"             # 쉼표 구분 고정 카링킷/폰 IP (예: 10.95.213.50 또는 10.95.213.50:7790)
+PEER_ENV = "CV3D_PEER"
+SCAN_ENV = "CV3D_SCAN"               # "0" 이면 자동 서브넷 스캔 끔, 기본 "1"
 
 
 class Frame:
@@ -76,6 +84,165 @@ def cover_source_rect(src_w: int, src_h: int, dst_w: float, dst_h: float, align_
   return (x, (src_h - view_h) * .5, view_w, view_h)
 
 
+def _parse_peers(raw: str | None, default_port: int) -> list[tuple[str, int]]:
+  if not raw:
+    return []
+  out: list[tuple[str, int]] = []
+  for item in raw.split(","):
+    token = item.strip()
+    if not token:
+      continue
+    if ":" in token:
+      h, p = token.rsplit(":", 1)
+      if p.isdigit():
+        out.append((h.strip(), int(p)))
+        continue
+    out.append((token, default_port))
+  return out
+
+
+def _is_usable_lan_ip(ip_str: str) -> bool:
+  try:
+    addr = ipaddress.IPv4Address(ip_str)
+  except ValueError:
+    return False
+  if addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_unspecified:
+    return False
+  # Tailscale CGNAT (100.64.0.0/10) 는 자동 탐색에서 제외 (필요시 CV3D_PEERS 로 명시 가능)
+  if addr in ipaddress.IPv4Network("100.64.0.0/10"):
+    return False
+  return True
+
+
+def _local_ipv4_addrs() -> list[str]:
+  ips: set[str] = set()
+  try:
+    out = subprocess.check_output(["ip", "-4", "-o", "addr", "show"], text=True, timeout=1.5)
+    for line in out.splitlines():
+      parts = line.split()
+      if "inet" in parts:
+        idx = parts.index("inet")
+        if idx + 1 < len(parts):
+          ip_only = parts[idx + 1].split("/")[0]
+          if _is_usable_lan_ip(ip_only):
+            ips.add(ip_only)
+  except Exception:
+    pass
+  if not ips:
+    try:
+      s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+      s.connect(("8.8.8.8", 80))
+      ip_only = s.getsockname()[0]
+      s.close()
+      if _is_usable_lan_ip(ip_only):
+        ips.add(ip_only)
+    except OSError:
+      pass
+  return sorted(ips)
+
+
+def _arp_and_gateway_ips() -> list[str]:
+  ips: list[str] = []
+  seen: set[str] = set()
+  # 1. 디폴트 게이트웨이 (핫스팟 환경에서는 폰/카링킷이 게이트웨이일 수 있다)
+  try:
+    for line in Path("/proc/net/route").read_text().splitlines()[1:]:
+      cols = line.split()
+      if len(cols) >= 3 and cols[1] == "00000000":
+        gw_hex = cols[2]
+        if len(gw_hex) == 8:
+          gw = socket.inet_ntoa(struct.pack("<I", int(gw_hex, 16)))
+          if _is_usable_lan_ip(gw) and gw not in seen:
+            seen.add(gw)
+            ips.append(gw)
+  except Exception:
+    pass
+  # 2. ARP 이웃 캐시
+  try:
+    for line in Path("/proc/net/arp").read_text().splitlines()[1:]:
+      cols = line.split()
+      if len(cols) >= 4:
+        ip_str, flags, mac = cols[0], cols[2], cols[3]
+        if flags != "0x0" and mac != "00:00:00:00:00:00" and _is_usable_lan_ip(ip_str) and ip_str not in seen:
+          seen.add(ip_str)
+          ips.append(ip_str)
+  except Exception:
+    pass
+  return ips
+
+
+def _scan_port_24(local_ips: list[str], port: int, timeout: float = 0.35, batch_size: int = 32) -> list[str]:
+  """로컬 /24 서브넷에서 TCP port 가 열린 호스트를 논블로킹으로 가볍게 찾는다."""
+  own = set(local_ips)
+  targets: list[str] = []
+  seen_nets: set[str] = set()
+  for lip in local_ips:
+    net = ".".join(lip.split(".")[:3])
+    if net in seen_nets:
+      continue
+    seen_nets.add(net)
+    for host in range(1, 255):
+      cand = f"{net}.{host}"
+      if cand not in own:
+        targets.append(cand)
+
+  found: list[str] = []
+  for i in range(0, len(targets), batch_size):
+    chunk = targets[i:i + batch_size]
+    sel = selectors.DefaultSelector()
+    pending: dict[socket.socket, str] = {}
+    for ip in chunk:
+      s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+      s.setblocking(False)
+      try:
+        err = s.connect_ex((ip, port))
+        if err == 0:
+          found.append(ip)
+          s.close()
+        elif err in (errno.EINPROGRESS, errno.EALREADY, errno.EWOULDBLOCK):
+          sel.register(s, selectors.EVENT_WRITE)
+          pending[s] = ip
+        else:
+          s.close()
+      except OSError:
+        s.close()
+
+    deadline = time.monotonic() + timeout
+    while pending:
+      rem = deadline - time.monotonic()
+      if rem <= 0:
+        break
+      events = sel.select(timeout=rem)
+      if not events:
+        break
+      for key, _ in events:
+        s = key.fileobj
+        ip = pending.pop(s, None)
+        try:
+          sel.unregister(s)
+        except Exception:
+          pass
+        if ip is not None and s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
+          found.append(ip)
+        try:
+          s.close()
+        except OSError:
+          pass
+    for s in list(pending.keys()):
+      try:
+        sel.unregister(s)
+      except Exception:
+        pass
+      try:
+        s.close()
+      except OSError:
+        pass
+    sel.close()
+    if found:
+      return found
+  return found
+
+
 class _Decoder:
   """Annex-B H.264 access unit -> RGB 프레임."""
 
@@ -112,21 +279,30 @@ class _Decoder:
 
 
 class CenterStream:
-  """폰 한 대를 받는 TCP 수신기. 최신 프레임만 보관한다 (화면은 lag 을 쌓지 않는다)."""
+  """폰 한 대를 받는 TCP/UDP 수신기 + 능동 TCP 클라이언트. 최신 프레임만 보관한다."""
 
-  def __init__(self, port: int = DEFAULT_PORT, host: str = "0.0.0.0", log=print, rotate: int | None = None):
+  def __init__(self, port: int = DEFAULT_PORT, host: str = "0.0.0.0", log=print,
+               rotate: int | None = None, peers: list[tuple[str, int]] | None = None):
     self.port = int(port)
     self.host = host
     self.log = log
     self.rotate = int(os.environ.get(ROTATE_ENV, "270")) if rotate is None else int(rotate)
+    env_peers = _parse_peers(os.environ.get(PEERS_ENV) or os.environ.get(PEER_ENV), self.port)
+    self.peers: list[tuple[str, int]] = list(peers) if peers is not None else env_peers
+    self.scan_enabled = os.environ.get(SCAN_ENV, "1").strip() != "0"
+
     self._lock = threading.Lock()
+    self._session_lock = threading.Lock()
     self._frame: Frame | None = None
     self._sequence = 0
     self._stop = threading.Event()
     self._server: socket.socket | None = None
     self._client: socket.socket | None = None
     self._thread: threading.Thread | None = None
+    self._udp_thread: threading.Thread | None = None
+    self._active_thread: threading.Thread | None = None
     self._decoder: _Decoder | None = None
+    self._last_good_peer: tuple[str, int] | None = None
     self.peer = None
     self.connected = False
     self.received = 0
@@ -140,6 +316,8 @@ class CenterStream:
     self._thread.start()
     self._udp_thread = threading.Thread(target=self._discover_and_connect, name="cv3d-udp", daemon=True)
     self._udp_thread.start()
+    self._active_thread = threading.Thread(target=self._active_connect_loop, name="cv3d-active", daemon=True)
+    self._active_thread.start()
     return self
 
   def close(self):
@@ -150,8 +328,9 @@ class CenterStream:
           sock.close()
       except OSError:
         pass
-    if self._thread is not None:
-      self._thread.join(timeout=2.)
+    for t in (self._thread, self._udp_thread, self._active_thread):
+      if t is not None and t.is_alive():
+        t.join(timeout=2.)
 
   # ---- 상태
   def latest(self, max_age: float = STALE_S) -> Frame | None:
@@ -169,9 +348,123 @@ class CenterStream:
             "decoded": self.decoded, "seq": raw.sequence if raw else None,
             "age_s": round(time.monotonic() - raw.received_at, 2) if raw else None,
             "size": f"{frame.width}x{frame.height}" if frame else None, "error": self.last_error,
-            "rotate": self.rotate}
+            "rotate": self.rotate,
+            "last_peer": f"{self._last_good_peer[0]}:{self._last_good_peer[1]}" if self._last_good_peer else None}
 
-  # ---- 서버
+  # ---- 소켓 읽기 도우미 (타임아웃/중단 안전)
+  def _recv_exact(self, sock: socket.socket, n: int, buf: bytearray) -> bytes | None:
+    last_rx = time.monotonic()
+    while len(buf) < n:
+      if self._stop.is_set():
+        return None
+      try:
+        chunk = sock.recv(max(4096, n - len(buf)))
+      except socket.timeout:
+        if time.monotonic() - last_rx > IDLE_TIMEOUT_S:
+          raise TimeoutError("idle timeout")
+        continue
+      if not chunk:
+        return None
+      buf.extend(chunk)
+      last_rx = time.monotonic()
+    out = bytes(buf[:n])
+    del buf[:n]
+    return out
+
+  def _recv_line(self, sock: socket.socket, buf: bytearray, max_len: int = 512) -> bytes | None:
+    last_rx = time.monotonic()
+    while True:
+      nl = buf.find(b"\n")
+      if nl != -1:
+        line = bytes(buf[:nl + 1])
+        del buf[:nl + 1]
+        return line
+      if len(buf) >= max_len:
+        out = bytes(buf[:max_len])
+        del buf[:max_len]
+        return out
+      if self._stop.is_set():
+        return None
+      try:
+        chunk = sock.recv(512)
+      except socket.timeout:
+        if time.monotonic() - last_rx > 10.0:
+          raise TimeoutError("handshake timeout")
+        continue
+      if not chunk:
+        return None
+      buf.extend(chunk)
+      last_rx = time.monotonic()
+
+  # ---- 공통 세션 실행 (중복 연결 방지)
+  def _try_session(self, client: socket.socket, peer_label: str, source: str) -> bool:
+    if not self._session_lock.acquire(blocking=False):
+      try:
+        client.close()
+      except OSError:
+        pass
+      return False
+    handshaked = False
+    try:
+      self.peer = peer_label
+      self.log(f"cv3d: [{source}] connected {peer_label}")
+      handshaked = self._session(client)
+    except Exception as exc:
+      self.last_error = f"{type(exc).__name__}: {exc}"
+      self.log(f"cv3d: [{source}] session ended ({self.last_error})")
+    finally:
+      self.connected = False
+      try:
+        client.close()
+      except OSError:
+        pass
+      self._client = None
+      self._session_lock.release()
+      self.log(f"cv3d: [{source}] disconnected {peer_label}")
+    return handshaked
+
+  def _session(self, client: socket.socket) -> bool:
+    self._client = client
+    try:
+      client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+      client.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    except OSError:
+      pass
+    client.settimeout(5.0)
+    client.sendall(HELLO)
+    buf = bytearray()
+    line = self._recv_line(client, buf)
+    if not line:
+      return False
+    hello = json.loads((line.decode("utf-8", "replace") or "{}").strip() or "{}")
+    if hello.get("cv3d") != 1:
+      raise ValueError(f"not the carrot-vision3d app: {hello}")
+    self.connected = True
+    self.last_error = ""
+    self.log(f"cv3d: handshake {hello}")
+    while not self._stop.is_set():
+      header = self._recv_exact(client, HEADER.size, buf)
+      if header is None:
+        return True
+      magic, length, flags, capture_ms = HEADER.unpack(header)
+      if magic != MAGIC or not 0 < length <= MAX_FRAME:
+        raise ValueError(f"bad frame header magic={magic!r} length={length}")
+      payload = self._recv_exact(client, length, buf)
+      if payload is None:
+        return True
+      fps = (flags >> 8) & 0xFF
+      self.received += 1
+      decoded = self._decoder.decode(payload)
+      if decoded is None:
+        continue
+      rgb, width, height = decoded
+      self._sequence += 1
+      self.decoded += 1
+      with self._lock:
+        self._frame = Frame(rgb, width, height, self._sequence, time.monotonic(), fps or 10)
+    return True
+
+  # ---- 1. 기존 TCP 서버 (폰 -> 젯슨)
   def _serve(self):
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -192,56 +485,10 @@ class CenterStream:
         continue
       except OSError:
         break
-      self.peer = f"{addr[0]}:{addr[1]}"
-      self.log(f"cv3d: phone connected from {self.peer}")
-      try:
-        self._session(client)
-      except Exception as exc:                        # 연결 하나가 끝나도 수신기는 계속 돈다
-        self.last_error = f"{type(exc).__name__}: {exc}"
-        self.log(f"cv3d: session ended ({self.last_error})")
-      finally:
-        self.connected = False
-        try:
-          client.close()
-        except OSError:
-          pass
-        self._client = None
-        self.log("cv3d: phone disconnected")
+      self._try_session(client, f"{addr[0]}:{addr[1]}", "server")
 
-  def _session(self, client: socket.socket):
-    self._client = client
-    client.settimeout(10.)
-    client.sendall(HELLO)
-    reader = client.makefile("rb", buffering=64 * 1024)
-    hello = json.loads((reader.readline(512) or b"{}").decode("utf-8", "replace") or "{}")
-    if hello.get("cv3d") != 1:
-      raise ValueError(f"not the carrot-vision3d app: {hello}")
-    self.connected = True
-    client.settimeout(None)
-    self.log(f"cv3d: handshake {hello}")
-    while not self._stop.is_set():
-      header = reader.read(HEADER.size)
-      if len(header) != HEADER.size:
-        return
-      magic, length, flags, capture_ms = HEADER.unpack(header)
-      if magic != MAGIC or not 0 < length <= MAX_FRAME:
-        raise ValueError(f"bad frame header magic={magic!r} length={length}")
-      payload = reader.read(length)
-      if len(payload) != length:
-        return
-      fps = (flags >> 8) & 0xFF
-      self.received += 1
-      decoded = self._decoder.decode(payload)
-      if decoded is None:
-        continue
-      rgb, width, height = decoded
-      self._sequence += 1
-      self.decoded += 1
-      with self._lock:
-        self._frame = Frame(rgb, width, height, self._sequence, time.monotonic(), fps or 10)
-
+  # ---- 2. 기존 UDP Discovery (CV3D-SENDER)
   def _discover_and_connect(self):
-    import selectors
     sel = selectors.DefaultSelector()
     socks = []
     for p in (7790, 7791, 7792, 7795):
@@ -269,23 +516,15 @@ class CenterStream:
           port = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else self.port
           if self.connected or self._client is not None:
             continue
-          self.peer = f"{addr[0]}:{port}"
-          self.log(f"cv3d: udp beacon {msg!r} from {addr[0]} -> connecting {self.peer}")
+          self.log(f"cv3d: udp beacon {msg!r} from {addr[0]} -> connecting {addr[0]}:{port}")
           try:
             client = socket.create_connection((addr[0], port), timeout=3.)
-            client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            self._session(client)
           except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
-            self.log(f"cv3d: udp connect ended ({self.last_error})")
-          finally:
-            self.connected = False
-            if self._client is not None:
-              try:
-                self._client.close()
-              except OSError:
-                pass
-              self._client = None
+            self.log(f"cv3d: udp connect failed ({self.last_error})")
+            continue
+          if self._try_session(client, f"{addr[0]}:{port}", "udp"):
+            self._last_good_peer = (addr[0], port)
     finally:
       for s in socks:
         try:
@@ -294,6 +533,60 @@ class CenterStream:
           pass
         s.close()
       sel.close()
+
+  # ---- 3. 능동 TCP 클라이언트 (젯슨 -> 카링킷 APK TCP 7790)
+  def _candidate_peers(self, do_subnet_scan: bool) -> list[tuple[str, int]]:
+    candidates: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+
+    def add(ip: str, port: int):
+      key = (ip, port)
+      if key not in seen:
+        seen.add(key)
+        candidates.append(key)
+
+    if self._last_good_peer is not None:
+      add(*self._last_good_peer)
+    for ip, port in self.peers:
+      add(ip, port)
+    for ip in _arp_and_gateway_ips():
+      add(ip, self.port)
+    if do_subnet_scan and self.scan_enabled:
+      local_ips = _local_ipv4_addrs()
+      for ip in _scan_port_24(local_ips, self.port):
+        add(ip, self.port)
+    return candidates
+
+  def _active_connect_loop(self):
+    self.log("cv3d: active client loop started" + (f" (peers={self.peers})" if self.peers else " (auto-discover)"))
+    backoff = 2.0
+    scan_tick = 0
+    while not self._stop.is_set():
+      if self.connected or self._client is not None:
+        backoff = 2.0
+        self._stop.wait(1.0)
+        continue
+
+      do_scan = (scan_tick % 3 == 0)
+      scan_tick += 1
+      candidates = self._candidate_peers(do_subnet_scan=do_scan)
+      attempted_ok = False
+      for ip, port in candidates:
+        if self._stop.is_set() or self.connected or self._client is not None:
+          break
+        try:
+          client = socket.create_connection((ip, port), timeout=1.2)
+        except OSError:
+          continue
+        if self._try_session(client, f"{ip}:{port}", "active"):
+          self._last_good_peer = (ip, port)
+          backoff = 2.0
+          attempted_ok = True
+          break
+
+      if not attempted_ok and not self._stop.is_set():
+        self._stop.wait(backoff)
+        backoff = min(backoff * 1.5, 12.0)
 
 
 # ---- raylib 쪽 (HUD 렌더러에서 호출)
@@ -363,11 +656,13 @@ def main():
   parser = argparse.ArgumentParser(description="carrot-vision3d(turzx) 수신기 단독 시험")
   parser.add_argument("--port", type=int, default=DEFAULT_PORT)
   parser.add_argument("--rotate", type=int, default=None)
+  parser.add_argument("--peer", action="append", default=None, help="직접 접속할 폰/카링킷 IP[:PORT] (반복 지정 가능)")
   parser.add_argument("--save", type=Path, help="디코드한 프레임을 PNG 로 남길 폴더 (예: /tmp/cv3d)")
   parser.add_argument("--seconds", type=float, default=0., help="0 = 계속, 아니면 그 시간 뒤 종료")
   args = parser.parse_args()
   log = lambda m: print(time.strftime("%H:%M:%S"), m, flush=True)
-  stream = CenterStream(args.port, log=log, rotate=args.rotate).start()
+  peers = _parse_peers(",".join(args.peer), args.port) if args.peer else None
+  stream = CenterStream(args.port, log=log, rotate=args.rotate, peers=peers).start()
   started = time.monotonic()
   last_seq = -1
   try:
