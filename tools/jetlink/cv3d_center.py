@@ -138,6 +138,8 @@ class CenterStream:
     self._decoder = _Decoder(self.rotate)
     self._thread = threading.Thread(target=self._serve, name="cv3d-center", daemon=True)
     self._thread.start()
+    self._udp_thread = threading.Thread(target=self._discover_and_connect, name="cv3d-udp", daemon=True)
+    self._udp_thread.start()
     return self
 
   def close(self):
@@ -237,6 +239,61 @@ class CenterStream:
       self.decoded += 1
       with self._lock:
         self._frame = Frame(rgb, width, height, self._sequence, time.monotonic(), fps or 10)
+
+  def _discover_and_connect(self):
+    import selectors
+    sel = selectors.DefaultSelector()
+    socks = []
+    for p in (7790, 7791, 7792, 7795):
+      u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+      u.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+      try:
+        u.bind(("", p))
+        u.setblocking(False)
+        sel.register(u, selectors.EVENT_READ)
+        socks.append(u)
+      except OSError:
+        u.close()
+    self.log(f"cv3d: udp discovery listening on {[s.getsockname()[1] for s in socks]}")
+    try:
+      while not self._stop.is_set():
+        for key, _ in sel.select(timeout=.5):
+          try:
+            data, addr = key.fileobj.recvfrom(512)
+          except OSError:
+            continue
+          msg = data.decode("utf-8", "replace").strip()
+          if not msg.startswith("CV3D-SENDER"):
+            continue
+          parts = msg.split()
+          port = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else self.port
+          if self.connected or self._client is not None:
+            continue
+          self.peer = f"{addr[0]}:{port}"
+          self.log(f"cv3d: udp beacon {msg!r} from {addr[0]} -> connecting {self.peer}")
+          try:
+            client = socket.create_connection((addr[0], port), timeout=3.)
+            client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self._session(client)
+          except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            self.log(f"cv3d: udp connect ended ({self.last_error})")
+          finally:
+            self.connected = False
+            if self._client is not None:
+              try:
+                self._client.close()
+              except OSError:
+                pass
+              self._client = None
+    finally:
+      for s in socks:
+        try:
+          sel.unregister(s)
+        except Exception:
+          pass
+        s.close()
+      sel.close()
 
 
 # ---- raylib 쪽 (HUD 렌더러에서 호출)
