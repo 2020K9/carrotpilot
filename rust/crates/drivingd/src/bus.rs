@@ -23,6 +23,8 @@ pub const TOPICS: &[&str] = &[
     "radarState",
     "livePose",
     "carrotNavi",
+    // xiaogeVision (Carrot recognizer): the stop line for the turn desire.
+    "customReservedRawData0",
 ];
 pub const OUTPUTS: &[&str] = &[
     "modelV2",
@@ -123,6 +125,74 @@ impl<'a> Inputs<'a> {
     }
 }
 
+/// The road camera's height above the road (openpilot's model assumption).
+const CAMERA_HEIGHT_M: f64 = 1.22;
+/// A stop line older than this (recognition to now) is not used.
+const STOP_LINE_MAX_AGE_S: f64 = 0.4;
+/// Beyond this the row-to-distance error grows past a lane's length.
+const STOP_LINE_MAX_M: f64 = 60.0;
+
+/// `[roll, pitch, yaw]` to the device-from-calibration rotation (as
+/// calibrationd's `orientation::rotation`).
+fn rotation([roll, pitch, yaw]: [f64; 3]) -> [[f64; 3]; 3] {
+    let (sx, cx) = roll.sin_cos();
+    let (sy, cy) = pitch.sin_cos();
+    let (sz, cz) = yaw.sin_cos();
+    [
+        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+        [-sy, cy * sx, cy * cx],
+    ]
+}
+
+/// Metres ahead of the camera of a road point seen on full-frame `row`, from
+/// the calibrated camera pose (same projection as the lead-brake observer:
+/// forward = R0.p, down = R2.p, row = cy + f down/forward, p = [d, 0, h]).
+pub fn ground_distance(row: f64, width: u32, height: u32, rpy: [f64; 3]) -> Option<f64> {
+    let focal = match width {
+        1928 => 2648.0,
+        1344 => 1141.5,
+        _ => return None,
+    };
+    let k = (row - f64::from(height) / 2.0) / focal;
+    let r = rotation(rpy);
+    let denominator = k * r[0][0] - r[2][0];
+    if denominator <= 1e-6 {
+        return None; // at or above the horizon
+    }
+    let distance = CAMERA_HEIGHT_M * (r[2][2] - k * r[0][2]) / denominator;
+    (distance.is_finite() && distance > 0.0 && distance <= STOP_LINE_MAX_M).then_some(distance)
+}
+
+/// The recognizer's stop line ahead in metres, moved on by the distance driven
+/// since that frame; `None` without a fresh one.
+pub fn stop_line(state: &State, rpy: Option<[f64; 3]>, v_ego: f64, now: f64) -> Option<f64> {
+    let rpy = rpy?;
+    let topic = state.topic("customReservedRawData0").ok()?;
+    if !topic.seen {
+        return None;
+    }
+    let since_receive = now - topic.receive_time;
+    let event::CustomReservedRawData0(bytes) = topic.event().ok()?.which().ok()? else {
+        return None;
+    };
+    let json: serde_json::Value = serde_json::from_slice(bytes.ok()?).ok()?;
+    let recog = json.get("recog")?;
+    if !recog.get("stopLine")?.as_bool()? {
+        return None;
+    }
+    let row = recog.get("stopLineRow")?.as_f64()?;
+    let width = u32::try_from(recog.get("frameWidth")?.as_u64()?).ok()?;
+    let height = u32::try_from(recog.get("frameHeight")?.as_u64()?).ok()?;
+    let received = recog.get("receivedMonoTimeNanos")?.as_u64()?;
+    let age = topic.log_mono_time.checked_sub(received)? as f64 * 1e-9 + since_receive.max(0.0);
+    if !(0.0..=STOP_LINE_MAX_AGE_S).contains(&age) || row < 0.0 {
+        return None;
+    }
+    let distance = ground_distance(row, width, height, rpy)?;
+    Some((distance - v_ego.max(0.0) * age).max(0.0))
+}
+
 /// TMAP lane guidance (carrotNavi.laneCurrent) for the desire helper.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NavLane {
@@ -156,4 +226,27 @@ pub fn nav_lane(state: &State) -> Result<Option<NavLane>, Error> {
             .collect(),
         distance: f64::from(lane.get_distance_m()),
     }))
+}
+
+#[cfg(test)]
+mod stop_line_tests {
+    use super::ground_distance;
+
+    #[test]
+    fn a_road_row_becomes_metres_ahead() {
+        // level camera, 1928x1208 (f 2648, cy 604): 20 m is 161.5 rows down
+        let row = 604.0 + 2648.0 * 1.22 / 20.0;
+        let d = ground_distance(row, 1928, 1208, [0.0; 3]).unwrap();
+        assert!((d - 20.0).abs() < 1e-6, "{d}");
+        // 1344x760 (f 1141.5, cy 380)
+        let row = 380.0 + 1141.5 * 1.22 / 10.0;
+        assert!((ground_distance(row, 1344, 760, [0.0; 3]).unwrap() - 10.0).abs() < 1e-6);
+        // the calibrated pitch moves the horizon: the same row is another distance
+        let row = 604.0 + 2648.0 * 1.22 / 20.0;
+        let pitched = ground_distance(row, 1928, 1208, [0.0, 0.02, 0.0]).unwrap();
+        assert!((pitched - 20.0).abs() > 2.0, "{pitched}");
+        // at or above the horizon, or an unknown camera: none
+        assert!(ground_distance(604.0, 1928, 1208, [0.0; 3]).is_none());
+        assert!(ground_distance(900.0, 1920, 1080, [0.0; 3]).is_none());
+    }
 }
