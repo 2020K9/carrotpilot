@@ -87,6 +87,7 @@ impl Decoded {
             ])?,
             navigation_seen: views.0.topic("carrotMan")?.seen,
             tesla: tesla_car(views.car()?)?,
+            noo: noo_car(views)?,
             long_active_checks: views.control()?.get_long_active()
                 && views.0.all_checks(&[
                     "carState",
@@ -138,4 +139,24 @@ fn tesla_car(
         },
         status: traffic.get_status()?.to_str()?.to_owned(),
     })
+}
+
+/// The NOO model's stop-line sample (`nooAux`, drivingd `noo_aux.rs`): its light
+/// and filtered stop line, with this carState's checks.
+fn noo_car(views: &Views<'_>) -> Result<Option<crate::tesla_traffic_stop::Car>, Error> {
+    let topic = views.0.topic("nooAux")?;
+    if !topic.seen {
+        return Ok(None);
+    }
+    let openpilot_cereal::log_capnp::event::NooAux(aux) = topic.event()?.which()? else {
+        return Ok(None);
+    };
+    let aux = aux?;
+    let mut car = tesla_car(views.car()?)?;
+    car.valid = topic.valid && topic.alive;
+    car.sample = aux.get_sample_boot_time();
+    car.stop_line_distance = f64::from(aux.get_stop_line_distance());
+    car.light = aux.get_light();
+    car.status = String::new();
+    Ok(Some(car))
 }

@@ -108,6 +108,8 @@ _services: dict[str, tuple] = {
   "carrotNavi": (True, 2.),
   "carrotNaviMedia": (False, 20., None, QueueSize.BIG),
   "nooInput": (True, 5.),
+  "nooAux": (True, 20.),
+  "nooStop": (True, 20.),
 
   # debug
   "uiDebug": (True, 0., 1),

@@ -117,6 +117,9 @@ impl Planner {
             },
         )?;
         output.send("longitudinalPlan", &bytes)?;
+        if let Some(bytes) = publication::noo_stop(&self.longitudinal, clock.message_time()?)? {
+            output.send("nooStop", &bytes)?;
+        }
         Ok((clock.monotonic() - started) * 1000.)
     }
 }

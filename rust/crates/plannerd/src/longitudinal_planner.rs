@@ -37,6 +37,9 @@ pub struct Input<'a> {
     pub navigation_seen: bool,
     /// carState fields and `teslaTrafficControl` for the stop-line constraint.
     pub tesla: crate::tesla_traffic_stop::Car,
+    /// The same stop-line sample from the NOO model (`nooAux`, drivingd
+    /// `noo_aux.rs`) with this carState, when drivingd publishes one.
+    pub noo: Option<crate::tesla_traffic_stop::Car>,
     /// `carControl.longActive` and all checks of carState, carControl,
     /// selfdriveState, controlsState and modelV2.
     pub long_active_checks: bool,
@@ -75,7 +78,15 @@ pub struct LongitudinalPlanner {
     since_standstill: f64,
     signal_constraints: crate::signal::longitudinal::Constraints,
     tesla_stop: Option<crate::tesla_traffic_stop::TeslaTrafficStop>,
-    pub tesla_decision: Option<crate::tesla_traffic_stop::Decision>,
+    /// The stop-line decision the MPC and the stop hold follow: Tesla CAN, or
+    /// the NOO model on other cars with NooSignalStop 1.
+    pub stop_line_decision: Option<crate::tesla_traffic_stop::Decision>,
+    noo_stop: crate::tesla_traffic_stop::TeslaTrafficStop,
+    /// The NOO sample and decision of this cycle (`nooStop`), `None` when off.
+    pub noo: Option<(
+        crate::tesla_traffic_stop::Car,
+        crate::tesla_traffic_stop::Decision,
+    )>,
     tesla_blended: bool,
 }
 
@@ -92,7 +103,9 @@ impl LongitudinalPlanner {
             .then(crate::tesla_traffic_stop::TeslaTrafficStop::default);
         Ok(Self {
             tesla_stop,
-            tesla_decision: None,
+            stop_line_decision: None,
+            noo_stop: Default::default(),
+            noo: None,
             tesla_blended: false,
             vehicle,
             mpc: LongitudinalMpc::load(directory, crate::types::PlannerMode::Acc, dt)?,

@@ -16,7 +16,12 @@ pub struct DrivingPrediction {
     pub desire_state: [f32; 8],
     pub desire_prediction: [f32; 32],
     pub direct_action: Option<[f32; 2]>,
+    /// NOO auxiliary head (`noo_aux` slice, 17 raw values) when the model has one.
+    pub noo_aux: Option<[f32; NOO_AUX_LEN]>,
 }
+
+/// Width of the `noo_aux` output slice (training PC `noo/train_noo_aux.py` OUTS).
+pub const NOO_AUX_LEN: usize = 17;
 
 /// Lateral acceleration and acceleration, the first two action values.
 /// Cheddar returns four; carrot's modeld reads `action[0,0]` and `action[0,1]`.
@@ -56,6 +61,11 @@ impl DrivingPrediction {
             desire_prediction,
             direct_action: if raw.has("action") {
                 Some(direct_action(raw.get("action")?)?)
+            } else {
+                None
+            },
+            noo_aux: if raw.has("noo_aux") {
+                Some(raw.array::<NOO_AUX_LEN>("noo_aux")?)
             } else {
                 None
             },
@@ -148,6 +158,22 @@ mod cheddar_tests {
         let prediction = DrivingPrediction::parse(&raw).unwrap();
         assert_eq!(prediction.direct_action, Some([0.25, -0.5]));
         assert_eq!(prediction.plan[1][0], 3.0);
+        assert_eq!(prediction.noo_aux, None);
+    }
+
+    #[test]
+    fn a_noo_aux_slice_after_the_outputs_is_read_raw() {
+        let mut slices = cheddar_slices();
+        slices.insert("noo_aux".to_owned(), [2580, 2597]);
+        let mut values = vec![0.0_f32; 2597];
+        values[2580] = 2.5;
+        values[2596] = -1.0;
+        let prediction =
+            DrivingPrediction::parse(&RawOutputs::new(&values, &slices).unwrap()).unwrap();
+        let aux = prediction.noo_aux.unwrap();
+        assert_eq!((aux[0], aux[16]), (2.5, -1.0));
+        slices.insert("noo_aux".to_owned(), [2580, 2590]);
+        assert!(DrivingPrediction::parse(&RawOutputs::new(&values, &slices).unwrap()).is_err());
     }
 
     #[test]

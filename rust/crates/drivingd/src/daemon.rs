@@ -4,7 +4,7 @@ use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
     diagnostics::{thread_cpu, FrameTiming},
-    indicator, jetlink, noo, parameters,
+    indicator, jetlink, noo, noo_aux, parameters,
     publication::{Output, Publication, Sources},
     state::State,
     usb_selection, Error,
@@ -204,6 +204,7 @@ pub fn run(
         openpilot_jetlink::status::MODEL_STATUS,
     ));
     let mut frame_count = 0u64;
+    let mut noo_aux_filter = noo_aux::Filter::default();
     // Set while frames are answered by the peer model only.
     let mut internal_stale = false;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
@@ -325,6 +326,9 @@ pub fn run(
         let noo_inputs = (noo_log || navigation_input.mode() == 2)
             .then(|| noo::read(&subscribers.state, rpy, v_ego, noo_now));
         let noo_vector = noo_inputs.as_ref().map(noo::vector);
+        if let Some(inputs) = noo_inputs.as_ref() {
+            noo_aux_filter.set_turn(noo_aux::turn(inputs), noo_now);
+        }
         let navigation = navigation_input
             .update(
                 usb_navigation.is_some() || external.navigation_model(),
@@ -457,6 +461,20 @@ pub fn run(
         let inference_cpu_ms = (thread_cpu() - inference_cpu_start) * 1000.0;
         let published = prediction.is_some();
         if let Some(prediction) = prediction {
+            if let Some(aux) = prediction.noo_aux.as_ref() {
+                let aux_now = process::monotonic();
+                let out = noo_aux_filter.update(aux, f64::from(sources.car.get_v_ego()), aux_now);
+                publishers.send(
+                    "nooAux",
+                    &noo_aux::message(
+                        aux,
+                        &out,
+                        frame.metadata.frame_id,
+                        (aux_now * 1e9) as u64,
+                        noo_aux::boot_ns(),
+                    )?,
+                )?;
+            }
             let config = if (publication.desire.frame + 1).is_multiple_of(100) {
                 Some(parameters::desire_config(&params)?)
             } else {

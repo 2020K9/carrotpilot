@@ -41,7 +41,7 @@ impl LongitudinalPlanner {
         } else {
             &input.carrot.radar.lead_one
         };
-        let tesla_active = self.tesla_decision.as_ref().is_some_and(|d| d.active);
+        let tesla_active = self.stop_line_decision.as_ref().is_some_and(|d| d.active);
         let preview_enabled = self.mpc.mode == PlannerMode::Acc
             && !reset
             && !car.gas_pressed

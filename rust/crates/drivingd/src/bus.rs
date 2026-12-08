@@ -30,6 +30,8 @@ pub const OUTPUTS: &[&str] = &[
     "cameraOdometry",
     // NOO input v0 (`crate::noo`), 5 Hz while navigation or the recognizer is alive.
     "nooInput",
+    // NOO auxiliary head (`crate::noo_aux`), every frame of a model with `noo_aux`.
+    "nooAux",
 ];
 
 pub struct Inputs<'a> {

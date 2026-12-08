@@ -82,10 +82,31 @@ impl LongitudinalPlanner {
             if decision.active {
                 self.mpc.mode = PlannerMode::Acc;
             }
-            self.tesla_decision = Some(decision);
+            self.stop_line_decision = Some(decision);
+        } else if parameters.integer("NooSignalStop")? == 1 && input.noo.is_some() {
+            // Non-Tesla cars: the NOO model's light and stop line drive the same
+            // stop-line constraint (NooSignalStop, default 1).
+            let car = input.noo.clone().unwrap_or_default();
+            let decision = self.noo_stop.update(
+                &car,
+                input.boot_ns,
+                input.enabled,
+                !reset && input.long_active_checks,
+            );
+            self.tesla_blended = self.mpc.mode == PlannerMode::Blended && decision.active;
+            if decision.active {
+                self.mpc.mode = PlannerMode::Acc;
+            }
+            self.stop_line_decision = Some(decision.clone());
+            self.noo = Some((car, decision));
+        } else {
+            self.noo_stop = Default::default();
+            self.noo = None;
+            self.stop_line_decision = None;
+            self.tesla_blended = false;
         }
         let tesla_stop_distance = self
-            .tesla_decision
+            .stop_line_decision
             .as_ref()
             .filter(|d| d.active)
             .map(|d| maximum(0., d.distance - crate::tesla_traffic_stop::STOP_BUFFER));
@@ -204,7 +225,7 @@ impl LongitudinalPlanner {
             },
             mono_clock,
         );
-        if let Some(decision) = self.tesla_decision.clone().filter(|d| d.active) {
+        if let Some(decision) = self.stop_line_decision.clone().filter(|d| d.active) {
             self.coasting_target = 0.;
             self.coasting.reset();
             if decision.hold {

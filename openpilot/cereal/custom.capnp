@@ -254,10 +254,46 @@ struct NooInput @0xda96579883444c35 {
 	recogPresent @4 :Bool;
 }
 
-struct CustomReserved4 @0x80ae746ee2596b11 {
+# NOO auxiliary outputs (drivingd `noo_aux.rs`) from a model with the
+# `noo_aux` output slice: the 17 raw values, the light and a stop line
+# distance dead-reckoned between sightings, every model frame.
+struct NooAux @0x80ae746ee2596b11 {
+	version @0 :UInt8;
+	frameId @1 :UInt32;
+	raw @2 :List(Float32);
+	# CLOCK_BOOTTIME ns, the clock of the stop-line constraint.
+	sampleBootTime @3 :UInt64;
+	# 0 none, 1 red, 2 green, 3 yellow, after route turn rules.
+	light @4 :UInt8;
+	modelLight @5 :UInt8;
+	lightProb @6 :Float32;
+	redProb @7 :Float32;
+	greenProb @8 :Float32;
+	yellowProb @9 :Float32;
+	leftArrowProb @10 :Float32;
+	stopLineProb @11 :Float32;
+	stopLineModel @12 :Float32;
+	# Filtered stop line distance (m), NaN when none.
+	stopLineDistance @13 :Float32;
+	stopLineAge @14 :Float32;
+	crosswalkProb @15 :Float32;
+	crosswalkDistance @16 :Float32;
+	turn @17 :Int8;
 }
 
-struct CustomReserved5 @0xa5cd762cd951a455 {
+# plannerd stop-line decision from `nooAux` (NooSignalStop 1).
+struct NooStop @0xa5cd762cd951a455 {
+	enabled @0 :Bool;
+	active @1 :Bool;
+	hold @2 :Bool;
+	warn @3 :Bool;
+	fault @4 :Bool;
+	distance @5 :Float32;
+	requiredDecel @6 :Float32;
+	reason @7 :Text;
+	light @8 :UInt8;
+	stopLineDistance @9 :Float32;
+	vEgo @10 :Float32;
 }
 
 struct CustomReserved6 @0xf98d843bfd7004a3 {
