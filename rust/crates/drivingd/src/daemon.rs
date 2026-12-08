@@ -4,7 +4,7 @@ use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
     diagnostics::{thread_cpu, FrameTiming},
-    indicator, jetlink, parameters,
+    indicator, jetlink, noo, parameters,
     publication::{Output, Publication, Sources},
     state::State,
     usb_selection, Error,
@@ -312,12 +312,45 @@ pub fn run(
             [1.0, 0.0]
         };
         let usb_navigation = runtime.usb_navigation_model();
+        // NOO input v0: built at 5 Hz for the log, every frame for NavModelCommand 2.
+        let v_ego = f64::from(sources.car.get_v_ego());
+        let noo_now = process::monotonic();
+        let rpy = sources
+            .calibration
+            .get_rpy_calib()
+            .ok()
+            .filter(|rpy| rpy.len() == 3)
+            .map(|rpy| [rpy.get(0), rpy.get(1), rpy.get(2)].map(f64::from));
+        let noo_log = frame_count.is_multiple_of(4);
+        let noo_inputs = (noo_log || navigation_input.mode() == 2)
+            .then(|| noo::read(&subscribers.state, rpy, v_ego, noo_now));
+        let noo_vector = noo_inputs.as_ref().map(noo::vector);
         let navigation = navigation_input
             .update(
                 usb_navigation.is_some() || external.navigation_model(),
-                f64::from(sources.car.get_v_ego()),
+                v_ego,
+                || {
+                    noo_vector.unwrap_or_else(|| {
+                        noo::vector(&noo::read(&subscribers.state, rpy, v_ego, noo_now))
+                    })
+                },
             )
             .unwrap_or([0.; openpilot_modeld::navigation::NAVIGATION_LEN]);
+        if let (true, Some(inputs), Some(vector)) =
+            (noo_log, noo_inputs.as_ref(), noo_vector.as_ref())
+        {
+            if inputs.navi.is_some() || inputs.recog.is_some() {
+                publishers.send(
+                    "nooInput",
+                    &noo::message(
+                        vector,
+                        inputs,
+                        (noo_now * 1e9) as u64,
+                        navigation_input.mode(),
+                    )?,
+                )?;
+            }
+        }
         if let Some(model) = usb_navigation {
             model.set_navigation(&navigation)?;
         }

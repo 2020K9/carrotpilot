@@ -24,7 +24,13 @@ pub const TOPICS: &[&str] = &[
     "livePose",
     "carrotNavi",
 ];
-pub const OUTPUTS: &[&str] = &["modelV2", "drivingModelData", "cameraOdometry"];
+pub const OUTPUTS: &[&str] = &[
+    "modelV2",
+    "drivingModelData",
+    "cameraOdometry",
+    // NOO input v0 (`crate::noo`), 5 Hz while navigation or the recognizer is alive.
+    "nooInput",
+];
 
 pub struct Inputs<'a> {
     pub device: device_state::Reader<'a>,

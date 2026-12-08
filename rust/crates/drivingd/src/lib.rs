@@ -7,6 +7,7 @@ pub mod indicator;
 pub mod internal_model;
 pub mod jetlink;
 pub mod navigation;
+pub mod noo;
 pub mod parameters;
 pub mod publication;
 pub mod recovery;

@@ -243,7 +243,15 @@ struct CarrotNaviMedia @0xf35cc4560bbf6ec2 {
 	payload @14 :Data;
 }
 
-struct CustomReserved3 @0xda96579883444c35 {
+# NOO input v0 (drivingd `noo.rs`): the 47 navigation floats a NOO model gets
+# with NavModelCommand 2, logged at 5 Hz while navigation or the recognizer is
+# alive so the device vector can be checked against the offline builder.
+struct NooInput @0xda96579883444c35 {
+	version @0 :UInt8;
+	navModelCommand @1 :Int8;
+	vector @2 :List(Float32);
+	naviPresent @3 :Bool;
+	recogPresent @4 :Bool;
 }
 
 struct CustomReserved4 @0x80ae746ee2596b11 {

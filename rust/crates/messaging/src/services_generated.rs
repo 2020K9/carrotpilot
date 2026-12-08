@@ -600,6 +600,14 @@ pub const SERVICES: &[Service] = &[
         frequency_range: None,
     },
     Service {
+        name: "nooInput",
+        should_log: true,
+        frequency: 5.0,
+        decimation: None,
+        queue_size: 256000,
+        frequency_range: None,
+    },
+    Service {
         name: "uiDebug",
         should_log: true,
         frequency: 0.0,
