@@ -5,12 +5,15 @@
 //! the Jetson renderer's `RemoteSubMaster` decodes; params travel raw.
 use super::{camera::Camera, nav_map::NavPreviewPublisher, scheduling::DisplayScheduler, Shared};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use capnp::message::ReaderOptions;
+use openpilot_cereal::log_capnp::event;
 use openpilot_messaging::state::{Options, State};
 use openpilot_msgq::{MultiSubscriber, Subscription};
 use serde_json::{json, Map, Value};
 use std::{
+    io::Cursor,
     net::{IpAddr, UdpSocket},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
@@ -43,7 +46,7 @@ pub const SERVICES: [&str; 26] = [
     "carrotNavi",
     "wideRoadCameraState",
 ];
-pub const PARAMS: [&str; 23] = [
+pub const PARAMS: [&str; 39] = [
     "ClusterHud",
     "ClusterHudDebug",
     "ClusterHudBrightness",
@@ -67,6 +70,27 @@ pub const PARAMS: [&str; 23] = [
     "SteerActuatorDelay",
     "LateralAccelerationFactor",
     "UsbGpuActive",
+    // The K9 HUD (대감님 HUD) reads these on the vehicle; without them a Jetson
+    // panel falls back to defaults (K9 D cards/Navdy/season switches, the five
+    // lat lines above the TPMS car).
+    "ClusterHudK9Style",
+    "K9HudNavdy",
+    "K9MeterSeason",
+    "CustomSR",
+    "SteerRatioRate",
+    "LateralTorqueCustom",
+    "LateralTorqueAccelFactor",
+    "LateralTorqueFriction",
+    "LiveDelay",
+    "LiveTorqueParameters",
+    "LiveParameters",
+    "LiveParametersV2",
+    "UsbGpuLoading",
+    // 11/24 18:29: the comma repository/branch/commit, shown small at the HUD
+    // bottom-left (hud_health `repo_lines`: C4 line owner/commit, remote check).
+    "GitRemote",
+    "GitBranch",
+    "GitCommit",
 ];
 /// Bounded display allocation on both ends.
 pub const MAX_SNAPSHOT: usize = 96 * 1024;
@@ -142,6 +166,135 @@ fn socket_address() -> Option<String> {
     valid_address(&socket.local_addr().ok()?.ip().to_string())
 }
 
+/// `hud_protocol.PARAM_LIMITS` (base64 bytes). Only the capnp Params this build
+/// rebuilds from a field list are capped here: CarParams and CalibrationParams
+/// travel whole as before, so no ceiling of the receiver may silently empty a
+/// panel that had a value.
+fn param_limit(key: &str) -> Option<usize> {
+    match key {
+        "LiveDelay" | "LiveTorqueParameters" | "LiveParametersV2" => Some(256),
+        _ => None,
+    }
+}
+
+/// `hud_protocol.display_param`: a Param as the HUD reads it. capnp Params keep
+/// only the fields the K9 HUD names (LiveTorqueParameters' cached point cloud
+/// alone can reach 512 KB), and carrot's LiveParameters JSON keeps steerRatio.
+fn display_param(key: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
+    match key {
+        "LiveParameters" => live_parameters_json(&bytes),
+        // The service identity inside the event decides; a Param holding another
+        // service is left out, as the receiver would reject it anyway.
+        "LiveDelay" | "LiveParametersV2" | "LiveTorqueParameters" => capnp_fields(&bytes),
+        _ => Some(bytes),
+    }
+}
+
+fn live_parameters_json(bytes: &[u8]) -> Option<Vec<u8>> {
+    // Unparsable JSON leaves the HUD nothing to read, so nothing is sent.
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    let mut kept = Map::new();
+    if let Some(ratio) = value.get("steerRatio") {
+        kept.insert("steerRatio".into(), ratio.clone());
+    }
+    serde_json::to_vec(&Value::Object(kept)).ok()
+}
+
+/// One cereal event carrying only the fields `hud_protocol.PARAM_FIELDS` lists
+/// for these Params; logMonoTime and valid travel with it as on a topic.
+fn capnp_fields(bytes: &[u8]) -> Option<Vec<u8>> {
+    let message = capnp::serialize::read_message(Cursor::new(bytes), ReaderOptions::new()).ok()?;
+    let source = message.get_root::<event::Reader<'_>>().ok()?;
+    let mut out = capnp::message::Builder::new_default();
+    let mut target = out.init_root::<event::Builder<'_>>();
+    target.set_log_mono_time(source.get_log_mono_time());
+    target.set_valid(source.get_valid());
+    match source.which().ok()? {
+        event::LiveDelay(value) => {
+            let value = value.ok()?;
+            let mut delay = target.init_live_delay();
+            delay.set_lateral_delay(value.get_lateral_delay());
+            delay.set_lateral_delay_estimate(value.get_lateral_delay_estimate());
+            delay.set_cal_perc(value.get_cal_perc());
+            if let Ok(status) = value.get_status() {
+                delay.set_status(status);
+            }
+        }
+        event::LiveParameters(value) => {
+            let value = value.ok()?;
+            let mut parameters = target.init_live_parameters();
+            parameters.set_valid(value.get_valid());
+            parameters.set_angle_offset_deg(value.get_angle_offset_deg());
+            parameters.set_stiffness_factor(value.get_stiffness_factor());
+            parameters.set_steer_ratio(value.get_steer_ratio());
+            parameters.set_sensor_valid(value.get_sensor_valid());
+            parameters.set_posenet_valid(value.get_posenet_valid());
+            parameters.set_roll(value.get_roll());
+        }
+        event::LiveTorqueParameters(value) => {
+            let value = value.ok()?;
+            let mut torque = target.init_live_torque_parameters();
+            torque.set_version(value.get_version());
+            torque.set_live_valid(value.get_live_valid());
+            torque.set_lat_accel_factor_raw(value.get_lat_accel_factor_raw());
+            torque.set_friction_coefficient_raw(value.get_friction_coefficient_raw());
+            torque.set_lat_accel_factor_filtered(value.get_lat_accel_factor_filtered());
+            torque.set_friction_coefficient_filtered(value.get_friction_coefficient_filtered());
+            torque.set_cal_perc(value.get_cal_perc());
+        }
+        _ => return None,
+    }
+    Some(capnp::serialize::write_message_to_words(&out))
+}
+
+/// `hud_protocol.comma_source`: where this comma runs from and the big model it
+/// selected this boot, for the Jetson HUD bottom-left C line; null when it
+/// cannot be read (the HUD shows '?', never a guess).
+fn comma_source() -> Value {
+    let repository = std::env::var_os("OPENPILOT_BASEDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/data/openpilot"));
+    let model = selected_model_name(&repository).map_or(Value::Null, Value::String);
+    json!({"path": repository.to_string_lossy(), "model": model})
+}
+
+/// `common/big_model_catalog.selected()`: the catalog name of the model frozen
+/// for this boot, or of the branch default when nothing was frozen.
+fn selected_model_name(repository: &Path) -> Option<String> {
+    let storage = std::env::var_os("CARROT_BIG_MODEL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if Path::new("/TICI").is_file() {
+                PathBuf::from("/data/media/0/carrot/models")
+            } else {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_default()
+                    .join(".comma/models")
+            }
+        });
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+    let boot = boot.trim();
+    let frozen = crate::status::read_json(&storage.join("boot-selection.json"));
+    let key = frozen["selected"]
+        .as_str()
+        .filter(|_| frozen["boot"].as_str() == Some(boot))
+        .unwrap_or("n16");
+    let catalog = crate::status::read_json(
+        &repository.join("openpilot/selfdrive/modeld/model_catalog/catalog.json"),
+    );
+    catalog[key]["name"].as_str().map(str::to_owned)
+}
+
+/// `jetlink_demand.jetlink_map_demand`: the peer runs a navigation (NOO) model,
+/// active and reported within 2.5 s. The 12/02 NOO badge on the external HUD.
+fn nav_model_active(model: &Value, now: f64) -> bool {
+    let updated = model["updated"].as_f64().unwrap_or(f64::NAN);
+    model["active"].as_bool() == Some(true)
+        && model["nav_model"].as_bool() == Some(true)
+        && (0. ..2.5).contains(&(now - updated))
+}
+
 fn integer(bytes: Option<Vec<u8>>) -> i64 {
     bytes
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -158,6 +311,9 @@ struct Builder {
     settings: Map<String, Value>,
     next_params: f64,
     release: Option<Value>,
+    comma_source: Value,
+    jetlink_nav_model_active: bool,
+    jetlink_roundtrip_ms: Option<f64>,
     network: Option<String>,
     next_network: f64,
     label: String,
@@ -194,6 +350,9 @@ impl Builder {
             settings: Map::new(),
             next_params: 0.,
             release: serde_json::from_slice(include_bytes!("../../data/host_release.json")).ok(),
+            comma_source: comma_source(),
+            jetlink_nav_model_active: false,
+            jetlink_roundtrip_ms: None,
             network: None,
             next_network: 0.,
             label: String::new(),
@@ -247,7 +406,11 @@ impl Builder {
             self.settings = PARAMS
                 .iter()
                 .filter_map(|key| {
-                    Some(((*key).to_owned(), json!(STANDARD.encode(self.param(key)?))))
+                    let value = STANDARD.encode(display_param(key, self.param(key)?)?);
+                    if param_limit(key).is_some_and(|limit| value.len() > limit) {
+                        return None;
+                    }
+                    Some(((*key).to_owned(), json!(value)))
                 })
                 .collect();
             self.next_params = now + 1.;
@@ -266,6 +429,12 @@ impl Builder {
             self.label = crate::status::badge(&saved, &link, &model, now)
                 .filter(|badge| badge.style == "active")
                 .map_or_else(String::new, |badge| badge.text);
+            // 12/02: the external HUD's NOO badge and the K9HudNavdy 2 round trip
+            // line read the peer model's own status, never a guess.
+            self.jetlink_nav_model_active = nav_model_active(&model, now);
+            self.jetlink_roundtrip_ms = (model["active"].as_bool() == Some(true))
+                .then(|| model["roundtrip_ms"].as_f64())
+                .flatten();
             self.next_label = now + 1.;
         }
         let (mut received, mut mono, mut valid, mut alive) =
@@ -297,6 +466,15 @@ impl Builder {
             "signal_display".into(),
             super::signal::signal_packet(now, self.params.as_ref()),
         );
+        record.insert(
+            "jetlink_nav_model_active".into(),
+            json!(self.jetlink_nav_model_active),
+        );
+        record.insert(
+            "jetlink_roundtrip_ms".into(),
+            json!(self.jetlink_roundtrip_ms),
+        );
+        record.insert("comma_source".into(), self.comma_source.clone());
         let indicator = std::fs::read(INDICATOR_DISPLAY)
             .ok()
             .filter(|raw| raw.len() <= 1024)
@@ -410,5 +588,64 @@ mod tests {
         assert_eq!(valid_address("127.0.0.1"), None);
         assert_eq!(valid_address("169.254.1.1"), None);
         assert_eq!(valid_address("fe80::1%wlan0"), None);
+    }
+
+    #[test]
+    fn the_noo_badge_needs_an_active_navigation_model_report() {
+        let now = 100.;
+        assert!(nav_model_active(
+            &json!({"active":true,"nav_model":true,"updated":99.5}),
+            now
+        ));
+        // A report older than 2.5 s is not a running model.
+        assert!(!nav_model_active(
+            &json!({"active":true,"nav_model":true,"updated":97.}),
+            now
+        ));
+        assert!(!nav_model_active(
+            &json!({"active":true,"updated":99.5}),
+            now
+        ));
+        assert!(!nav_model_active(
+            &json!({"active":false,"nav_model":true,"updated":99.5}),
+            now
+        ));
+        assert!(!nav_model_active(&json!({}), now));
+    }
+
+    #[test]
+    fn text_params_travel_as_they_are_and_live_parameters_keep_steer_ratio() {
+        assert_eq!(param_limit("GitBranch"), None);
+        assert_eq!(param_limit("LiveTorqueParameters"), Some(256));
+        assert_eq!(
+            display_param("GitCommit", b"0fc81760".to_vec()),
+            Some(b"0fc81760".to_vec())
+        );
+        assert_eq!(
+            display_param(
+                "LiveParameters",
+                br#"{"steerRatio":0.9,"stiffnessFactor":1.0}"#.to_vec()
+            ),
+            Some(br#"{"steerRatio":0.9}"#.to_vec())
+        );
+        assert_eq!(display_param("LiveParameters", b"not json".to_vec()), None);
+    }
+
+    #[test]
+    fn a_capnp_param_keeps_its_service_and_the_hud_fields() {
+        let mut out = capnp::message::Builder::new_default();
+        let mut target = out.init_root::<event::Builder<'_>>();
+        target.set_log_mono_time(7);
+        let mut delay = target.init_live_delay();
+        delay.set_lateral_delay(0.1);
+        delay.set_cal_perc(42.);
+        let bytes = capnp::serialize::write_message_to_words(&out);
+        let shown = capnp_fields(&bytes).expect("a liveDelay event is rebuilt");
+        let message =
+            capnp::serialize::read_message(Cursor::new(&shown[..]), ReaderOptions::new()).unwrap();
+        let reader = message.get_root::<event::Reader<'_>>().unwrap();
+        assert!(matches!(reader.which().unwrap(), event::LiveDelay(_)));
+        // Anything that is not one of these events is left out, never guessed.
+        assert!(capnp_fields(b"not a cereal event").is_none());
     }
 }

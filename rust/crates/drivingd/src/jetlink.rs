@@ -87,14 +87,24 @@ impl ModelStatusWriter {
         }
     }
     pub fn update(&mut self, status: &Status, detail: &str, now: f64) -> Result<(), Error> {
-        self.update_selected(status, detail, now, openpilot_jetlink::contract::SHA256)
+        self.update_selected(
+            status,
+            detail,
+            now,
+            openpilot_jetlink::contract::SHA256,
+            false,
+            None,
+        )
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn update_selected(
         &mut self,
         status: &Status,
         detail: &str,
         now: f64,
         sha256: &str,
+        nav_model: bool,
+        roundtrip_ms: Option<f64>,
     ) -> Result<(), Error> {
         let active = status.decision.source == Source::Jetlink;
         let error = if active {
@@ -113,6 +123,10 @@ impl ModelStatusWriter {
             "ready":matches!(status.decision.phase,Phase::Ready|Phase::Active),"sha256":sha256,
             "model":openpilot_jetlink::status::model_name(sha256),
                 "frame_id":status.frame,"validated":status.validated,
+                // The external HUD's NOO badge and its K9HudNavdy 2 round trip line:
+                // the connected graph takes navigation inputs, and how long the last
+                // peer frame took (jetlink_demand.jetlink_map_demand).
+                "nav_model":nav_model,"roundtrip_ms":roundtrip_ms,
             }),
         )?;
         self.previous = Some(current);

@@ -417,6 +417,8 @@ pub fn run(
             &external.detail,
             openpilot_jetlink::now_ns() as f64 / 1e9,
             external.selected_sha(),
+            external.navigation_model(),
+            external.frame_stages_ms().map(|stages: [f64; 4]| stages[2]),
         )?;
         let model_execution_time = start.elapsed().as_secs_f64();
         let inference_finished = process::monotonic();
