@@ -47,7 +47,7 @@ class WikiSettingsCiCheckTest(unittest.TestCase):
       self.assertTrue((output / "summary.md").is_file())
       self.assertTrue((output / "pages.diff").is_file())
       stored = json.loads((output / "summary.json").read_text(encoding="utf-8"))
-      self.assertEqual(stored["result"]["settings"], 235)   # 2026-12-03 +6 당근 VehicleNavi 곡선·분기; 2026-11-23 +K9LatLimitUp; 2026-11-18 +K9Clamp
+      self.assertEqual(stored["result"]["settings"], 244)   # 2026-12-09 당근 vNAVI·EV4 ATC +9/은퇴 2; 2026-12-03 +6 당근 VehicleNavi 곡선·분기; 2026-11-23 +K9LatLimitUp; 2026-11-18 +K9Clamp
       self.assertEqual(stored["validationIssues"], [])
       self.assertIn("Settings-Catalog.md", (output / "pages.diff").read_text(encoding="utf-8"))
 
