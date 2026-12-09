@@ -135,6 +135,16 @@ impl NooSignalStop {
             }
         }
 
+        // The gas first: with it pressed the longitudinal control is off (12-09
+        // drive, 00000d14 segment 32: the release was dropped there and the same
+        // red was taken again once the foot came off).
+        let red_now = self.red_count > 0 && now.saturating_sub(self.last_red) <= MAX_AGE_NS;
+        if cs.gas_pressed && (self.active || red_now) {
+            self.release(0.);
+        }
+        if !engaged {
+            self.released = None;
+        }
         if !engaged
             || !control_active
             || !cs.drive
@@ -146,15 +156,13 @@ impl NooSignalStop {
             || cs.acc_faulted
             || cs.esp_disabled
         {
-            // Off: a new engagement starts clean.
+            // Off (a new engagement starts clean; a gas release is kept).
             self.active = false;
-            self.released = None;
-            return idle("inactive");
-        }
-
-        let red_now = self.red_count > 0 && now.saturating_sub(self.last_red) <= MAX_AGE_NS;
-        if cs.gas_pressed && (self.active || red_now) {
-            self.release(0.);
+            return idle(if self.released.is_some() {
+                "driver_released"
+            } else {
+                "inactive"
+            });
         }
         if let Some(left) = self.released {
             let clear = now.saturating_sub(self.last_red) >= REARM_CLEAR_NS;
@@ -370,6 +378,22 @@ mod tests {
         assert!(drive.run(6, RED, false).hold);
         let d = drive.run(200, 0, false);
         assert!(d.active && d.hold, "{d:?}");
+    }
+
+    #[test]
+    fn the_gas_release_survives_the_longitudinal_control_going_off_with_the_gas() {
+        let mut drive = Drive::new(10., 60.);
+        assert!(drive.run(6, RED, false).active);
+        // Gas: the planner's long control is off while it is pressed.
+        drive.now += FRAME;
+        drive.line -= 0.5;
+        let car = drive.car(RED, true);
+        assert_eq!(
+            drive.stop.update(&car, drive.now, true, false).reason,
+            "driver_released"
+        );
+        // Foot off, the same red ahead: still released.
+        assert_eq!(drive.run(10, RED, false).reason, "driver_released");
     }
 
     #[test]
