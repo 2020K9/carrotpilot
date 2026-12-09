@@ -37,6 +37,8 @@ pub struct Sources<'a> {
     /// TMAP lane guidance, when a navigation app sends it.
     pub lane: Option<crate::bus::NavLane>,
     pub radar: radar_state::Reader<'a>,
+    /// NOO aux head: solid or yellow line on the left, right (NooLaneLineGuard).
+    pub noo_line_block: [bool; 2],
     pub lateral_active: bool,
     pub live_lateral_delay: f64,
     /// Freshness-only observer inputs; `valid` is joined with modelV2 here.
@@ -102,7 +104,7 @@ impl Publication {
         let model_valid = event.get_valid();
         indicator.valid &= model_valid;
         indicator.assistant_valid &= model_valid;
-        let input = wire::desire_input(
+        let mut input = wire::desire_input(
             sources.car,
             data?,
             sources.navigation,
@@ -111,6 +113,7 @@ impl Publication {
             sources.lateral_active,
             indicator,
         )?;
+        input.navigation.noo_line_block = sources.noo_line_block;
         self.desire.update(&input, config, command)?;
         let event::ModelV2(data) = model.get_root::<event::Builder>()?.which()? else {
             return Err(Error::Contract("model output event"));

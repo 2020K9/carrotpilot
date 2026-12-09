@@ -328,6 +328,9 @@ pub fn run(
         let noo_vector = noo_inputs.as_ref().map(noo::vector);
         if let Some(inputs) = noo_inputs.as_ref() {
             noo_aux_filter.set_turn(noo_aux::turn(inputs), noo_now);
+            let lanes = inputs.navi.as_ref().and_then(|n| n.lanes.as_ref());
+            noo_aux_filter
+                .set_map_lanes(lanes.map_or(0, |l| l.count), lanes.map_or(0, |l| l.current));
         }
         let navigation = navigation_input
             .update(
@@ -461,9 +464,12 @@ pub fn run(
         let inference_cpu_ms = (thread_cpu() - inference_cpu_start) * 1000.0;
         let published = prediction.is_some();
         if let Some(prediction) = prediction {
+            // NooLaneLineGuard: no block on a frame without the aux head.
+            let mut noo_line_block = [false; 2];
             if let Some(aux) = prediction.noo_aux.as_ref() {
                 let aux_now = process::monotonic();
                 let out = noo_aux_filter.update(aux, f64::from(sources.car.get_v_ego()), aux_now);
+                noo_line_block = out.line_block;
                 publishers.send(
                     "nooAux",
                     &noo_aux::message(
@@ -508,6 +514,7 @@ pub fn run(
                     navigation: sources.navigation,
                     lane: bus::nav_lane(&subscribers.state).unwrap_or(None),
                     radar: sources.radar,
+                    noo_line_block,
                     lateral_active: sources.control.get_lat_active(),
                     live_lateral_delay: sources.delay.get_lateral_delay().into(),
                     indicator: indicator::inputs(
@@ -523,6 +530,15 @@ pub fn run(
                 |allowed| commands.read(allowed, process::monotonic()),
             )?;
             let fresh = external.valid_at_publish();
+            noo_aux_filter.lane_change(
+                match publication.desire.lane_change_state {
+                    openpilot_desire::types::State::Off => 0,
+                    openpilot_desire::types::State::PreLaneChange => 1,
+                    openpilot_desire::types::State::Starting => 2,
+                    openpilot_desire::types::State::Finishing => 3,
+                },
+                publication.desire.lane_change_direction,
+            );
             jetlink::persist(&params, &mut external_stored, &external.status)?;
             jetlink::publication(&mut messages, &external.status, fresh)?;
             publishers.send(

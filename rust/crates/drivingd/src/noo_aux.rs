@@ -52,6 +52,19 @@ pub const TURN_MAX_AGE_S: f64 = 2.;
 /// intersection; with no stop line the turn must be this close.
 pub const TURN_PAST_LINE_M: [f64; 2] = [-10., 50.];
 pub const TURN_NO_LINE_M: f64 = 60.;
+/// Lane line probabilities are smoothed with this time constant.
+pub const LINE_TAU_S: f64 = 0.7;
+/// A smoothed solid or yellow this sure blocks that side, released below the second.
+pub const LINE_BLOCK: [f32; 2] = [0.6, 0.4];
+/// A lane anchor (left yellow, right edge) has to last this long.
+pub const LANE_ANCHOR_S: f64 = 1.;
+/// No anchoring while a lane change runs and this long after it (the smoothed lines lag).
+pub const LANE_ANCHOR_AFTER_CHANGE_S: f64 = 3.;
+
+pub const LINE_UNKNOWN: u8 = 0;
+pub const LINE_DASHED: u8 = 1;
+pub const LINE_SOLID: u8 = 2;
+pub const LINE_YELLOW: u8 = 3;
 
 fn sigmoid(x: f32) -> f32 {
     1. / (1. + (-x).exp())
@@ -95,6 +108,21 @@ pub struct Output {
     pub crosswalk_m: f32,
     /// The guided turn the rules used (0 when it is not at this intersection).
     pub turn: i8,
+    /// Smoothed left solid, left dashed, right solid, right dashed, left yellow, right yellow, blue.
+    pub line_probs: [f32; 7],
+    /// LINE_* on the left, right.
+    pub lines: [u8; 2],
+    /// A solid or yellow line on the left, right (NooLaneLineGuard).
+    pub line_block: [bool; 2],
+    /// Estimated lane from the left, 1-based, 0 unknown, its source (0 none, 1 left yellow,
+    /// 2 right edge, 3 counted lane change) and seconds since the last anchor.
+    pub lane: i8,
+    pub lane_source: u8,
+    pub lane_age_s: f64,
+    /// TMAP lane count and lane, 0 unknown.
+    pub map_lanes: [i8; 2],
+    /// Completed lane changes this drive, left negative.
+    pub lane_changes: i16,
 }
 
 #[derive(Debug, Default)]
@@ -112,6 +140,19 @@ pub struct Filter {
     turn: i8,
     turn_m: f64,
     turn_at: f64,
+    line_probs: Option<[f32; 7]>,
+    line_block: [bool; 2],
+    /// Since when the left yellow / right edge anchor has held.
+    anchor_since: [Option<f64>; 2],
+    lane: i8,
+    lane_source: u8,
+    lane_at: f64,
+    map_lanes: [i8; 2],
+    lane_changes: i16,
+    /// The lane change in progress (1 left, 2 right).
+    changing: u8,
+    /// When the last counted lane change finished.
+    changed_at: Option<f64>,
 }
 
 impl Filter {
@@ -119,6 +160,95 @@ impl Filter {
         self.turn = turn;
         self.turn_m = distance_m;
         self.turn_at = now;
+    }
+
+    /// TMAP's lane count and lane (`carrotNavi.laneCurrent`), 0 unknown.
+    pub fn set_map_lanes(&mut self, count: i64, current: i64) {
+        let c = |x: i64| i8::try_from(x.clamp(0, 20)).unwrap_or(0);
+        self.map_lanes = [c(count), c(current)];
+    }
+
+    /// The desire helper's lane change state (`laneChangeState` 2 starting, 3 finishing)
+    /// and direction (1 left, 2 right), every frame: a change that reaches finishing moves
+    /// the estimated lane by one.
+    pub fn lane_change(&mut self, state: u8, direction: u8) {
+        match state {
+            2 if matches!(direction, 1 | 2) => self.changing = direction,
+            3 if self.changing != 0 => {
+                let step: i8 = if self.changing == 1 { -1 } else { 1 };
+                self.lane_changes = self.lane_changes.saturating_add(i16::from(step));
+                if self.lane > 0 {
+                    let top = if self.map_lanes[0] > 0 {
+                        self.map_lanes[0]
+                    } else {
+                        i8::MAX
+                    };
+                    self.lane = (self.lane + step).clamp(1, top);
+                    self.lane_source = 3;
+                }
+                self.changing = 0;
+                self.changed_at = self.last_now;
+                self.anchor_since = [None; 2];
+            }
+            0 => self.changing = 0,
+            _ => {}
+        }
+    }
+
+    fn lines(&mut self, aux: &[f32; NOO_AUX_LEN], dt: f64, now: f64) -> ([f32; 7], [u8; 2]) {
+        let raw: [f32; 7] = std::array::from_fn(|i| sigmoid(aux[10 + i]));
+        let k = (dt / LINE_TAU_S).clamp(0., 1.) as f32;
+        let p = match self.line_probs {
+            Some(old) => std::array::from_fn(|i| old[i] + k * (raw[i] - old[i])),
+            None => raw,
+        };
+        self.line_probs = Some(p);
+        let kind = |solid: f32, dashed: f32, yellow: f32| {
+            if yellow >= LINE_BLOCK[0] {
+                LINE_YELLOW
+            } else if solid >= LINE_BLOCK[0] && solid > dashed {
+                LINE_SOLID
+            } else if dashed >= 0.5 {
+                LINE_DASHED
+            } else {
+                LINE_UNKNOWN
+            }
+        };
+        let lines = [kind(p[0], p[1], p[4]), kind(p[2], p[3], p[5])];
+        for (side, (solid, yellow)) in [(p[0], p[4]), (p[2], p[5])].into_iter().enumerate() {
+            let sure = solid.max(yellow);
+            if sure >= LINE_BLOCK[0] && lines[side] != LINE_DASHED {
+                self.line_block[side] = true;
+            } else if sure < LINE_BLOCK[1] || lines[side] == LINE_DASHED {
+                self.line_block[side] = false;
+            }
+        }
+        // Lane anchors: a yellow line on the left is lane 1; a solid white right edge
+        // (no yellow) with TMAP's count known is the last lane.
+        let anchors = [
+            lines[0] == LINE_YELLOW,
+            lines[1] == LINE_SOLID && p[3] < 0.3 && p[5] < 0.4 && self.map_lanes[0] >= 2,
+        ];
+        let settling = self.changing != 0
+            || self
+                .changed_at
+                .is_some_and(|t| now - t < LANE_ANCHOR_AFTER_CHANGE_S);
+        for (i, on) in anchors.into_iter().enumerate() {
+            if !on || settling {
+                self.anchor_since[i] = None;
+                continue;
+            }
+            let since = *self.anchor_since[i].get_or_insert(now);
+            if now - since >= LANE_ANCHOR_S {
+                self.lane = if i == 0 { 1 } else { self.map_lanes[0] };
+                self.lane_source = i as u8 + 1;
+                self.lane_at = now;
+            }
+        }
+        if self.map_lanes[0] > 0 && self.lane > self.map_lanes[0] {
+            self.lane = self.map_lanes[0];
+        }
+        (p, lines)
     }
 
     fn sighting(&mut self, seen: f64, now: f64) {
@@ -165,6 +295,9 @@ impl Filter {
             self.candidate = None;
             self.light = NONE;
             self.arrow_at = None;
+            self.line_probs = None;
+            self.line_block = [false; 2];
+            self.anchor_since = [None; 2];
         }
         let step = v * dt.clamp(0., 0.2);
         if let Some(d) = self.stop_m.as_mut() {
@@ -179,6 +312,7 @@ impl Filter {
         self.since_seen_m += step;
         self.turn_m -= step;
 
+        let (line_probs, lines) = self.lines(aux, dt.clamp(0., 0.5), now);
         let probs: [f32; 5] = std::array::from_fn(|i| sigmoid(aux[i]));
         let stop_prob = sigmoid(aux[6]);
         let stop_model_m = aux[7] * 50.;
@@ -245,6 +379,18 @@ impl Filter {
             crosswalk_prob: sigmoid(aux[8]),
             crosswalk_m: aux[9] * 50.,
             turn,
+            line_probs,
+            lines,
+            line_block: self.line_block,
+            lane: self.lane,
+            lane_source: self.lane_source,
+            lane_age_s: if self.lane > 0 {
+                now - self.lane_at
+            } else {
+                f64::NAN
+            },
+            map_lanes: self.map_lanes,
+            lane_changes: self.lane_changes,
         }
     }
 }
@@ -292,6 +438,20 @@ pub fn message(
     m.set_crosswalk_prob(out.crosswalk_prob);
     m.set_crosswalk_distance(out.crosswalk_m);
     m.set_turn(out.turn);
+    m.set_left_line(out.lines[0]);
+    m.set_right_line(out.lines[1]);
+    m.set_left_block(out.line_block[0]);
+    m.set_right_block(out.line_block[1]);
+    let mut lp = m.reborrow().init_line_probs(7);
+    for (i, &x) in out.line_probs.iter().enumerate() {
+        lp.set(i as u32, x);
+    }
+    m.set_lane_index(out.lane);
+    m.set_lane_index_source(out.lane_source);
+    m.set_lane_index_age(out.lane_age_s as f32);
+    m.set_map_lane_count(out.map_lanes[0]);
+    m.set_map_lane(out.map_lanes[1]);
+    m.set_lane_changes(out.lane_changes);
     Ok(capnp::serialize::write_message_to_words(&message))
 }
 
@@ -490,6 +650,76 @@ mod tests {
         let mut f = Filter::default();
         f.set_turn((1, 100.), 0.);
         assert_eq!(f.update(&aux(RED, false, None), 5., 0.05).light, RED);
+    }
+
+    /// `aux(NONE, ..)` with the lane line logits at `on` set high (10 + index).
+    fn lines(on: &[usize]) -> [f32; NOO_AUX_LEN] {
+        let mut a = aux(NONE, false, None);
+        for &i in on {
+            a[10 + i] = ON;
+        }
+        a
+    }
+
+    /// `n` frames 50 ms apart from `t`; returns the last output and time.
+    fn hold(f: &mut Filter, a: &[f32; NOO_AUX_LEN], n: usize, mut t: f64) -> (Output, f64) {
+        let mut out = Output::default();
+        for _ in 0..n {
+            t += 0.05;
+            out = f.update(a, 15., t);
+        }
+        (out, t)
+    }
+
+    #[test]
+    fn a_solid_line_blocks_its_side_after_smoothing_and_a_dashed_one_releases() {
+        let mut f = Filter::default();
+        // Left solid, right dashed.
+        let (out, t) = hold(&mut f, &lines(&[0, 3]), 40, 0.);
+        assert_eq!(out.lines, [LINE_SOLID, LINE_DASHED]);
+        assert_eq!(out.line_block, [true, false]);
+        // One dashed frame does not release (0.7 s smoothing).
+        let (out, t) = hold(&mut f, &lines(&[1, 3]), 1, t);
+        assert!(out.line_block[0]);
+        let (out, _) = hold(&mut f, &lines(&[1, 3]), 40, t);
+        assert_eq!(out.lines[0], LINE_DASHED);
+        assert!(!out.line_block[0]);
+        // Yellow blocks too.
+        let mut f = Filter::default();
+        let (out, _) = hold(&mut f, &lines(&[0, 4]), 40, 0.);
+        assert_eq!((out.lines[0], out.line_block[0]), (LINE_YELLOW, true));
+    }
+
+    #[test]
+    fn the_lane_is_anchored_by_the_lines_and_moved_by_lane_changes() {
+        let mut f = Filter::default();
+        f.set_map_lanes(3, 0);
+        // Unknown until an anchor holds for a second.
+        let (out, t) = hold(&mut f, &lines(&[1, 3]), 40, 0.);
+        assert_eq!(out.lane, 0);
+        let (out, t) = hold(&mut f, &lines(&[0, 4, 3]), 15, t);
+        assert_eq!(out.lane, 0, "yellow on the left, not yet a second");
+        let (out, t) = hold(&mut f, &lines(&[0, 4, 3]), 30, t);
+        assert_eq!((out.lane, out.lane_source), (1, 1));
+        // A lane change to the right: lane 2.
+        f.lane_change(1, 2);
+        f.lane_change(2, 2);
+        f.lane_change(3, 2);
+        f.lane_change(3, 2);
+        let (out, t) = hold(&mut f, &lines(&[1, 3]), 40, t);
+        assert_eq!((out.lane, out.lane_source, out.lane_changes), (2, 3, 1));
+        // A started change that is cancelled does not count.
+        f.lane_change(2, 1);
+        f.lane_change(0, 0);
+        let (out, t) = hold(&mut f, &lines(&[1, 3]), 1, t);
+        assert_eq!((out.lane, out.lane_changes), (2, 1));
+        // Right edge (solid white, no dashed) with TMAP's 3 lanes: lane 3.
+        let (out, _) = hold(&mut f, &lines(&[1, 2]), 60, t);
+        assert_eq!((out.lane, out.lane_source), (3, 2));
+        // Without TMAP's count the right edge says nothing.
+        let mut f = Filter::default();
+        let (out, _) = hold(&mut f, &lines(&[1, 2]), 60, 0.);
+        assert_eq!(out.lane, 0);
     }
 
     #[test]

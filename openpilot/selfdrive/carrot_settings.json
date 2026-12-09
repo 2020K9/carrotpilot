@@ -3477,6 +3477,23 @@
       "unit": 1
     },
     {
+      "group": "조향일반",
+      "name": "NooLaneLineGuard",
+      "title": "NOO 차선 실선 자동변경 금지(1)",
+      "descr": "NOO 보조 출력(noo_aux)이 있는 모델(N16 KR NOO2)이 본 차선 종류(약 0.7초 평활)로 실선·노란선 쪽 차선변경을 기다리게 합니다. 점선이 되면 그대로 시작\n0: 끔\n1(기본): 자동 차선변경(ATC·내비·포켓·carrot 명령)만 막음, 운전자 깜박이는 그대로\n2: 운전자 깜박이 차선변경도 막음\nnoo_aux 가 없거나 끊기면 막지 않음. 기록: nooAux leftLine·rightLine·leftBlock·rightBlock, 추정 차로 laneIndex(기록만). 실차 미검증 시험 기능",
+      "egroup": "LAT",
+      "etitle": "NOO lane line guard(1)",
+      "edescr": "With a model that has the NOO auxiliary outputs (N16 KR NOO2), lane changes toward a solid or yellow line it sees (smoothed ~0.7 s) wait; they start once the line is dashed\n0: off\n1 (default): automatic lane changes only (ATC, navigation, pocket, carrot command); the driver's blinker is unchanged\n2: the driver's blinker lane changes too\nNo block without noo_aux or when it stops. Logged in nooAux: leftLine, rightLine, leftBlock, rightBlock, estimated laneIndex (log only). Experimental, not yet verified on the road",
+      "cgroup": "转向",
+      "ctitle": "NOO 实线禁止自动变道(1)",
+      "cdescr": "带 NOO 辅助输出(noo_aux)的模型(N16 KR NOO2)看到的车道线类型(约0.7秒平滑)为实线·黄线时, 该侧变道等待, 变为虚线后开始\n0: 关\n1(默认): 仅阻止自动变道(ATC·导航·转弯口袋·carrot 命令), 驾驶员转向灯不变\n2: 驾驶员转向灯变道也阻止\n没有 noo_aux 或中断时不阻止。记录: nooAux leftLine·rightLine·leftBlock·rightBlock, 估计车道 laneIndex(仅记录)。未经实车验证的试验功能",
+      "min": 0,
+      "max": 2,
+      "default": 1,
+      "unit": 1,
+      "risk": "high"
+    },
+    {
       "group": "시작",
       "name": "HapticFeedbackWhenSpeedCamera",
       "title": "핸들햅틱기능사용(0)",
@@ -4454,7 +4471,7 @@
       "edescr": "With a model that has the NOO auxiliary outputs (noo_aux), stop before the stop line using the model's traffic light colour and stop line distance\n1 (default): on. Red (probability 0.9) for 0.2 s and 4 frames with a stop line seen three times within 80 m and stoppable within 3 m/s² decelerates to 2 m before the line and holds (too close is not started); green for 0.5 s releases. The gas releases that light only, taken again after 3 s without red, a green, or 30 m past its line (the brake is not a release). Turn guidance only at this line's intersection: a left turn or U-turn counts the left arrow as green and a straight green without it as red; a right turn ignores the light\n0: off\nDoes nothing with models without noo_aux. Logged as nooAux (model values) and nooStop (decision). Experimental, not yet verified on the road",
       "cgroup": "速度控制",
       "ctitle": "NOO 信号停止线停车(1)",
-      "cdescr": "模型带 NOO 辅助输出(noo_aux)时, 用模型看到的信号灯颜色和停止线距离在停止线前停车\n1(默认): 开。红灯持续0.2秒且3帧、停止线在126米内时减速并停在停止线前2米, 绿灯持续0.5秒解除。踩油门或刹车解除该信号。前方150米内左转或掉头导航且左转箭头亮视为绿灯, 前方100米内右转导航忽略信号\n0: 关\n没有 noo_aux 的模型不起作用。记录: nooAux(模型值)、nooStop(决定)。未经实车验证的试验功能",
+      "cdescr": "模型带 NOO 辅助输出(noo_aux)时, 用模型看到的信号灯颜色和停止线距离在停止线前停车\n1(默认): 开。红灯(概率0.9以上)持续0.2秒且4帧, 连续3次看到的停止线在80米内且3m/s²以内能停下时, 减速并停在停止线前2米(太近不启动), 绿灯持续0.5秒解除。踩油门只解除当前信号, 3秒无红灯、确认绿灯或驶过该停止线30米后重新识别(刹车不解除)。转弯导航仅在本停止线路口使用: 左转·掉头有箭头视为绿灯, 无箭头的直行绿灯视为红灯, 右转忽略信号\n0: 关\n没有 noo_aux 的模型不起作用。记录: nooAux(模型值)、nooStop(决定)。未经实车验证的试验功能",
       "min": 0,
       "max": 1,
       "default": 1,

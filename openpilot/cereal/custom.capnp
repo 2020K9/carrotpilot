@@ -279,6 +279,25 @@ struct NooAux @0x80ae746ee2596b11 {
 	crosswalkProb @15 :Float32;
 	crosswalkDistance @16 :Float32;
 	turn @17 :Int8;
+	# Lane lines from the aux head, smoothed (~0.7 s): 0 unknown, 1 dashed, 2 solid, 3 yellow.
+	leftLine @18 :UInt8;
+	rightLine @19 :UInt8;
+	# A solid or yellow line on that side: automatic lane changes toward it wait (NooLaneLineGuard).
+	leftBlock @20 :Bool;
+	rightBlock @21 :Bool;
+	# Smoothed probabilities: left solid, left dashed, right solid, right dashed, left yellow, right yellow, blue.
+	lineProbs @22 :List(Float32);
+	# Estimated lane from the left (1-based, 0 unknown): yellow line on the left = 1, right edge = TMAP count,
+	# then counted lane changes.  Logged only.
+	laneIndex @23 :Int8;
+	# 0 none, 1 left yellow, 2 right edge, 3 counted lane change.
+	laneIndexSource @24 :UInt8;
+	laneIndexAge @25 :Float32;
+	# TMAP lane count and lane (carrotNavi.laneCurrent), 0 unknown.
+	mapLaneCount @26 :Int8;
+	mapLane @27 :Int8;
+	# Lane changes completed this drive (left negative), as counted by drivingd.
+	laneChanges @28 :Int16;
 }
 
 # plannerd stop-line decision from `nooAux` (NooSignalStop 1).

@@ -34,6 +34,10 @@ pub struct Config {
     /// BlinkerLatchedTurn in m/s, 0 = off.
     pub latched_turn: f64,
     pub lever_wait: bool,
+    /// NooLaneLineGuard: 0 off, 1 automatic lane changes wait for a dashed line
+    /// on the NOO aux head's side, 2 the driver's too.
+    #[serde(default)]
+    pub noo_line_guard: i32,
 }
 
 /// Physical-indicator observer switches, read every 20 frames on supported
@@ -208,6 +212,9 @@ pub struct Navigation {
     pub current_lane: i64,
     pub lanes_on_route: Vec<i64>,
     pub lane_distance: f64,
+    /// The NOO aux head sees a solid or yellow line on the left, right side
+    /// (drivingd `noo_aux`, smoothed); false without the head.
+    pub noo_line_block: [bool; 2],
 }
 
 /// Metres between TMAP's guided point and the navigation turn for the lane

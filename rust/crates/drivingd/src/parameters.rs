@@ -76,6 +76,12 @@ pub fn desire_config(params: &Params) -> Result<Config, Error> {
         // waits for the driver's nudge; cars without BSD set 1 (driver watches).
         atc_without_bsd: integer(params, "AtcLaneChangeNoBsd")? == 1,
         line_check: integer(params, "LaneLineCheck")?,
+        // default 1: automatic lane changes wait on the NOO model's solid line
+        noo_line_guard: if params.get("NooLaneLineGuard")?.is_none() {
+            1
+        } else {
+            integer(params, "NooLaneLineGuard")?
+        },
         delay_tenths: float(params, "LaneChangeDelay")?,
         latched_turn: f64::from(integer(params, "BlinkerLatchedTurn")?) * (1. / 3.6),
         lever_wait: params

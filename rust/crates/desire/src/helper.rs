@@ -21,6 +21,8 @@ pub struct DesireHelper {
     pub frame: u64,
     pub lane_change_state: State,
     pub lane_change_direction: u8,
+    /// This frame's lane change waited on NooLaneLineGuard.
+    pub noo_line_blocked: bool,
     pub lane_change_timer: f64,
     pub lane_change_ll_prob: f64,
     pub lane_change_delay: f64,
@@ -166,6 +168,7 @@ impl Default for DesireHelper {
             frame: 0,
             lane_change_state: State::Off,
             lane_change_direction: 0,
+            noo_line_blocked: false,
             lane_change_timer: 0.0,
             lane_change_ll_prob: 1.0,
             lane_change_delay: 0.0,
@@ -895,6 +898,7 @@ impl DesireHelper {
     ) -> Result<u8, InvalidModel> {
         input.validate()?;
         self.frame = self.frame.wrapping_add(1);
+        self.noo_line_blocked = false;
         if self.frame.is_multiple_of(100) {
             self.config = config();
         }
@@ -1401,6 +1405,17 @@ impl DesireHelper {
                                     && signal_ready
                                     && (!below_speed
                                         || pocket_start_allowed(car.v_ego, side, pocket_blindspot));
+                                // NooLaneLineGuard: the NOO model sees a solid or yellow
+                                // line on that side; the change waits for a dashed one.
+                                self.noo_line_blocked = noo_line_guarded(
+                                    self.config.noo_line_guard,
+                                    driver_enabled,
+                                    input.navigation.noo_line_block,
+                                    blinker,
+                                );
+                                if self.noo_line_blocked {
+                                    can_start = false;
+                                }
                                 if can_start
                                     && assistant_direction.is_some()
                                     && !self.tesla.enabled
@@ -1760,6 +1775,18 @@ const ATC_RETRY_S: f64 = 3.0;
 const ATC_CANCELS_MAX: u8 = 2;
 
 /// `LaneChangeBsd` tells the side state to ignore it.
+/// NooLaneLineGuard: whether a lane change toward `blinker` (1 left, 2 right)
+/// waits on the NOO aux head's solid or yellow line. 1 holds automatic
+/// changes only, 2 the driver's too.
+pub fn noo_line_guarded(guard: i32, driver: bool, block: [bool; 2], blinker: u8) -> bool {
+    let side = match blinker {
+        1 => block[0],
+        2 => block[1],
+        _ => false,
+    };
+    side && (guard >= 2 || (guard == 1 && !driver))
+}
+
 fn pocket_start_allowed(v_ego: f64, side: &SideState, blindspot: bool) -> bool {
     v_ego >= POCKET_MIN_SPEED
         && side.lane_change_available
@@ -2598,6 +2625,46 @@ mod pocket_tests {
         helper.config.atc_without_bsd = true;
         run(&mut helper, &middle_lane(60., ""), 10);
         helper
+    }
+
+    #[test]
+    fn an_atc_change_waits_while_the_noo_model_sees_a_solid_line_on_that_side() {
+        let mut helper = atc_ready();
+        helper.config.noo_line_guard = 1;
+        let mut solid = middle_lane(60., "atc right");
+        solid.navigation.noo_line_block = [false, true];
+        for _ in 0..40 {
+            step(&mut helper, &solid);
+            assert_ne!(
+                helper.lane_change_state,
+                State::Starting,
+                "solid on the right: waits"
+            );
+        }
+        assert!(helper.noo_line_blocked);
+        // The line on the other side does not matter.
+        let mut left_only = middle_lane(60., "atc right");
+        left_only.navigation.noo_line_block = [true, false];
+        let mut started = false;
+        for _ in 0..40 {
+            step(&mut helper, &left_only);
+            started |= helper.lane_change_state == State::Starting;
+            if started {
+                break;
+            }
+        }
+        assert!(started, "dashed on the right: starts");
+        assert!(!helper.noo_line_blocked);
+    }
+
+    #[test]
+    fn the_noo_line_guard_leaves_the_driver_unless_set_to_two() {
+        use crate::helper::noo_line_guarded;
+        assert!(noo_line_guarded(1, false, [false, true], 2));
+        assert!(!noo_line_guarded(1, true, [false, true], 2));
+        assert!(noo_line_guarded(2, true, [false, true], 2));
+        assert!(!noo_line_guarded(0, false, [true, true], 1));
+        assert!(!noo_line_guarded(2, false, [false, true], 1));
     }
 
     #[test]
