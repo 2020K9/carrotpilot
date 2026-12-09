@@ -466,10 +466,14 @@ pub fn run(
         if let Some(prediction) = prediction {
             // NooLaneLineGuard: no block on a frame without the aux head.
             let mut noo_line_block = [false; 2];
+            // The aux head's yellow centre line on the left; the turn desire waits
+            // while it is there (None without the head).
+            let mut noo_left_yellow: Option<bool> = None;
             if let Some(aux) = prediction.noo_aux.as_ref() {
                 let aux_now = process::monotonic();
                 let out = noo_aux_filter.update(aux, f64::from(sources.car.get_v_ego()), aux_now);
                 noo_line_block = out.line_block;
+                noo_left_yellow = Some(out.line_probs[4] >= noo_aux::TURN_YELLOW_PROB);
                 publishers.send(
                     "nooAux",
                     &noo_aux::message(
@@ -515,6 +519,7 @@ pub fn run(
                     lane: bus::nav_lane(&subscribers.state).unwrap_or(None),
                     radar: sources.radar,
                     noo_line_block,
+                    noo_left_yellow,
                     lateral_active: sources.control.get_lat_active(),
                     live_lateral_delay: sources.delay.get_lateral_delay().into(),
                     indicator: indicator::inputs(

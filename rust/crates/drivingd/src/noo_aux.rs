@@ -61,6 +61,10 @@ pub const LANE_ANCHOR_S: f64 = 1.;
 /// No anchoring while a lane change runs and this long after it (the smoothed lines lag).
 pub const LANE_ANCHOR_AFTER_CHANGE_S: f64 = 3.;
 
+/// Smoothed left yellow probability that holds a left turn's desire (desire
+/// `noo_left_yellow`): the car is still before the junction.
+pub const TURN_YELLOW_PROB: f32 = 0.5;
+
 pub const LINE_UNKNOWN: u8 = 0;
 pub const LINE_DASHED: u8 = 1;
 pub const LINE_SOLID: u8 = 2;

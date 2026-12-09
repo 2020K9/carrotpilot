@@ -23,6 +23,8 @@ pub struct DesireHelper {
     pub lane_change_direction: u8,
     /// This frame's lane change waited on NooLaneLineGuard.
     pub noo_line_blocked: bool,
+    /// This frame's left turn desire waited on the NOO model's yellow centre line.
+    pub noo_turn_held: bool,
     pub lane_change_timer: f64,
     pub lane_change_ll_prob: f64,
     pub lane_change_delay: f64,
@@ -169,6 +171,7 @@ impl Default for DesireHelper {
             lane_change_state: State::Off,
             lane_change_direction: 0,
             noo_line_blocked: false,
+            noo_turn_held: false,
             lane_change_timer: 0.0,
             lane_change_ll_prob: 1.0,
             lane_change_delay: 0.0,
@@ -899,6 +902,7 @@ impl DesireHelper {
         input.validate()?;
         self.frame = self.frame.wrapping_add(1);
         self.noo_line_blocked = false;
+        self.noo_turn_held = false;
         if self.frame.is_multiple_of(100) {
             self.config = config();
         }
@@ -1283,13 +1287,23 @@ impl DesireHelper {
                     && matches!(self.atc_type.as_str(), "turn left" | "turn right");
                 if !atc_turn {
                     self.turn_near_open = true;
-                } else if !self.turn_near_open {
-                    self.turn_near_open = turn_near(&input.navigation, side, car.v_ego);
+                } else {
+                    if !self.turn_near_open {
+                        self.turn_near_open = turn_near(&input.navigation, side, car.v_ego);
+                    }
+                    // A left turn crossed the centre line before the junction
+                    // (driver reports, 2026-12): while the NOO model still sees
+                    // the yellow line on the left the car is before the stop
+                    // line; TMAP's turn point lets it go anyway.
+                    self.noo_turn_held = self.turn_near_open
+                        && side == 1
+                        && input.navigation.noo_left_yellow == Some(true)
+                        && !turn_map_passed(&input.navigation, side);
                 }
                 if self.turn_disable_count > 0 {
                     self.turn_direction = 0;
                     self.lane_change_direction = 0;
-                } else if !self.turn_near_open {
+                } else if !self.turn_near_open || self.noo_turn_held {
                     // Navigation's turn phase starts 43-70 m out; the model,
                     // given the turn desire there, turned at once and crossed
                     // the centre line (00000cf5 segment 54: 31 deg of wheel at
@@ -1823,6 +1837,12 @@ const TURN_LEFT_NEAR_M: f64 = 20.0;
 const TURN_RIGHT_NEAR_M: f64 = 10.0;
 const TURN_NEAR_S: f64 = 1.2;
 
+/// TMAP says the car is at or past where a driver begins the turn: a stop line
+/// still read as ahead is wrong, the desire goes.
+fn turn_map_passed(nav: &crate::types::Navigation, side: u8) -> bool {
+    nav.x_turn_info == i32::from(side) && nav.x_dist_to_turn <= if side == 1 { 0.0 } else { -6.0 }
+}
+
 fn turn_near(nav: &crate::types::Navigation, side: u8, v_ego: f64) -> bool {
     let distance = nav.x_dist_to_turn;
     let base = if side == 1 {
@@ -2281,6 +2301,43 @@ mod pocket_tests {
             run(&mut helper, &wait, 5);
             assert_eq!(helper.desire, side, "{kind}: kept after a distance jump");
         }
+    }
+
+    #[test]
+    fn a_left_turn_waits_while_the_noo_model_sees_the_centre_line() {
+        let mut helper = DesireHelper::new(false, None);
+        let mut near = input(20., "turn left", false);
+        near.navigation.x_turn_info = 1;
+        near.navigation.x_dist_to_turn = 18.;
+        near.navigation.noo_left_yellow = Some(true);
+        run(&mut helper, &near, 10);
+        assert_eq!(
+            helper.desire, 0,
+            "near the turn but the yellow line is still on the left"
+        );
+        assert!(helper.noo_turn_held);
+        // The centre line ends: into the junction.
+        near.navigation.noo_left_yellow = Some(false);
+        run(&mut helper, &near, 2);
+        assert_eq!(helper.desire, 1);
+
+        // TMAP's turn point lets it go whatever the line.
+        let mut helper = DesireHelper::new(false, None);
+        let mut at = input(20., "turn left", false);
+        at.navigation.x_turn_info = 1;
+        at.navigation.x_dist_to_turn = 0.;
+        at.navigation.noo_left_yellow = Some(true);
+        run(&mut helper, &at, 3);
+        assert_eq!(helper.desire, 1);
+
+        // Without the aux head (None) nothing changes; right turns are not held.
+        let mut helper = DesireHelper::new(false, None);
+        let mut right = input(20., "turn right", false);
+        right.navigation.x_turn_info = 2;
+        right.navigation.x_dist_to_turn = 5.;
+        right.navigation.noo_left_yellow = Some(true);
+        run(&mut helper, &right, 3);
+        assert_eq!(helper.desire, 2);
     }
 
     #[test]
