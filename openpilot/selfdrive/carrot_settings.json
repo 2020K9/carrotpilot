@@ -172,6 +172,7 @@
                 "LaneChangeDelay",
                 "LaneChangeBsd",
                 "LaneLineCheck",
+                "NooLaneLineGuard",
                 "AutoTurnControl",
                 "AutoTurnControlRightLaneChange",
                 "AutoTurnControlSpeedTurn",
@@ -326,6 +327,7 @@
               "params": [
                 "TrafficLightDetectMode",
                 "SignalAssistMode",
+                "NooSignalStop",
                 "LeadBrakeLights",
                 "TrafficStopDistanceAdjust"
               ]
