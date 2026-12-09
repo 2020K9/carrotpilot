@@ -61,9 +61,14 @@ pub const LANE_ANCHOR_S: f64 = 1.;
 /// No anchoring while a lane change runs and this long after it (the smoothed lines lag).
 pub const LANE_ANCHOR_AFTER_CHANGE_S: f64 = 3.;
 
-/// Smoothed left yellow probability that holds a left turn's desire (desire
-/// `noo_left_yellow`): the car is still before the junction.
-pub const TURN_YELLOW_PROB: f32 = 0.5;
+/// Smoothed line probability that holds a turn's desire (desire `noo_turn_lines`).
+pub const TURN_LINE_PROB: f32 = 0.5;
+
+/// Lines a turn must not cross yet: left = the yellow centre line, right = a solid
+/// white or yellow edge (a slip lane's island, the edge before the junction).
+pub fn turn_lines(p: &[f32; 7]) -> [bool; 2] {
+    [p[4] >= TURN_LINE_PROB, p[2].max(p[5]) >= TURN_LINE_PROB]
+}
 
 pub const LINE_UNKNOWN: u8 = 0;
 pub const LINE_DASHED: u8 = 1;

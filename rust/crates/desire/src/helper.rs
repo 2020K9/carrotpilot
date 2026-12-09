@@ -23,7 +23,8 @@ pub struct DesireHelper {
     pub lane_change_direction: u8,
     /// This frame's lane change waited on NooLaneLineGuard.
     pub noo_line_blocked: bool,
-    /// This frame's left turn desire waited on the NOO model's yellow centre line.
+    /// This frame's turn desire waited on the NOO model's centre line (left) or
+    /// solid edge (right).
     pub noo_turn_held: bool,
     pub lane_change_timer: f64,
     pub lane_change_ll_prob: f64,
@@ -1291,14 +1292,22 @@ impl DesireHelper {
                     if !self.turn_near_open {
                         self.turn_near_open = turn_near(&input.navigation, side, car.v_ego);
                     }
-                    // A left turn crossed the centre line before the junction
+                    // A left turn crossed the centre line before the junction and
+                    // an ATC right turn steered into a slip lane's traffic island
                     // (driver reports, 2026-12): while the NOO model still sees
-                    // the yellow line on the left the car is before the stop
-                    // line; TMAP's turn point lets it go anyway.
+                    // the yellow centre line on the left / a solid edge on the
+                    // right the car is before the junction or beside the island.
+                    // The blinker stays on; well past TMAP's point it goes anyway.
                     self.noo_turn_held = self.turn_near_open
-                        && side == 1
-                        && input.navigation.noo_left_yellow == Some(true)
-                        && !turn_map_passed(&input.navigation, side);
+                        && input
+                            .navigation
+                            .noo_turn_lines
+                            .is_some_and(|lines| match side {
+                                1 => lines[0],
+                                2 => lines[1],
+                                _ => false,
+                            })
+                        && !turn_line_hold_passed(&input.navigation, side);
                 }
                 if self.turn_disable_count > 0 {
                     self.turn_direction = 0;
@@ -1837,11 +1846,20 @@ const TURN_LEFT_NEAR_M: f64 = 20.0;
 const TURN_RIGHT_NEAR_M: f64 = 10.0;
 const TURN_NEAR_S: f64 = 1.2;
 
-/// TMAP says the car is at or past where a driver begins the turn: a stop line
-/// still read as ahead is wrong, the desire goes.
-fn turn_map_passed(nav: &crate::types::Navigation, side: u8) -> bool {
-    nav.x_turn_info == i32::from(side) && nav.x_dist_to_turn <= if side == 1 { 0.0 } else { -6.0 }
+/// Past TMAP's turn point far enough that a line still seen no longer holds the
+/// turn: at the point for a left turn, 20 m on for a right turn (a slip lane
+/// passes beside the point with the island's edge still on its right).
+fn turn_line_hold_passed(nav: &crate::types::Navigation, side: u8) -> bool {
+    nav.x_turn_info == i32::from(side)
+        && nav.x_dist_to_turn
+            <= if side == 1 {
+                0.0
+            } else {
+                TURN_RIGHT_LINE_PASSED_M
+            }
 }
+
+const TURN_RIGHT_LINE_PASSED_M: f64 = -20.0;
 
 fn turn_near(nav: &crate::types::Navigation, side: u8, v_ego: f64) -> bool {
     let distance = nav.x_dist_to_turn;
@@ -2309,7 +2327,7 @@ mod pocket_tests {
         let mut near = input(20., "turn left", false);
         near.navigation.x_turn_info = 1;
         near.navigation.x_dist_to_turn = 18.;
-        near.navigation.noo_left_yellow = Some(true);
+        near.navigation.noo_turn_lines = Some([true, false]);
         run(&mut helper, &near, 10);
         assert_eq!(
             helper.desire, 0,
@@ -2317,7 +2335,7 @@ mod pocket_tests {
         );
         assert!(helper.noo_turn_held);
         // The centre line ends: into the junction.
-        near.navigation.noo_left_yellow = Some(false);
+        near.navigation.noo_turn_lines = Some([false, false]);
         run(&mut helper, &near, 2);
         assert_eq!(helper.desire, 1);
 
@@ -2326,17 +2344,43 @@ mod pocket_tests {
         let mut at = input(20., "turn left", false);
         at.navigation.x_turn_info = 1;
         at.navigation.x_dist_to_turn = 0.;
-        at.navigation.noo_left_yellow = Some(true);
+        at.navigation.noo_turn_lines = Some([true, true]);
         run(&mut helper, &at, 3);
         assert_eq!(helper.desire, 1);
 
-        // Without the aux head (None) nothing changes; right turns are not held.
+        // A right turn: the left yellow line does not matter.
         let mut helper = DesireHelper::new(false, None);
         let mut right = input(20., "turn right", false);
         right.navigation.x_turn_info = 2;
         right.navigation.x_dist_to_turn = 5.;
-        right.navigation.noo_left_yellow = Some(true);
+        right.navigation.noo_turn_lines = Some([true, false]);
         run(&mut helper, &right, 3);
+        assert_eq!(helper.desire, 2);
+    }
+
+    #[test]
+    fn a_right_turn_waits_beside_a_slip_lane_island_until_well_past_the_point() {
+        // In the slip lane: the island's solid edge on the right, TMAP's point
+        // passed by 10 m. Blinker on, no turn desire.
+        let mut helper = DesireHelper::new(false, None);
+        let mut slip = input(20., "turn right", false);
+        slip.navigation.x_turn_info = 2;
+        slip.navigation.x_dist_to_turn = -10.;
+        slip.navigation.noo_turn_lines = Some([false, true]);
+        run(&mut helper, &slip, 10);
+        assert_eq!(helper.desire, 0);
+        assert!(helper.noo_turn_held);
+        // The island ends: the turn desire.
+        slip.navigation.noo_turn_lines = Some([false, false]);
+        run(&mut helper, &slip, 2);
+        assert_eq!(helper.desire, 2);
+        // An edge that never ends: 20 m past the point it goes anyway.
+        let mut helper = DesireHelper::new(false, None);
+        let mut edge = input(20., "turn right", false);
+        edge.navigation.x_turn_info = 2;
+        edge.navigation.x_dist_to_turn = -21.;
+        edge.navigation.noo_turn_lines = Some([false, true]);
+        run(&mut helper, &edge, 3);
         assert_eq!(helper.desire, 2);
     }
 

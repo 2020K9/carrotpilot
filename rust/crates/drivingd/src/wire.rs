@@ -127,7 +127,7 @@ pub fn desire_input(
             lane_distance: lane.map_or(0., |l| l.distance),
             // Filled by the caller from the NOO aux head.
             noo_line_block: [false; 2],
-            noo_left_yellow: None,
+            noo_turn_lines: None,
         },
         leads: [lead(radar.get_lead_left()?), lead(radar.get_lead_right()?)],
         objects: [

@@ -215,10 +215,12 @@ pub struct Navigation {
     /// The NOO aux head sees a solid or yellow line on the left, right side
     /// (drivingd `noo_aux`, smoothed); false without the head.
     pub noo_line_block: [bool; 2],
-    /// The NOO aux head sees the yellow centre line on the left (smoothed
-    /// probability 0.5); None without the head. A left turn's desire waits
-    /// while it is there: the centre line ends at the stop line.
-    pub noo_left_yellow: Option<bool>,
+    /// The NOO aux head sees the line a turn must not cross yet (smoothed
+    /// probability 0.5): left = the yellow centre line, right = a solid white
+    /// or yellow edge; None without the head. The turn's desire waits while it
+    /// is there: the centre line ends at the stop line, the right edge at the
+    /// junction, and a slip lane's island edge runs along the whole curve.
+    pub noo_turn_lines: Option<[bool; 2]>,
 }
 
 /// Metres between TMAP's guided point and the navigation turn for the lane

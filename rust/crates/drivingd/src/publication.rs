@@ -39,8 +39,9 @@ pub struct Sources<'a> {
     pub radar: radar_state::Reader<'a>,
     /// NOO aux head: solid or yellow line on the left, right (NooLaneLineGuard).
     pub noo_line_block: [bool; 2],
-    /// NOO aux head: yellow centre line on the left, None without the head.
-    pub noo_left_yellow: Option<bool>,
+    /// NOO aux head: left yellow centre line, right solid edge (turn desire hold),
+    /// None without the head.
+    pub noo_turn_lines: Option<[bool; 2]>,
     pub lateral_active: bool,
     pub live_lateral_delay: f64,
     /// Freshness-only observer inputs; `valid` is joined with modelV2 here.
@@ -116,7 +117,7 @@ impl Publication {
             indicator,
         )?;
         input.navigation.noo_line_block = sources.noo_line_block;
-        input.navigation.noo_left_yellow = sources.noo_left_yellow;
+        input.navigation.noo_turn_lines = sources.noo_turn_lines;
         self.desire.update(&input, config, command)?;
         let event::ModelV2(data) = model.get_root::<event::Builder>()?.which()? else {
             return Err(Error::Contract("model output event"));
