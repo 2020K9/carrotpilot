@@ -608,6 +608,10 @@ class CenterTexture:
     self._texture = None
     self._sequence = -1
     self._log = stream.log
+    self._rgba = None
+    self._failures = 0
+    self._retry_at = 0.0
+    self._last_log_at = float('-inf')
 
   def _update(self, frame: Frame):
     import raylib as rl
@@ -619,38 +623,47 @@ class CenterTexture:
     recreate = self._texture is None or self._texture.width != frame.width or self._texture.height != frame.height
     if not recreate and self._sequence == frame.sequence:
       return self._texture
-    # GenImageColor allocates RGBA8 (raylib PixelFormat value 7).
-    # Match that format instead of depending on a new binding API.
-    rgba_format = 7
-    rgba = np.empty((frame.height, frame.width, 4), dtype=np.uint8)
-    rgba[:, :, :3] = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
-    rgba[:, :, 3] = 255
+    rgba_format = 7  # raylib PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+    shape = (frame.height, frame.width, 4)
+    if self._rgba is None or self._rgba.shape != shape:
+      self._rgba = np.empty(shape, dtype=np.uint8)
+      self._rgba[:, :, 3] = 255
+    self._rgba[:, :, :3] = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
+    ptr = rl.ffi.cast("void *", rl.ffi.from_buffer("unsigned char[]", self._rgba))
     if recreate:
-      image = rl.gen_image_color(frame.width, frame.height, rl.BLACK)
+      texture = None
       try:
-        if image.format != rgba_format:
-          raise RuntimeError("unexpected image format")
-        texture = rl.load_texture_from_image(image)
-      finally:
-        rl.unload_image(image)
-      if not texture.id or texture.format != rgba_format or texture.width != frame.width or texture.height != frame.height:
-        if texture.id:
+        image = rl.gen_image_color(frame.width, frame.height, rl.BLACK)
+        try:
+          if image.format != rgba_format or image.width != frame.width or image.height != frame.height:
+            raise RuntimeError("unexpected image format or size")
+          texture = rl.load_texture_from_image(image)
+        finally:
+          rl.unload_image(image)
+        if not texture.id or texture.format != rgba_format or texture.width != frame.width or texture.height != frame.height:
+          raise RuntimeError("RGBA8 texture allocation failed")
+        rl.update_texture(texture, ptr)
+      except Exception:
+        if texture is not None and texture.id:
           rl.unload_texture(texture)
-        raise RuntimeError("RGBA8 texture allocation failed")
+        raise
+      # Commit only after allocation and synchronous upload call succeed.
       old = self._texture
       self._texture = texture
-      self._sequence = -1
+      self._sequence = frame.sequence
       if old is not None:
         rl.unload_texture(old)
-    if self._texture.format != rgba_format:
-      raise RuntimeError("unexpected texture format")
-    rl.update_texture(self._texture, rl.ffi.cast("void *",
-                                                 rl.ffi.from_buffer("unsigned char[]", rgba)))
-    self._sequence = frame.sequence
+    else:
+      if self._texture.format != rgba_format:
+        raise RuntimeError("unexpected texture format")
+      rl.update_texture(self._texture, ptr)
+      self._sequence = frame.sequence
     return self._texture
 
   def draw(self, x: float, y: float, width: float, height: float, align_x: float = .5) -> bool:
     """가운데 사각형에 cover 로 그린다. 프레임이 없으면 False (호출한 쪽이 원래 화면을 그린다)."""
+    if time.monotonic() < self._retry_at:
+      return False
     frame = self.stream.latest()
     if frame is None:
       return False
@@ -660,9 +673,21 @@ class CenterTexture:
     source = rl.Rectangle(sx, sy, sw, sh)
     dest = rl.Rectangle(x, y, width, height)
     rl.draw_texture_pro(texture, source, dest, rl.Vector2(0, 0), 0.0, rl.WHITE)
+    self._failures = 0
     return True
 
+  def record_failure(self, exc):
+    now = time.monotonic()
+    self._failures += 1
+    if now - self._last_log_at >= 5.0:
+      self._last_log_at = now
+      self._log(f"cv3d: render failed ({type(exc).__name__}): {exc}")
+    if self._failures >= 3:
+      self._retry_at = now + 5.0
+      self._failures = 0
+
   def close(self):
+    self._rgba = None
     if self._texture is not None:
       import raylib as rl
       rl.unload_texture(self._texture)
@@ -740,8 +765,11 @@ def attach(renderer_cls, x0: float = 392.0, x1: float = 1552.0, height: float = 
     try:
       if tex.draw(float(x0), 0.0, width, h):
         return
-    except Exception:
-      pass
+    except Exception as exc:
+      try:
+        tex.record_failure(exc)
+      except Exception:
+        pass
     return orig_draw(self, state)
 
   renderer_cls._k9l_draw_road = _wrapped_draw_road
