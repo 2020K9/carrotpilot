@@ -611,6 +611,7 @@ class CenterTexture:
 
   def _update(self, frame: Frame):
     import raylib as rl
+    import numpy as np
     if not (0 < frame.width <= 4096 and 0 < frame.height <= 4096 and frame.width * frame.height <= 4096 * 2160):
       raise ValueError("invalid frame dimensions")
     if len(frame.rgb) != frame.width * frame.height * 3:
@@ -618,27 +619,33 @@ class CenterTexture:
     recreate = self._texture is None or self._texture.width != frame.width or self._texture.height != frame.height
     if not recreate and self._sequence == frame.sequence:
       return self._texture
+    # GenImageColor allocates RGBA8 (raylib PixelFormat value 7).
+    # Match that format instead of depending on a new binding API.
+    rgba_format = 7
+    rgba = np.empty((frame.height, frame.width, 4), dtype=np.uint8)
+    rgba[:, :, :3] = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
+    rgba[:, :, 3] = 255
     if recreate:
-      # Explicitly convert the generated image to RGB24 before GPU allocation.
       image = rl.gen_image_color(frame.width, frame.height, rl.BLACK)
       try:
-        rl.image_format(rl.ffi.addressof(image), rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8)
-        if image.format != rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8 or image.width != frame.width or image.height != frame.height:
-          raise RuntimeError("RGB24 image format conversion failed")
+        if image.format != rgba_format:
+          raise RuntimeError("unexpected image format")
         texture = rl.load_texture_from_image(image)
       finally:
         rl.unload_image(image)
-      if not texture.id or texture.format != rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8 or texture.width != frame.width or texture.height != frame.height:
+      if not texture.id or texture.format != rgba_format or texture.width != frame.width or texture.height != frame.height:
         if texture.id:
           rl.unload_texture(texture)
-        raise RuntimeError("RGB24 texture allocation failed")
+        raise RuntimeError("RGBA8 texture allocation failed")
       old = self._texture
       self._texture = texture
       self._sequence = -1
       if old is not None:
         rl.unload_texture(old)
+    if self._texture.format != rgba_format:
+      raise RuntimeError("unexpected texture format")
     rl.update_texture(self._texture, rl.ffi.cast("void *",
-                                                 rl.ffi.from_buffer("unsigned char[]", frame.rgb)))
+                                                 rl.ffi.from_buffer("unsigned char[]", rgba)))
     self._sequence = frame.sequence
     return self._texture
 
