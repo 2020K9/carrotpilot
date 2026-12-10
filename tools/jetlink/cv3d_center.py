@@ -311,7 +311,6 @@ class CenterStream:
 
   # ---- 수명
   def start(self):
-    self._decoder = _Decoder(self.rotate)
     self._thread = threading.Thread(target=self._serve, name="cv3d-center", daemon=True)
     self._thread.start()
     self._udp_thread = threading.Thread(target=self._discover_and_connect, name="cv3d-udp", daemon=True)
@@ -336,7 +335,7 @@ class CenterStream:
   def latest(self, max_age: float = STALE_S) -> Frame | None:
     with self._lock:
       frame = self._frame
-    if frame is None or time.monotonic() - frame.received_at > max_age:
+    if not self.connected or frame is None or time.monotonic() - frame.received_at > max_age:
       return None
     return frame
 
@@ -414,6 +413,9 @@ class CenterStream:
       self.log(f"cv3d: [{source}] session ended ({self.last_error})")
     finally:
       self.connected = False
+      with self._lock:
+        self._frame = None
+      self._decoder = None
       try:
         client.close()
       except OSError:
@@ -439,6 +441,9 @@ class CenterStream:
     hello = json.loads((line.decode("utf-8", "replace") or "{}").strip() or "{}")
     if hello.get("cv3d") != 1:
       raise ValueError(f"not the carrot-vision3d app: {hello}")
+    self._decoder = _Decoder(self.rotate)
+    with self._lock:
+      self._frame = None
     self.connected = True
     self.last_error = ""
     self.log(f"cv3d: handshake {hello}")
@@ -458,6 +463,9 @@ class CenterStream:
       if decoded is None:
         continue
       rgb, width, height = decoded
+      if not (0 < width <= 4096 and 0 < height <= 4096 and width * height <= 4096 * 2160 and len(rgb) == width * height * 3):
+        self.last_error = "invalid RGB frame"
+        continue
       self._sequence += 1
       self.decoded += 1
       with self._lock:
@@ -584,6 +592,8 @@ class CenterStream:
           attempted_ok = True
           break
 
+      if attempted_ok:
+        self._stop.wait(2.0)
       if not attempted_ok and not self._stop.is_set():
         self._stop.wait(backoff)
         backoff = min(backoff * 1.5, 12.0)
@@ -601,12 +611,32 @@ class CenterTexture:
 
   def _update(self, frame: Frame):
     import raylib as rl
-    if self._texture is None or self._texture.width != frame.width or self._texture.height != frame.height:
-      if self._texture is not None:
-        rl.unload_texture(self._texture)
+    if not (0 < frame.width <= 4096 and 0 < frame.height <= 4096 and frame.width * frame.height <= 4096 * 2160):
+      raise ValueError("invalid frame dimensions")
+    if len(frame.rgb) != frame.width * frame.height * 3:
+      raise ValueError("invalid RGB24 buffer size")
+    recreate = self._texture is None or self._texture.width != frame.width or self._texture.height != frame.height
+    if not recreate and self._sequence == frame.sequence:
+      return self._texture
+    if recreate:
+      # Explicitly convert the generated image to RGB24 before GPU allocation.
       image = rl.gen_image_color(frame.width, frame.height, rl.BLACK)
-      self._texture = rl.load_texture_from_image(image)
-      rl.unload_image(image)
+      try:
+        rl.image_format(rl.ffi.addressof(image), rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8)
+        if image.format != rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8 or image.width != frame.width or image.height != frame.height:
+          raise RuntimeError("RGB24 image format conversion failed")
+        texture = rl.load_texture_from_image(image)
+      finally:
+        rl.unload_image(image)
+      if not texture.id or texture.format != rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8 or texture.width != frame.width or texture.height != frame.height:
+        if texture.id:
+          rl.unload_texture(texture)
+        raise RuntimeError("RGB24 texture allocation failed")
+      old = self._texture
+      self._texture = texture
+      self._sequence = -1
+      if old is not None:
+        rl.unload_texture(old)
     rl.update_texture(self._texture, rl.ffi.cast("void *",
                                                  rl.ffi.from_buffer("unsigned char[]", frame.rgb)))
     self._sequence = frame.sequence
@@ -630,6 +660,7 @@ class CenterTexture:
       import raylib as rl
       rl.unload_texture(self._texture)
       self._texture = None
+      self._sequence = -1
 
 
 def preview_png(frame: Frame, path: Path, canvas=(1920, 480), scene=(392.0, 1552.0)):
