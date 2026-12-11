@@ -145,10 +145,16 @@ impl Lateral {
             pid.gains.f = f;
             pid.gains.d = Gain::constant(d);
             torque.offset = defaults.offset;
-        } else if self.custom > 1 {
+        } else if self.custom > 0 {
+            // Turned off (1 -> 0): back to the car's values, gains included.
+            // carrot checked `> 1`, which the 0..1 setting never reaches, so
+            // the custom values stayed until restart.
             torque.factor = defaults.factor;
             torque.friction = defaults.friction;
             torque.offset = defaults.offset;
+            if let Some(pid) = self.pid.as_mut() {
+                pid.gains = defaults.gains.clone();
+            }
         }
         self.custom = custom;
         Ok(())

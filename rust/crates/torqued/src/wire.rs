@@ -110,7 +110,17 @@ pub fn input(event: event::Reader<'_>) -> Result<Input, Error> {
                 pressed: value.get_steering_pressed(),
             }
         }
-        event::LiveDelay(value) => Input::Delay(f64::from(value?.get_lateral_delay())),
+        event::LiveDelay(value) => {
+            let value = value?;
+            let delay = f64::from(value.get_lateral_delay());
+            // carOutput torque comes after controlsd's laneless smoothing, which
+            // the delay now includes (lagd measures from before it).
+            Input::Delay(if value.get_from_controls_target() {
+                (delay - crate::CONTROLS_LATERAL_SMOOTH_S).max(0.)
+            } else {
+                delay
+            })
+        }
         event::LiveCalibration(value) => {
             Input::Calibration(value?.get_rpy_calib()?.iter().map(f64::from).collect())
         }

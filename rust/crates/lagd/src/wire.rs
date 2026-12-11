@@ -41,6 +41,13 @@ pub fn saved(bytes: &[u8], previous: &[u8], current: &Car) -> Result<(f64, i32),
     if value.get_status() == Ok(live_delay_data::Status::Invalid) {
         return Err(Error::Contract("Lag estimate is invalid"));
     }
+    // Learnt from controlsState.desiredCurvature, after controlsd's laneless
+    // smoothing: the filter's delay is missing, start over.
+    if !value.get_from_controls_target() {
+        return Err(Error::Contract(
+            "Lag estimate predates desiredCurvatureTarget",
+        ));
+    }
     Ok((f64::from(value.get_lateral_delay_estimate()), count))
 }
 fn measurement(value: live_pose::x_y_z_measurement::Reader<'_>) -> Measurement {
@@ -83,7 +90,11 @@ pub fn input(value: event::Reader<'_>) -> Result<(f64, Input), Error> {
             };
             Input::Controls {
                 saturated,
-                curvature: f64::from(value.get_desired_curvature()),
+                // Before controlsd's own smoothing, so the delay runs from what the
+                // model asked for to the car's response (carrot smooths again
+                // after the model; measured after it, the delay came out short
+                // and EV6 never accepted an estimate).
+                curvature: f64::from(value.get_desired_curvature_target()),
             }
         }
         event::LiveCalibration(value) => {
@@ -128,6 +139,7 @@ pub fn encode(packet: &Packet, timestamp: u64, valid: bool) -> Result<Vec<u8>, E
     target.set_lateral_delay_estimate_std(float(packet.std)?);
     target.set_valid_blocks(packet.valid_blocks);
     target.set_cal_perc(packet.percent);
+    target.set_from_controls_target(true);
     target.set_status(match packet.status {
         Status::Unestimated => live_delay_data::Status::Unestimated,
         Status::Estimated => live_delay_data::Status::Estimated,

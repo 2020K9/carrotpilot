@@ -16,6 +16,13 @@ use openpilot_control_policy::{
     vehicle::VehicleModel,
 };
 
+/// The laneless smoothing of the model's curvature in controlsd (carrot c4-v1).
+/// lagd measures the lateral delay from the curvature before this filter
+/// (`desiredCurvatureTarget`), so `liveDelay` includes it; places that need
+/// the actuator alone subtract it. Same value as
+/// `openpilot_torqued::CONTROLS_LATERAL_SMOOTH_S`.
+pub const LANELESS_SMOOTH_S: f64 = 0.1;
+
 pub struct Command {
     pub enabled: bool,
     pub lateral: bool,
@@ -43,6 +50,9 @@ pub struct Controls {
     pub meb: Option<Pid>,
     pub curvature: f64,
     pub desired: f64,
+    /// The curvature aimed at before controlsd's own smoothing
+    /// (`controlsState.desiredCurvatureTarget`, lagd's input).
+    pub target: f64,
     pub safety_limited: bool,
     pub lateral_startup: openpilot_control_policy::lateral_readiness::Gate,
     pub lateral_started: bool,
@@ -106,6 +116,7 @@ impl Controls {
             meb,
             curvature: 0.,
             desired: 0.,
+            target: 0.,
             safety_limited: false,
             lateral_startup: Default::default(),
             lateral_started: false,
@@ -199,7 +210,15 @@ impl Controls {
             && input.carrot.turn_speed.abs() > f64::from(params.integer("UseLaneLineCurveSpeed")?);
         let tau = params.float("LatSmoothSec")? * 0.01;
         let delay = params.float("SteerActuatorDelay")? * 0.01;
-        let delay = if delay == 0. { input.delay } else { delay };
+        // liveDelay runs from the laneless target to the car's response, so it
+        // includes the laneless filter; the lane path below has its own (tau).
+        let delay = if delay != 0. {
+            delay
+        } else if self.config.meb() {
+            input.delay
+        } else {
+            maximum(input.delay - LANELESS_SMOOTH_S, 0.)
+        };
         let lag = || {
             drive::lag_adjusted(
                 cs.speed,
@@ -211,19 +230,20 @@ impl Controls {
                 },
             )
         };
-        let new = if !lateral {
-            self.curvature
+        // (aim, smoothing time constant applied to it)
+        let (aim, filter) = if !lateral {
+            (self.curvature, None)
         } else if self.config.meb() {
             if input.lateral.lane_lines && !input.lateral.curvatures.is_empty() {
-                smooth(lag()?, self.desired, tau)
+                (lag()?, Some(tau))
             } else {
-                input.model.desired_curvature
+                (input.model.desired_curvature, None)
             }
         } else if self.lane_lines {
             if input.lateral.curvatures.is_empty() {
-                self.curvature
+                (self.curvature, None)
             } else {
-                smooth(lag()?, self.desired, tau)
+                (lag()?, Some(tau))
             }
         } else {
             let model = &input.model;
@@ -279,11 +299,15 @@ impl Controls {
                 path_x: &model.path_x,
                 path_y: &model.path_y,
             });
-            smooth(
+            (
                 model.desired_curvature + correction + boost + pocket,
-                self.desired,
-                0.1,
+                Some(LANELESS_SMOOTH_S),
             )
+        };
+        self.target = aim;
+        let new = match filter {
+            Some(tau) => smooth(aim, self.desired, tau),
+            None => aim,
         };
         if !lateral || self.lane_lines || self.config.meb() {
             self.centering = Centering::default();
