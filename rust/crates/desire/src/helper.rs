@@ -1656,14 +1656,23 @@ impl DesireHelper {
         }
         // Origin is latched before injected lamps can look like driver input.
         // preLaneChange is excluded: indicate only actual lane changes.
-        let turning = matches!(self.desire, 1 | 2);
-        let changing = matches!(self.lane_change_state, State::Starting | State::Finishing);
-        let continuing = if self.auto_turn_signal_lane_change {
-            changing
+        // An ATC turn whose desire waits for the turn point keeps its lamp on
+        // from the turn cue: lamps that follow the desire (CAN-FD SPAS) stayed
+        // dark until 9-18 m before the junction (00000d17 segments 3-5).
+        let desire_turning = matches!(self.desire, 1 | 2);
+        let turning = desire_turning || self.turn_near_wait != 0;
+        let turn_side = if desire_turning {
+            self.lane_change_direction
         } else {
-            turning
+            self.turn_near_wait
         };
-        if !continuing || self.lane_change_direction != self.auto_turn_signal {
+        let changing = matches!(self.lane_change_state, State::Starting | State::Finishing);
+        let (continuing, signal_side) = if self.auto_turn_signal_lane_change {
+            (changing, self.lane_change_direction)
+        } else {
+            (turning, turn_side)
+        };
+        if !continuing || signal_side != self.auto_turn_signal {
             self.auto_turn_signal = 0;
         }
         if self.auto_turn_signal == 0
@@ -1683,7 +1692,7 @@ impl DesireHelper {
         }
         if self.auto_turn_signal == 0 && atc_enabled && !driver_enabled && self.atc_active == 1 {
             if turning && matches!(self.atc_type.as_str(), "turn left" | "turn right") {
-                self.auto_turn_signal = self.lane_change_direction;
+                self.auto_turn_signal = turn_side;
                 self.auto_turn_signal_lane_change = false;
             } else if self.lane_change_state == State::Starting && atc_only {
                 self.auto_turn_signal = self.lane_change_direction;
@@ -1842,9 +1851,13 @@ fn last_lane(side: &SideState) -> bool {
 /// starts within these distances of TMAP's point (or `TURN_NEAR_S` of travel,
 /// if longer), so TMAP's ±10 m still gives the desire before the driver's
 /// onset, and never 40-70 m early. The blinker is not delayed.
+///
+/// Right turns get more lead (00000d17 segment 4: the desire at 9 m and 22 km/h,
+/// the wheel only at -60 deg 7 m past the point, the driver took over).
 const TURN_LEFT_NEAR_M: f64 = 20.0;
-const TURN_RIGHT_NEAR_M: f64 = 10.0;
+const TURN_RIGHT_NEAR_M: f64 = 16.0;
 const TURN_NEAR_S: f64 = 1.2;
+const TURN_RIGHT_NEAR_S: f64 = 2.2;
 
 /// Past TMAP's turn point far enough that a line still seen no longer holds the
 /// turn: at the point for a left turn, 20 m on for a right turn (a slip lane
@@ -1863,15 +1876,15 @@ const TURN_RIGHT_LINE_PASSED_M: f64 = -20.0;
 
 fn turn_near(nav: &crate::types::Navigation, side: u8, v_ego: f64) -> bool {
     let distance = nav.x_dist_to_turn;
-    let base = if side == 1 {
-        TURN_LEFT_NEAR_M
+    let (base, seconds) = if side == 1 {
+        (TURN_LEFT_NEAR_M, TURN_NEAR_S)
     } else {
-        TURN_RIGHT_NEAR_M
+        (TURN_RIGHT_NEAR_M, TURN_RIGHT_NEAR_S)
     };
     // No usable distance for this side's turn: do not hold the turn back.
     nav.x_turn_info != i32::from(side)
         || !distance.is_finite()
-        || distance <= base.max(v_ego.max(0.0) * TURN_NEAR_S)
+        || distance <= base.max(v_ego.max(0.0) * seconds)
 }
 
 fn classify(
@@ -2300,9 +2313,10 @@ mod pocket_tests {
 
     #[test]
     fn a_navigation_turn_desire_waits_for_the_turn_point_but_the_blinker_does_not() {
-        for (kind, info, side, far, near) in
-            [("turn left", 1, 1, 34., 18.), ("turn right", 2, 2, 15., 9.)]
-        {
+        for (kind, info, side, far, near) in [
+            ("turn left", 1, 1, 34., 18.),
+            ("turn right", 2, 2, 22., 15.),
+        ] {
             let mut helper = DesireHelper::new(false, None);
             let mut wait = input(20., kind, false);
             wait.navigation.x_turn_info = info;
@@ -2310,6 +2324,10 @@ mod pocket_tests {
             run(&mut helper, &wait, 40);
             assert_eq!(helper.desire, 0, "{kind}: no desire at {far} m");
             assert_eq!(helper.turn_near_wait, side, "{kind}: waiting side");
+            assert_eq!(
+                helper.auto_turn_signal, side,
+                "{kind}: the lamp while waiting"
+            );
             let mut near_input = wait.clone();
             near_input.navigation.x_dist_to_turn = near;
             run(&mut helper, &near_input, 5);
