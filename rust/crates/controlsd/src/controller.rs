@@ -300,7 +300,13 @@ impl Controls {
                 path_y: &model.path_y,
             });
             (
-                model.desired_curvature + correction + boost + pocket,
+                crate::turn_gain::apply(
+                    model.desired_curvature,
+                    cs.speed,
+                    f64::from(params.integer("TurnCurvGain")?) * 0.01,
+                ) + correction
+                    + boost
+                    + pocket,
                 Some(LANELESS_SMOOTH_S),
             )
         };
