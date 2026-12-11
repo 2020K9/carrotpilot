@@ -159,7 +159,8 @@
                 "LatSmoothSec",
                 "LatSuspendAngleDeg",
                 "CustomSR",
-                "SteerRatioRate"
+                "SteerRatioRate",
+                "TurnCurvGain"
               ]
             },
             {
@@ -204,7 +205,6 @@
                 "LanelessCentering",
                 "JetlinkLaneChangeBoost",
                 "PocketLaneHold",
-                "TurnCurvGain",
                 "JetlinkJoinDriving"
               ]
             },
@@ -3162,11 +3162,11 @@
       "display_unit": "percent"
     },
     {
-      "group": "레인모드",
+      "group": "조향일반",
       "name": "TurnCurvGain",
       "title": "저속 회전 조향 보강 (100)%",
-      "descr": "교차로 좌우회전에서 모델이 요청하는 조향(곡률)을 키웁니다. 100: 사용안함, 120: 1.2배(실주행 기록상 운전자가 더해 준 양의 중앙값), 200: 최대. 22km/h 이하에서 전부, 32km/h 이상에서는 꺼지고, 반경 100m보다 급하게 돌 때만 동작합니다. 차량 조향 한계는 그대로 지킵니다.",
-      "egroup": "LANE",
+      "descr": "교차로 좌우회전에서 모델이 요청하는 조향(곡률)을 키웁니다. 100: 사용안함, 120: 1.2배(실주행 기록상 운전자가 더해 준 양의 중앙값), 200: 최대. 22km/h 이하에서 전부, 32km/h 이상에서는 꺼지고, 반경 100m보다 급하게 돌 때만 동작합니다. 레인리스 주행에서만 동작하며(레인 모드로 바꾸지 않음) 차량 조향 한계는 그대로 지킵니다.",
+      "egroup": "LAT",
       "etitle": "Slow turn steering boost (100)%",
       "edescr": "Scales the curvature the model asks for in intersection turns. 100: off, 120: 1.2x (median of what drivers added in recorded turns), 200: maximum. Full at or below 22 km/h, off from 32 km/h, and only when turning tighter than a 100 m radius. The car's steering limits still apply.",
       "cgroup": "转向",
