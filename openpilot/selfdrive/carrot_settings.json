@@ -189,9 +189,9 @@
             },
             {
               "id": "STEER_LANEMODE",
-              "ko": "레인모드",
-              "en": "Lane Mode",
-              "zh": "车道模式",
+              "ko": "레인리스/레인모드",
+              "en": "Laneless / Lane Mode",
+              "zh": "无车道线/车道模式",
               "params": [
                 "LatMpcPathCost",
                 "LatMpcMotionCost",
@@ -906,7 +906,7 @@
       "unit": 10
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "LatMpcPathCost",
       "title": "*LATMPC.PathCost(200)",
       "descr": "(레인모드) 경로추종가중치 \n 높으면 경로우선시함.",
@@ -922,7 +922,7 @@
       "unit": 10
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "LatMpcMotionCost",
       "title": "*LATMPC.MotionCost(7)",
       "descr": "(레인모드) 헤딩가중치",
@@ -938,7 +938,7 @@
       "unit": 1
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "LatMpcAccelCost",
       "title": "*LATMPC.AccelCost(120)",
       "descr": "(레인모드) 횡가속도제한 \n 낮으면 민첩성증가 안정성감소",
@@ -954,7 +954,7 @@
       "unit": 10
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "LatMpcJerkCost",
       "title": "*LATMPC.JerkCost(4)",
       "descr": "(레인모드) 낮추면 빠른조향허용 \n 부드러움 감소",
@@ -970,7 +970,7 @@
       "unit": 1
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "LatMpcSteeringRateCost",
       "title": "*LATMPC.SteerRateCost(7)",
       "descr": "(레인모드) 조향변화율제한 \n 낮추면 조향이 적극적",
@@ -986,7 +986,7 @@
       "unit": 100
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "LatMpcInputOffset",
       "title": "*LATMPC.InputOffset(4)",
       "descr": "(레인모드) Mpc입력보상 \n 값이 크면 일찍커브에 진입함",
@@ -3060,7 +3060,7 @@
       "control": "select"
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "UseLaneLineSpeed",
       "title": "레인모드: 속도(0)",
       "descr": "설정 속도 이상일 때 레인모드를 사용합니다. 모델 속도 궤적의 시작값이 실제 차속의 70% 미만이거나 끝값이 시작값의 70% 미만이면 레인리스로 전환하며, 약 1초간 정상 조건을 확인한 뒤 복귀합니다.",
@@ -3077,7 +3077,7 @@
       "display_unit": "speedKph"
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "UseLaneLineCurveSpeed",
       "title": "레인모드: 커브속도(0)",
       "descr": "레인모드를 설정속도 이하에서는 사용하지 않습니다.",
@@ -3094,7 +3094,7 @@
       "display_unit": "speedKph"
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "AdjustLaneOffset",
       "title": "레인모드: 차선조절옵셋 (0)cm",
       "descr": "도로경계쪽/커브안쪽으로 보정합니다.",
@@ -3111,7 +3111,7 @@
       "display_unit": "distanceCm"
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "LanelessCentering",
       "title": "레인리스: 차선중앙 보정 (0)%",
       "descr": "레인리스 주행에서 모델이 한쪽으로 치우칠 때 차선 중앙으로 살짝 당깁니다. 0: 사용안함, 100: 기본(최대 횡가속 0.15m/s²), 200: 최대(0.30m/s²). 30km/h 이상, 양쪽 차선이 보이고 차로변경·회전·ATC·핸들조작이 없을 때만 동작합니다.",
@@ -3128,7 +3128,7 @@
       "display_unit": "percent"
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "JetlinkLaneChangeBoost",
       "title": "Jetlink 차선변경 보강 (100)%",
       "descr": "폰 모델(N16·LS2-nav)의 차선변경 조향(길 굽음을 뺀 부분)을 키웁니다. 100: 사용안함, 170: 1.7배(서울 주행 기록상 내부 모델 수준), 250: 최대. 차선변경 시작 단계에서만, 차선이 보이고 20km/h 이상이며 핸들 조작이 없을 때 동작합니다. 반경 150m보다 급한 커브에서는 끄고 추가 횡가속은 최대 0.6m/s²입니다.",
@@ -3145,7 +3145,7 @@
       "display_unit": "percent"
     },
     {
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "name": "PocketLaneHold",
       "title": "포켓차로 앞 차로 유지 (0)%",
       "descr": "1차로 왼쪽에 좌회전 포켓차로가 열려 차로가 벌어질 때, 모델이 벌어진 폭의 가운데로 가는 것을 오른쪽 차선 기준으로 잡아 줍니다. 0: 사용안함, 100: 추가 횡가속 최대 0.5m/s². 오른쪽으로만 보정하며 30km/h 이상, 양쪽 차선과 오른쪽 옆 차로가 보이고 차로 변경·회전·ATC·깜빡이·핸들 조작이 없고 내비가 왼쪽을 안내하지 않을 때만 동작합니다.",
@@ -3162,7 +3162,7 @@
       "display_unit": "percent"
     },
     {
-      "group": "조향일반",
+      "group": "조향튜닝",
       "name": "TurnCurvGain",
       "title": "저속 회전 조향 보강 (100)%",
       "descr": "교차로 좌우회전에서 모델이 요청하는 조향(곡률)을 키웁니다. 100: 사용안함, 120: 1.2배(실주행 기록상 운전자가 더해 준 양의 중앙값), 200: 최대. 22km/h 이하에서 전부, 32km/h 이상에서는 꺼지고, 반경 100m보다 급하게 돌 때만 동작합니다. 레인리스 주행에서만 동작하며(레인 모드로 바꾸지 않음) 차량 조향 한계는 그대로 지킵니다.",
