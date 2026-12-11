@@ -414,13 +414,13 @@ impl Controls {
                 path_x: &model.path_x,
                 path_y: &model.path_y,
             });
+            // K9: the turn and curve gains scale the model request first; the
+            // laneless damping below then smooths whatever they produced.
             let turned = crate::turn_gain::apply(
                 model.desired_curvature,
                 cs.speed,
                 f64::from(params.integer("TurnCurvGain")?) * 0.01,
             );
-            // One speed band up from the turn gain: the same model request,
-            // scaled once the car is above 32 km/h and the bend is real.
             let curved = self.curve_gain.apply(&crate::curve_gain::Sample {
                 // A key table that does not know the setting yet must read as its
                 // registry default (100, off) instead of failing the frame.
@@ -435,10 +435,9 @@ impl Controls {
                     || model.lane_change_starting
                     || boost != 0.,
             });
-            (
-                curved + correction + boost + pocket,
-                Some(LANELESS_SMOOTH_S),
-            )
+            let target = curved + correction + boost + pocket;
+            let tau = drive::laneless_curvature_smooth_tau(cs.speed, target, self.desired)?;
+            (target, Some(tau))
         };
         self.target = aim;
         let new = match filter {
