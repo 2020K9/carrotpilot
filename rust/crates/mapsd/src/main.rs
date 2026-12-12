@@ -121,20 +121,43 @@ fn mapbox_token(params: &openpilot_params::Params) -> String {
         .unwrap_or_else(|| text(params, "MapboxPublicKey"))
 }
 
-/// As carrot: a Mapbox token wins; otherwise a configured PMTiles URL.
-fn remote(params: &openpilot_params::Params) -> (String, Option<Source>) {
-    let token = mapbox_token(params);
-    if !token.is_empty() {
-        return (
-            format!("mapbox:{}", token.len()),
-            Some(Source::Mapbox(Mapbox::new(token))),
-        );
+// Compare the token itself, not just its length, but only log the source kind.
+#[derive(PartialEq)]
+enum TileConfig {
+    Mapbox(String),
+    Archive(String),
+    Offline,
+}
+
+impl TileConfig {
+    fn read(params: &openpilot_params::Params) -> Self {
+        let token = mapbox_token(params);
+        if !token.is_empty() {
+            return Self::Mapbox(token);
+        }
+        let url = text(params, "MapTilesUrl");
+        if url.starts_with("https://") || url.starts_with("http://") {
+            Self::Archive(url)
+        } else {
+            Self::Offline
+        }
     }
-    let url = text(params, "MapTilesUrl");
-    if url.starts_with("https://") || url.starts_with("http://") {
-        return (url.clone(), Some(Source::Archive(Archive::new(url))));
+
+    fn connect(&self) -> Option<Source> {
+        match self {
+            Self::Mapbox(token) => Some(Source::Mapbox(Mapbox::new(token.clone()))),
+            Self::Archive(url) => Some(Source::Archive(Archive::new(url.clone()))),
+            Self::Offline => None,
+        }
     }
-    (String::new(), None)
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Mapbox(_) => "mapbox",
+            Self::Archive(_) => "url",
+            Self::Offline => "none",
+        }
+    }
 }
 
 fn store_root() -> PathBuf {
@@ -275,9 +298,12 @@ impl PanelTiles {
         Ok(Self { shared })
     }
 
-    fn set_token(&self, token: String) {
+    fn set_token(&self, config: &TileConfig) {
         if let Ok(mut state) = self.shared.lock() {
-            state.0 = token;
+            match config {
+                TileConfig::Mapbox(token) => state.0.clone_from(token),
+                _ => state.0.clear(),
+            }
         }
     }
 
@@ -320,9 +346,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Options::default(),
     )?;
     let mut renderer = MapRenderer::default();
-    let (mut remote_key, source) = remote(&params);
+    let mut config = TileConfig::read(&params);
     let clock: Box<dyn FnMut() -> f64 + Send> = Box::new(monotonic);
-    let mut tiles = HybridTiles::new(&store_root(), source, clock)?;
+    let mut tiles = HybridTiles::new(&store_root(), config.connect(), clock)?;
     let mut route: Vec<[f64; 2]> = Vec::new();
     let mut route_id = 0u64;
     let mut selection = RouteSelection::default();
@@ -331,13 +357,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut tracker: Option<RouteTracker> = None;
     let mut position = ParkedPosition::default();
     let panel = PanelTiles::start(Arc::clone(&stop))?;
+    panel.set_token(&config);
     let mut panel_style: Option<display::Style> = None;
     let (mut route_generation, mut panel_route) = (0u64, None::<u64>);
     let (mut next_render, mut next_config, mut was_ready) = (0f64, 0f64, false);
     let (mut demand_checked, mut wanted, mut retry_at, mut next_preview) =
         (0f64, false, 0f64, 0f64);
     let (mut car_heading, mut route_align) = (true, false);
-    let black = vec![0u8; MAP_BYTES];
     let out = Path::new(output::PATH);
     let preview_dir = Path::new(preview::PREVIEW_PATH)
         .parent()
@@ -347,12 +373,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let now = monotonic();
         if now >= next_config {
             next_config = now + 5.;
-            panel.set_token(mapbox_token(&params));
-            let (key, source) = remote(&params);
-            if key != remote_key {
-                remote_key = key;
+            let current = TileConfig::read(&params);
+            if current != config {
+                config = current;
+                panel.set_token(&config);
                 let clock: Box<dyn FnMut() -> f64 + Send> = Box::new(monotonic);
-                tiles = HybridTiles::new(&store_root(), source, clock)?;
+                tiles = HybridTiles::new(&store_root(), config.connect(), clock)?;
+                // Decoded roads and cached gaps belong to the previous source.
+                renderer = MapRenderer::default();
                 retry_at = 0.;
                 next_render = 0.;
             }
@@ -426,7 +454,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             route_id,
             rendered_ns: (started * 1e9) as u64,
             valid: false,
-            image: black.clone(),
+            image: Vec::new(),
         };
         let mut reason = if !wanted {
             "idle"
@@ -490,6 +518,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None => reason = "route_position",
             }
         }
+        if !map.valid {
+            map.image.resize(MAP_BYTES, 0);
+        }
         let finished = monotonic();
         let elapsed = finished - started;
         if elapsed >= 0.5 {
@@ -506,14 +537,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 interval.max(1.)
             };
         if wanted {
-            let tiles = if remote_key.starts_with("mapbox:") {
-                "mapbox"
-            } else if remote_key.is_empty() {
-                "none"
-            } else {
-                "url"
-            };
-            status.count(reason, tiles, finished, logger.as_mut());
+            status.count(reason, config.label(), finished, logger.as_mut());
         }
         if wanted || ready {
             if let Err(error) = output::write(out, &map) {
@@ -531,4 +555,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotating_a_token_of_the_same_length_replaces_the_map_source() {
+        let old = TileConfig::Mapbox("first".into());
+        let new = TileConfig::Mapbox("other".into());
+        assert!(old != new);
+        assert_eq!(old.label(), "mapbox");
+        assert_eq!(new.label(), "mapbox");
+    }
 }
