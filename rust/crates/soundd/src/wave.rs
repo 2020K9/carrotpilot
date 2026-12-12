@@ -102,10 +102,14 @@ fn decode(data: &[u8], channels: u16, rate: u32, volume: f64) -> Result<Vec<f32>
         let original = index.to_f64().ok_or(Error::Contract("sample index"))? / factor;
         let lower = original.to_usize().ok_or(Error::Contract("sample index"))?;
         let upper = (lower + 1).min(samples.len() - 1);
-        let sample = samples[lower]
-            * (upper.to_f64().ok_or(Error::Contract("sample index"))? - original)
-            + samples[upper]
-                * (original - lower.to_f64().ok_or(Error::Contract("sample index"))?);
+        let sample = if lower == upper {
+            // The last frame has no right neighbour. Hold it through its interval.
+            samples[lower]
+        } else {
+            samples[lower] * (upper.to_f64().ok_or(Error::Contract("sample index"))? - original)
+                + samples[upper]
+                    * (original - lower.to_f64().ok_or(Error::Contract("sample index"))?)
+        };
         output.push(
             sample
                 .to_f32()
@@ -120,6 +124,16 @@ fn decode(data: &[u8], channels: u16, rate: u32, volume: f64) -> Result<Vec<f32>
 #[cfg(test)]
 mod tests {
     use super::decode;
+
+    #[test]
+    fn resampling_preserves_the_last_frame_including_single_frame_clips() {
+        let data = [0, 0, 0, 64];
+        let mono = decode(&data, 1, 24_000, 1.).unwrap();
+        assert_eq!(mono, [0., 0.25, 0.5, 0.5]);
+        let single = decode(&data[2..], 1, 16_000, 0.5).unwrap();
+        assert_eq!(single, [0.25; 3]);
+        assert!(decode(&[], 1, 24_000, 1.).unwrap().is_empty());
+    }
 
     #[test]
     fn native_rate_scales_mono_and_mixes_stereo_before_rounding() {
