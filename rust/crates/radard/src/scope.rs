@@ -57,7 +57,7 @@ pub fn visible<'a>(
         .filter(|value| {
             value.distance < 5.
                 || value.projection.d_path.abs() <= overlap
-                || protected.contains(&value.point.identity())
+                || (!protected.is_empty() && protected.contains(&value.point.identity()))
                 || primary.is_some_and(|distance| value.distance < distance)
                 || value.distance <= nearest[usize::from(value.projection.d_path > 0.)] + 1.
         })

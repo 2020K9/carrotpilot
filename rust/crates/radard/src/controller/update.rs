@@ -4,7 +4,7 @@ use crate::{
     lead::{self, Entry},
     math::maximum,
     path::Path,
-    point::{Identity, Point, TrackId},
+    point::{Point, TrackId},
     predictor,
     primary::{self, constants::*, source, stationary_geometry::cross_position_cost},
     scope,
@@ -50,23 +50,27 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
     fn display_leads(
         &self,
         scoped: &[scope::Scoped<'_>],
-        extra: HashSet<Identity>,
+        estimates: &[trajectory_cutin::Estimate],
     ) -> Result<[Vec<Lead>; 3], Error> {
         let projections: std::collections::HashMap<_, _> = scoped
             .iter()
-            .map(|value| (value.point.identity(), value.projection))
+            .map(|value| {
+                let key = (value.point.source.as_str(), value.point.track_id);
+                (key, value.projection)
+            })
             .collect();
-        let mut visible: HashSet<_> = scope::visible(scoped, None, &HashSet::new())
+        let visible: HashSet<_> = scope::visible(scoped, None, &HashSet::new())
             .into_iter()
-            .map(Point::identity)
+            .chain(estimates.iter().map(|estimate| &estimate.point))
+            .map(|point| (point.source.as_str(), point.track_id))
             .collect();
-        visible.extend(extra);
         let mut result = [Vec::new(), Vec::new(), Vec::new()];
         for value in scoped {
-            if !visible.contains(&value.point.identity()) {
+            let key = (value.point.source.as_str(), value.point.track_id);
+            if !visible.contains(&key) {
                 continue;
             }
-            let d_path = projections[&value.point.identity()].d_path;
+            let d_path = projections[&key].d_path;
             let lead = self.radar_lead(value.point, d_path, 0.03, 0.)?;
             let index = if d_path.abs() < 1.8 {
                 1
@@ -102,7 +106,13 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
         self.lead_dynamics.update(&points, time - skew);
         let matches = self.front_kinematic_associator.update(&points);
         let selected = source::dpath_primary(&points, self.enable_radar_tracks);
-        let stationary = source::dpath_fallback(&points, self.enable_radar_tracks);
+        // The stationary matcher discards every SCC point. In radar modes all
+        // other points are eligible for that filter, including corner tracks.
+        let stationary = if self.enable_radar_tracks > 0 {
+            points.as_slice()
+        } else {
+            &[]
+        };
         let allowed: HashSet<String> = if self.enable_radar_tracks <= -2 {
             HashSet::new()
         } else if self.enable_radar_tracks <= 0 {
@@ -123,7 +133,7 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
                 yaw_rate: yaw,
                 allowed_output_sources: Some(&allowed),
             },
-            Some(&stationary),
+            Some(stationary),
         );
         let vision = self.primary_matcher._vision_fallback;
         if matches!(self.enable_radar_tracks, -1 | 0) {
@@ -152,10 +162,7 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
         if matched.is_some() {
             self.scc_primary_fallback_matcher.reset();
         } else if self.enable_radar_tracks == 2 {
-            let selected: Vec<_> = source::primary_points(&points, 2)
-                .into_iter()
-                .filter(|point| point.source == "scc")
-                .collect();
+            let selected: Vec<_> = source::scc_points(&points, 2).cloned().collect();
             let allowed = HashSet::from(["scc".to_owned()]);
             matched = self.scc_primary_fallback_matcher.update(
                 &primary::Frame {
@@ -262,14 +269,18 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
         }
         let mut motion = self.select_motion_points(&points);
         if self.motion_sensor == "corner" {
-            let matched_front: HashSet<_> = matches.values().map(Point::identity).collect();
+            let matched_front: HashSet<_> = matches
+                .values()
+                .filter(|point| point.source == "frontRadar")
+                .map(|point| point.track_id)
+                .collect();
             motion.extend(
                 points
                     .iter()
                     .filter(|point| {
                         point.source == "frontRadar"
                             && point.v_rel.abs() <= 5.
-                            && !matched_front.contains(&point.identity())
+                            && !matched_front.contains(&point.track_id)
                     })
                     .cloned(),
             );
@@ -289,11 +300,7 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
                 matches: Some(&matches),
             })?
             .to_vec();
-        let estimate_ids = estimates
-            .iter()
-            .map(|estimate| estimate.point.identity())
-            .collect();
-        let [leads_left, leads_center, leads_right] = self.display_leads(&scoped, estimate_ids)?;
+        let [leads_left, leads_center, leads_right] = self.display_leads(&scoped, &estimates)?;
         let active = self.lead_two_tracker.active_identity.clone();
         let mut candidates = Vec::new();
         let mut confirmed_leads = Vec::new();
@@ -393,19 +400,18 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
                 .partial_cmp(&(b.d_rel, -b.score))
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        let front_motion = if self.motion_sensor == "front" {
-            motion.clone()
+        let front_points;
+        let front_projections;
+        let (front_motion, front_scoped) = if self.motion_sensor == "front" {
+            (&motion, &scoped)
         } else {
-            points
+            front_points = points
                 .iter()
                 .filter(|point| point.source == "frontRadar")
                 .cloned()
-                .collect()
-        };
-        let front_scoped = if self.motion_sensor == "front" {
-            scoped.clone()
-        } else {
-            scope::points(&front_motion, &path)
+                .collect::<Vec<_>>();
+            front_projections = scope::points(&front_points, &path);
+            (&front_points, &front_projections)
         };
         let primary_id = lead_one
             .filter(|lead| lead.radar)
@@ -419,10 +425,10 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             time_s: time,
             v_ego,
             yaw_rate: yaw,
-            points: &front_motion,
+            points: front_motion,
             path: &path,
             requested: &requested,
-            scoped: Some(&front_scoped),
+            scoped: Some(front_scoped),
         })?;
         let probability = predictions
             .iter()
@@ -460,7 +466,7 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             }
         }
         let mut shadow_inputs = Vec::new();
-        for value in &front_scoped {
+        for value in front_scoped {
             let point = value.point;
             let identity = CandidateIdentity(point.source.clone(), point.track_id, 0);
             let retained = active.as_ref() == Some(&identity);
