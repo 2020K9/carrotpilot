@@ -297,7 +297,11 @@ impl CarrotServ {
         let route_speed = (input.route_speed * self.settings.map_turn_factor).max(curve_floor);
         let use_route =
             (mode == 2 && self.nav.x_turn_distance.abs() < 500.) || matches!(mode, 3 | 4);
-        let route_cap = if use_route { route_speed } else { f64::INFINITY };
+        let route_cap = if use_route {
+            route_speed
+        } else {
+            f64::INFINITY
+        };
         let mut candidates = [
             (atc.desired, "atc"),
             (next_atc.desired, "atc2"),
