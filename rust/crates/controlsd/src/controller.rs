@@ -188,15 +188,13 @@ impl Controls {
             && steerable;
         // AlwaysLateral must also stop while manager drains workers for an impact reboot.
         let impact_reboot = params.boolean("ImpactDashcamReboot")?;
-        // suspend.update returns "lateral may run"; only a frame that asked for
-        // lateral and was refused by the suspend timer is suspended.
-        let asked = lateral;
-        let suspended = asked && !self.suspend.update(cs, lateral, params)?;
-        let lateral = !suspended
-            && lateral
-            && lateral_ready
-            && !input.vehicle_fault
-            && !impact_reboot;
+        // suspend.update returns "lateral may run". It is called on every frame,
+        // exactly as the gate did before this log existed, so its timers (1 s to
+        // enter, 0.5 s to release) keep running while lateral is off; the frame
+        // was suspended only when it asked for lateral and the timer refused.
+        let allowed = self.suspend.update(cs, lateral, params)?;
+        let suspended = lateral && !allowed;
+        let lateral = allowed && lateral_ready && !input.vehicle_fault && !impact_reboot;
         // The log's reason for this frame: the same checks, in the same order.
         let reason = if lateral {
             Off::Active
@@ -265,10 +263,10 @@ impl Controls {
         if input.vehicle_fault {
             gate_flags |= F::VEHICLE_FAULT;
         }
-        if always {
+        if always && !input.selfdrive.active {
             gate_flags |= F::ALWAYS_LATERAL;
         }
-        if jetlink_lost {
+        if always_param && jetlink_lost {
             gate_flags |= F::JETLINK_LOST;
         }
         if impact_reboot {
@@ -276,9 +274,6 @@ impl Controls {
         }
         if input.lateral.lane_lines && input.lateral.curvatures.is_empty() {
             gate_flags |= F::LANE_MISSING;
-        }
-        if input.torque_checks && input.torque.use_params {
-            gate_flags |= F::LIVE_TORQUE;
         }
         if !input.model_checks {
             gate_flags |= F::MODEL_STALE;
@@ -483,6 +478,11 @@ impl Controls {
         // ratio/delay/geometry/smoothing this frame used. NaN where this kind
         // of tuning has no such value.
         let held = self.lateral.applied;
+        // The estimate the table actually holds (Lateral::record marks the
+        // source where the coefficients change), not merely "the param is on".
+        if held.source == 1 {
+            gate_flags |= F::LIVE_TORQUE;
+        }
         let applied = AppliedTuning {
             custom: held.custom,
             custom_gains: held.custom_gains,
