@@ -615,6 +615,17 @@ class CenterStream:
 
 
 # ---- raylib 쪽 (HUD 렌더러에서 호출)
+def _rl():
+  """HUD 가 실제로 쓰는 raylib 바인딩은 클러스터 렌더러와 같은 `pyray` 다.
+
+  (pip 의 `raylib` CFFI 패키지는 심볼이 달라 `gen_image_color` 조차 없다 — 2026-12-12
+  젯슨 journal: "module 'raylib' has no attribute 'gen_image_color'". 렌더러와 같은
+  모듈을 써야 텍스처·GL 상태도 한 쪽으로 모인다.)
+  """
+  import pyray
+  return pyray
+
+
 class CenterTexture:
   """최신 프레임을 raylib 텍스처로 올리고 HUD 가운데 사각형에 그린다."""
 
@@ -630,7 +641,7 @@ class CenterTexture:
     self._dumped = False
 
   def _update(self, frame: Frame):
-    import raylib as rl
+    rl = _rl()
     import numpy as np
     if not (0 < frame.width <= 4096 and 0 < frame.height <= 4096 and frame.width * frame.height <= 4096 * 2160):
       raise ValueError("invalid frame dimensions")
@@ -639,13 +650,16 @@ class CenterTexture:
     recreate = self._texture is None or self._texture.width != frame.width or self._texture.height != frame.height
     if not recreate and self._sequence == frame.sequence:
       return self._texture
-    rgba_format = 7  # raylib PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+    rgba_format = int(getattr(rl, "PIXELFORMAT_UNCOMPRESSED_R8G8B8A8", 7))  # RGBA8
     shape = (frame.height, frame.width, 4)
     if self._rgba is None or self._rgba.shape != shape:
       self._rgba = np.empty(shape, dtype=np.uint8)
       self._rgba[:, :, 3] = 255
     self._rgba[:, :, :3] = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
-    ptr = rl.ffi.cast("void *", rl.ffi.from_buffer("unsigned char[]", self._rgba))
+    try:
+      ptr = rl.ffi.cast("void *", rl.ffi.from_buffer("const unsigned char[]", self._rgba))
+    except (TypeError, BufferError):                    # numpy 버퍼를 cffi 가 못 받는 빌드면 한 번 복사
+      ptr = rl.ffi.cast("void *", rl.ffi.from_buffer("const unsigned char[]", self._rgba.tobytes()))
     if recreate:
       texture = None
       try:
@@ -683,7 +697,7 @@ class CenterTexture:
     frame = self.stream.latest()
     if frame is None:
       return False
-    import raylib as rl
+    rl = _rl()
     texture = self._update(frame)
     sx, sy, sw, sh = cover_source_rect(frame.width, frame.height, width, height, align_x)
     source = rl.Rectangle(sx, sy, sw, sh)
@@ -719,7 +733,7 @@ class CenterTexture:
   def close(self):
     self._rgba = None
     if self._texture is not None:
-      import raylib as rl
+      rl = _rl()
       rl.unload_texture(self._texture)
       self._texture = None
       self._sequence = -1
@@ -806,6 +820,8 @@ def attach(renderer_cls, x0: float = 392.0, x1: float = 1552.0, height: float = 
 
   renderer_cls._k9l_draw_road = _wrapped_draw_road
   renderer_cls._cv3d_attached = True
+  # hud.py 의 상태 파일(display_metrics['cv3d'])이 이 이름으로 송신 상태를 읽는다.
+  renderer_cls._cv3d_stream = stream
   print(f'cv3d: centre panel attached to {renderer_cls.__name__} '
         f'{x0:.0f}-{x1:.0f}x{height:.0f} (rotate {stream.rotate})', flush=True)
   return tex
