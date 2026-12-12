@@ -1148,8 +1148,8 @@ impl DesireHelper {
         // AtcLaneChangeNoBsd lets a car without BSD start them by itself anyway.
         self.bsd_seen[0] |= car.left_blindspot;
         self.bsd_seen[1] |= car.right_blindspot;
-        // To the left only by itself when TMAP's lane guidance puts the car in
-        // lane 2 or beyond: on an undivided road the lane beyond the left line
+        // To the left only by itself when TMAP shows a route lane to the left
+        // of the car: on an undivided road the lane beyond the left line
         // may be the oncoming one, and without the line's colour the model's
         // road edge counts it (00000cf5 segment 83: an "atc left" began from the
         // lane beside the double yellow line, TMAP said lane 1 of 2). Without
@@ -1158,7 +1158,7 @@ impl DesireHelper {
         // A ramp has no oncoming lane: its merge goes left by itself.
         let left_guided = blinker != 1
             || self.atc_type.starts_with("merge")
-            || (input.navigation.lane_guides_turn() && input.navigation.current_lane > 1);
+            || input.navigation.route_lane_left();
         let atc_auto = atc_only
             && left_guided
             && (self.config.atc_without_bsd
@@ -2529,6 +2529,18 @@ mod pocket_tests {
             2,
             &[1]
         )));
+    }
+
+    #[test]
+    fn lanes_on_the_right_or_outside_the_road_cannot_authorize_an_auto_left() {
+        for route in [vec![3], vec![0, 4], vec![-1]] {
+            let mut helper = DesireHelper::new(false, None);
+            helper.config.atc_without_bsd = true;
+            let started = starts_by_itself(&mut helper, |atc| {
+                guided(middle_lane(60., atc), 3, 2, &route)
+            });
+            assert!(!started, "route lanes {route:?}");
+        }
     }
 
     #[test]

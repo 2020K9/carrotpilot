@@ -117,40 +117,47 @@ fn side(class: usize) -> f32 {
     }
 }
 
-fn interp(x: f64, xs: &[f64], ys: &[f64]) -> f64 {
+fn interp(x: f64, xs: &[f64], points: &[(f64, f64)]) -> (f64, f64) {
     if x <= xs[0] {
-        return ys[0];
+        return points[0];
     }
     let last = xs.len() - 1;
     if x >= xs[last] {
-        return ys[last];
+        return points[last];
     }
     let i = xs.partition_point(|&v| v <= x) - 1;
     let span = xs[i + 1] - xs[i];
+    let (a, b) = (points[i], points[i + 1]);
     if span <= 0. {
-        return ys[i];
+        return a;
     }
-    ys[i] + (ys[i + 1] - ys[i]) * (x - xs[i]) / span
+    (
+        a.0 + (b.0 - a.0) * (x - xs[i]) / span,
+        a.1 + (b.1 - a.1) * (x - xs[i]) / span,
+    )
 }
 
 /// Route points 10..80 m ahead along the polyline from the car's projection,
 /// in the frame of the projection point and the route direction there (5 m
 /// either side), x ahead / y right. `None` off the line.
 pub fn route_points(route: &Route) -> Option<[[f64; 2]; 8]> {
-    if route.polyline.len() < 2 {
+    let valid = |lat: f64, lon: f64| {
+        (-90. ..=90.).contains(&lat) && (-180. ..=180.).contains(&lon)
+    };
+    if route.polyline.len() < 2 || !valid(route.latitude, route.longitude) {
         return None;
     }
     let cos = route.latitude.to_radians().cos();
-    let points: Vec<(f64, f64)> = route
-        .polyline
-        .iter()
-        .map(|&(lat, lon)| {
-            (
-                (lon - route.longitude) * 111_320.0 * cos,
-                (lat - route.latitude) * 110_540.0,
-            )
-        })
-        .collect();
+    let mut points = Vec::with_capacity(route.polyline.len());
+    for &(lat, lon) in &route.polyline {
+        if !valid(lat, lon) {
+            return None;
+        }
+        points.push((
+            (lon - route.longitude) * 111_320.0 * cos,
+            (lat - route.latitude) * 110_540.0,
+        ));
+    }
     let (mut best, mut best_d, mut best_u, mut best_q) = (0, f64::INFINITY, 0., (0., 0.));
     for (i, pair) in points.windows(2).enumerate() {
         let (a, b) = (pair[0], pair[1]);
@@ -172,18 +179,20 @@ pub fn route_points(route: &Route) -> Option<[[f64; 2]; 8]> {
         s[i] = s[i - 1] + (b.0 - a.0).hypot(b.1 - a.1);
     }
     let end = s[s.len() - 1];
+    if end <= 0. {
+        return None;
+    }
     let s0 = s[best] + best_u * (s[best + 1] - s[best]);
-    let east: Vec<f64> = points.iter().map(|p| p.0).collect();
-    let north: Vec<f64> = points.iter().map(|p| p.1).collect();
-    let (sa, sb) = ((s0 - 5.).max(0.), (s0 + 5.).min(end));
-    let heading = (interp(sb, &s, &east) - interp(sa, &s, &east))
-        .atan2(interp(sb, &s, &north) - interp(sa, &s, &north));
+    let before = interp((s0 - 5.).max(0.), &s, &points);
+    let after = interp((s0 + 5.).min(end), &s, &points);
+    let heading = (after.0 - before.0).atan2(after.1 - before.1);
     let (sin, cos) = heading.sin_cos();
     let mut out = [[0.; 2]; 8];
     for (k, item) in out.iter_mut().enumerate() {
         let at = (s0 + 10. * (k + 1) as f64).min(end);
-        let e = interp(at, &s, &east) - best_q.0;
-        let n = interp(at, &s, &north) - best_q.1;
+        let (east, north) = interp(at, &s, &points);
+        let e = east - best_q.0;
+        let n = north - best_q.1;
         *item = [e * sin + n * cos, e * cos - n * sin];
     }
     Some(out)
@@ -215,10 +224,11 @@ pub fn vector(inputs: &Inputs) -> [f32; NAVIGATION_LEN] {
                 }
             }
             if let Some(lanes) = navi.lanes.as_ref() {
-                if lanes.count > 0 && lanes.current >= 1 {
+                if (1..=lanes.count).contains(&lanes.current) {
                     if let Some(&target) = lanes
                         .on_route
                         .iter()
+                        .filter(|&&lane| (1..=lanes.count).contains(&lane))
                         .min_by_key(|&&lane| (lane - lanes.current).abs())
                     {
                         v[27] = ((target - lanes.current) as f32 / 3.).clamp(-1., 1.);
@@ -262,31 +272,35 @@ pub fn vector(inputs: &Inputs) -> [f32; NAVIGATION_LEN] {
 /// probe on N16's own features already finds line types and crosswalks, AUC
 /// 0.86-0.95). The log (`message`) keeps the recognizer values.
 pub fn model_vector(inputs: &Inputs) -> [f32; NAVIGATION_LEN] {
-    vector(&Inputs {
-        navi: inputs.navi.clone(),
-        recog: None,
-    })
+    without_recognizer(vector(inputs))
+}
+
+pub fn without_recognizer(mut v: [f32; NAVIGATION_LEN]) -> [f32; NAVIGATION_LEN] {
+    v[30..40].fill(0.);
+    v
 }
 
 /// The carrotNavi half, `None` without a fresh message.
 pub fn read_navi(state: &State, now: f64) -> Result<Option<Navi>, Error> {
     let topic = state.topic("carrotNavi")?;
-    if !topic.seen || !(0. ..NAVI_MAX_AGE_S).contains(&(now - topic.receive_time)) {
+    let age = now - topic.receive_time;
+    if !topic.seen || !topic.valid || !(0. ..NAVI_MAX_AGE_S).contains(&age) {
         return Ok(None);
     }
     let event::CarrotNavi(value) = topic.event()?.which()? else {
         return Ok(None);
     };
     let navi = value?;
+    if !bus::navi_on_route(navi)? {
+        return Ok(None);
+    }
     let vehicle = navi.get_vehicle()?;
     let route = navi.get_route()?;
-    let status = navi.get_navigation_status()?;
     let polyline = route.get_polyline()?;
     let route = (vehicle.get_meta()?.get_present()
         && vehicle.get_latitude().abs() > 1.
         && route.get_meta()?.get_present()
-        && polyline.len() >= 2
-        && !status.get_off_route())
+        && polyline.len() >= 2)
     .then(|| Route {
         latitude: vehicle.get_latitude(),
         longitude: vehicle.get_longitude(),
@@ -302,7 +316,10 @@ pub fn read_navi(state: &State, now: f64) -> Result<Option<Navi>, Error> {
         }))
     };
     let lane = navi.get_lane_current()?;
-    let lanes = if lane.get_meta()?.get_present() {
+    let meta = lane.get_meta()?;
+    let lanes = if meta.get_present()
+        && bus::lane_recent(meta.get_received_mono_time_nanos(), topic.log_mono_time, age)
+    {
         let available = lane.get_available()?;
         Some(Lanes {
             count: lane.get_count().into(),
@@ -496,6 +513,48 @@ mod tests {
     }
 
     #[test]
+    fn invalid_or_zero_length_routes_are_not_projection_candidates() {
+        let mut route = Route {
+            latitude: 37.,
+            longitude: 127.,
+            polyline: vec![(37., 127.), (37., 127.)],
+        };
+        assert!(route_points(&route).is_none());
+        route.polyline.push((37.001, 127.));
+        let p = route_points(&route).unwrap();
+        assert!((p[0][0] - 10.).abs() < 1e-6);
+        route.polyline.push((f64::NAN, 127.));
+        assert!(route_points(&route).is_none());
+        route.polyline[2] = (37., 181.);
+        assert!(route_points(&route).is_none());
+    }
+
+    #[test]
+    fn lanes_outside_the_road_are_not_model_guidance() {
+        let mut lanes = Lanes {
+            count: 2,
+            current: 2,
+            on_route: vec![i64::MIN, 3],
+        };
+        let lane_features = |lanes| {
+            let nav = Navi {
+                lanes: Some(lanes),
+                ..Navi::default()
+            };
+            let v = model_vector(&Inputs {
+                navi: Some(nav),
+                recog: None,
+            });
+            [v[27], v[28], v[29]]
+        };
+        assert_eq!(lane_features(lanes.clone()), [0.; 3]);
+        lanes.on_route.push(1);
+        assert_eq!(lane_features(lanes.clone())[1], 1.);
+        lanes.current = 3;
+        assert_eq!(lane_features(lanes), [0.; 3]);
+    }
+
+    #[test]
     fn a_left_turn_ahead_bends_the_route_points_left() {
         let (lat0, lon0) = (37.5, 127.0);
         // route north 40 m then west 100 m; car 3 m east of the line (lane offset) at the start
@@ -600,10 +659,14 @@ mod tests {
             }),
             recog: Some(recog),
         };
+        let log = vector(&inputs);
         let model = model_vector(&inputs);
+        assert_eq!(model, without_recognizer(log));
+        assert_eq!(&log[..30], &model[..30]);
+        assert_eq!(&log[40..], &model[40..]);
         assert!(model[30..40].iter().all(|&x| x == 0.));
         assert_eq!(model[16 + RIGHT], 1.);
-        assert!(vector(&inputs)[30..40].iter().any(|&x| x != 0.));
+        assert!(log[30..40].iter().any(|&x| x != 0.));
     }
 
     #[test]

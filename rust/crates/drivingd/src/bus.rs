@@ -1,7 +1,7 @@
 use crate::Error;
 use openpilot_cereal::{
     car_capnp::{car_control, car_state},
-    custom_capnp::carrot_man,
+    custom_capnp::{carrot_man, carrot_navi_state},
     log_capnp::{
         device_state, driver_monitoring_state, event, frame_data, init_data, live_calibration_data,
         live_delay_data, radar_state,
@@ -193,6 +193,25 @@ pub fn stop_line(state: &State, rpy: Option<[f64; 3]>, v_ego: f64, now: f64) -> 
     Some((distance - v_ego.max(0.0) * age).max(0.0))
 }
 
+pub(crate) fn navi_on_route(navi: carrot_navi_state::Reader<'_>) -> Result<bool, Error> {
+    Ok(navi.get_schema_version() == 1
+        && navi.get_connected()
+        && navi.get_session_id()?.to_str().is_ok_and(|id| !id.is_empty())
+        && !navi.get_navigation_status()?.get_off_route())
+}
+
+/// The enclosing carrotNavi heartbeat can be new while laneCurrent is old.
+pub(crate) fn lane_recent(received: u64, published: u64, since_publish: f64) -> bool {
+    if !(0. ..=3.).contains(&since_publish) {
+        return false;
+    }
+    // Older senders omit per-item timestamps.
+    received == 0
+        || published
+            .checked_sub(received)
+            .is_some_and(|age| age as f64 * 1e-9 + since_publish <= 3.)
+}
+
 /// TMAP lane guidance (carrotNavi.laneCurrent) for the desire helper.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NavLane {
@@ -212,15 +231,34 @@ pub fn nav_lane(state: &State) -> Result<Option<NavLane>, Error> {
     let event::CarrotNavi(value) = topic.event()?.which()? else {
         return Ok(None);
     };
-    let lane = value?.get_lane_current()?;
-    if !lane.get_meta()?.get_present() || !lane.get_visible() {
+    let navi = value?;
+    if !navi_on_route(navi)? {
+        return Ok(None);
+    }
+    let lane = navi.get_lane_current()?;
+    let meta = lane.get_meta()?;
+    if !meta.get_present()
+        || !lane.get_visible()
+        || lane.get_distance_m() < 0
+        || !lane_recent(
+            meta.get_received_mono_time_nanos(),
+            topic.log_mono_time,
+            crate::clock::monotonic() - topic.receive_time,
+        )
+    {
+        return Ok(None);
+    }
+    let count = i64::from(lane.get_count());
+    let current = i64::from(lane.get_current_lane());
+    if !(1..=count).contains(&current) {
         return Ok(None);
     }
     let available = lane.get_available()?;
     Ok(Some(NavLane {
-        count: lane.get_count().into(),
-        current: lane.get_current_lane().into(),
+        count,
+        current,
         on_route: (0..available.len())
+            .take_while(|&i| i64::from(i) < count)
             .filter(|&i| available.get(i) != 0)
             .map(|i| i64::from(i) + 1)
             .collect(),
@@ -231,6 +269,19 @@ pub fn nav_lane(state: &State) -> Result<Option<NavLane>, Error> {
 #[cfg(test)]
 mod stop_line_tests {
     use super::ground_distance;
+
+    #[test]
+    fn lane_receipt_cannot_be_in_the_future_or_refreshed_by_the_envelope() {
+        use super::lane_recent;
+
+        let sent = 5_000_000_000;
+        assert!(lane_recent(sent - 2_500_000_000, sent, 0.5));
+        assert!(!lane_recent(sent - 2_500_000_000, sent, 0.51));
+        assert!(!lane_recent(sent + 1, sent, 0.));
+        assert!(!lane_recent(sent, sent, -0.1));
+        assert!(lane_recent(0, sent, 0.5));
+        assert!(!lane_recent(0, sent, 3.1));
+    }
 
     #[test]
     fn a_road_row_becomes_metres_ahead() {

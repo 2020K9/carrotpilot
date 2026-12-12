@@ -323,8 +323,15 @@ pub fn run(
             .filter(|rpy| rpy.len() == 3)
             .map(|rpy| [rpy.get(0), rpy.get(1), rpy.get(2)].map(f64::from));
         let noo_log = frame_count.is_multiple_of(4);
-        let noo_inputs = (noo_log || navigation_input.mode() == 2)
-            .then(|| noo::read(&subscribers.state, rpy, v_ego, noo_now));
+        let navi_only = || noo::Inputs {
+            navi: noo::read_navi(&subscribers.state, noo_now).unwrap_or(None),
+            recog: None,
+        };
+        let noo_inputs = if noo_log {
+            Some(noo::read(&subscribers.state, rpy, v_ego, noo_now))
+        } else {
+            (navigation_input.mode() == 2).then(navi_only)
+        };
         let noo_vector = noo_inputs.as_ref().map(noo::vector);
         if let Some(inputs) = noo_inputs.as_ref() {
             noo_aux_filter.set_turn(noo_aux::turn(inputs), noo_now);
@@ -336,9 +343,10 @@ pub fn run(
             .update(
                 usb_navigation.is_some() || external.navigation_model(),
                 v_ego,
-                || match noo_inputs.as_ref() {
-                    Some(inputs) => noo::model_vector(inputs),
-                    None => noo::model_vector(&noo::read(&subscribers.state, rpy, v_ego, noo_now)),
+                || match noo_vector {
+                    Some(vector) => noo::without_recognizer(vector),
+                    // The mode can change in update() on the same frame.
+                    None => noo::model_vector(&navi_only()),
                 },
             )
             .unwrap_or([0.; openpilot_modeld::navigation::NAVIGATION_LEN]);
