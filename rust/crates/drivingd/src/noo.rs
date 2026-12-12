@@ -551,7 +551,7 @@ mod tests {
         meta.set_present(true);
         meta.set_received_mono_time_nanos(received);
 
-        let reader = message.get_root_as_reader::<carrot_navi_state::Reader>().unwrap();
+        let reader: carrot_navi_state::Reader<'_> = message.get_root_as_reader().unwrap();
         navi_input(reader, 10_000_000_000, 0.25).unwrap().unwrap()
     }
 
@@ -777,8 +777,8 @@ mod tests {
         event.set_valid(true);
         event.set_log_mono_time(10_000_000_000);
         event.set_custom_reserved_raw_data0(&serde_json::to_vec(&json).unwrap());
-        let mut state = State::new(&["modelV2", "customReservedRawData0"], Default::default())
-            .unwrap();
+        let topics = ["modelV2", "customReservedRawData0"];
+        let mut state = State::new(&topics, Default::default()).unwrap();
         let bytes = capnp::serialize::write_message_to_words(&message);
         state.update(10., &[bytes]).unwrap();
         state

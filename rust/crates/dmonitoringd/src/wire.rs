@@ -136,7 +136,8 @@ pub fn camera_usable(state: &State, rhd: bool, demo: bool, now: f64) -> Result<b
         value.get_face_position_std()?,
     ]
     .into_iter()
-    .all(|v| v.len() >= 2 && v.iter().all(|n| n.is_finite())) {
+    .all(|v| v.len() >= 2 && v.iter().all(|n| n.is_finite()))
+    {
         return Ok(false);
     }
     if !demo {
@@ -169,7 +170,10 @@ mod tests {
         let mut driver = event.init_driver_state_v2();
         driver.set_wheel_on_right_prob(wheel_probability);
         let mut right = driver.init_right_driver_data();
-        right.reborrow().init_face_orientation(3).set(0, orientation);
+        right
+            .reborrow()
+            .init_face_orientation(3)
+            .set(0, orientation);
         right.reborrow().init_face_position(2);
         right.reborrow().init_face_orientation_std(3);
         right.init_face_position_std(2);
