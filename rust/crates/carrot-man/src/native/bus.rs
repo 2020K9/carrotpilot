@@ -119,17 +119,20 @@ pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
     };
     let selfdrive = topic!(state, "selfdriveState", SelfdriveState);
     let model = topic!(state, "modelV2", ModelV2);
+    let model_topic = state.topic("modelV2")?;
+    let model_usable = car_topic.alive && car_topic.valid && model_topic.alive && model_topic.valid;
     let meta = model.get_meta()?;
-    let lane_change_wait =
-        if meta.get_lane_change_state().ok() == Some(LaneChangeState::PreLaneChange) {
-            match meta.get_lane_change_direction().ok() {
-                Some(LaneChangeDirection::Left) => 1,
-                Some(LaneChangeDirection::Right) => 2,
-                _ => 0,
-            }
-        } else {
-            0
-        };
+    let lane_change_wait = if model_usable
+        && meta.get_lane_change_state().ok() == Some(LaneChangeState::PreLaneChange)
+    {
+        match meta.get_lane_change_direction().ok() {
+            Some(LaneChangeDirection::Left) => 1,
+            Some(LaneChangeDirection::Right) => 2,
+            _ => 0,
+        }
+    } else {
+        0
+    };
     let xyz = model.get_position()?;
     let model_path = ModelPath {
         x: xyz.get_x()?.iter().map(f64::from).collect(),
@@ -204,11 +207,8 @@ pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
         distance_traveled: f64::from(selfdrive.get_distance_traveled()),
         selfdrive_active: state.topic("selfdriveState")?.alive && selfdrive.get_active(),
         model: model_path,
-        model_usable: car_topic.alive
-            && car_topic.valid
-            && state.topic("modelV2")?.alive
-            && state.topic("modelV2")?.valid,
-        model_stamp: state.topic("modelV2")?.log_mono_time,
+        model_usable,
+        model_stamp: model_topic.log_mono_time,
         gps,
         v2,
         v2_alive,

@@ -32,6 +32,7 @@ pub struct GapSeek {
     clear_since: Option<f64>,
     entry_kph: f64,
     started: Option<f64>,
+    last_tick: Option<f64>,
     done: bool,
 }
 
@@ -70,10 +71,19 @@ impl GapSeek {
         };
         if car.gas_pressed || car.brake_pressed {
             // The driver decides this one.
-            self.done |= self.started.is_some();
+            self.done = true;
             self.end();
             return 250.;
         }
+        if !i.now.is_finite()
+            || self.last_tick.is_some_and(|last| i.now < last)
+            || !i.ego_kph.is_finite()
+            || i.ego_kph < GAP_MIN_KPH
+        {
+            self.end();
+            return 250.;
+        }
+        self.last_tick = Some(i.now);
         let bsd = if side == 1 {
             car.left_blindspot
         } else {
@@ -87,8 +97,15 @@ impl GapSeek {
         }
         if bsd {
             self.clear_since = None;
-            self.blocked_since.get_or_insert(i.now);
-        } else if self.blocked_since.is_some() {
+            if self.blocked_since.is_none() {
+                self.blocked_since = Some(i.now);
+                self.entry_kph = i.ego_kph;
+            }
+        } else if self.started.is_none() {
+            // Only an active cap may bridge a blinking blind-spot indication.
+            self.end();
+            return 250.;
+        } else {
             let since = *self.clear_since.get_or_insert(i.now);
             if i.now - since >= GAP_CLEAR_S {
                 self.end();
@@ -97,11 +114,10 @@ impl GapSeek {
         }
         let blocked_for = self.blocked_since.map_or(0., |s| i.now - s);
         if self.started.is_none() {
-            if blocked_for < GAP_BLOCKED_S || i.ego_kph < GAP_MIN_KPH {
+            if blocked_for < GAP_BLOCKED_S {
                 return 250.;
             }
             self.started = Some(i.now);
-            self.entry_kph = i.ego_kph;
         }
         if self.started.is_some_and(|s| i.now - s > GAP_MAX_S) {
             self.done = true;
@@ -115,6 +131,7 @@ impl GapSeek {
         self.blocked_since = None;
         self.clear_since = None;
         self.started = None;
+        self.last_tick = None;
         self.entry_kph = 0.;
     }
 
@@ -166,6 +183,45 @@ mod tests {
         let clear = car(25., false);
         assert!(step(&mut g, 7.0, "atc right", &clear, 2, 250.) < 250.);
         assert_eq!(step(&mut g, 8.6, "atc right", &clear, 2, 240.), 250.);
+    }
+
+    #[test]
+    fn a_clear_side_breaks_the_wait_before_the_cap_starts() {
+        let mut g = GapSeek::default();
+        let blocked = car(36., true);
+        let clear = car(36., false);
+        step(&mut g, 0., "atc right", &blocked, 2, 320.);
+        assert_eq!(step(&mut g, 1.9, "atc right", &clear, 2, 310.), 250.);
+        assert_eq!(step(&mut g, 2.1, "atc right", &blocked, 2, 300.), 250.);
+        assert!(!g.active());
+        let cap = step(&mut g, 4.2, "atc right", &car(31., true), 2, 290.);
+        assert!((cap - 24.).abs() < 1e-9, "speed at the start of the wait");
+        assert!(g.active());
+    }
+
+    #[test]
+    fn an_override_while_waiting_cancels_this_request() {
+        let mut g = GapSeek::default();
+        let mut c = car(36., true);
+        step(&mut g, 0., "atc right", &c, 2, 320.);
+        c.brake_pressed = true;
+        step(&mut g, 1., "atc right", &c, 2, 310.);
+        c.brake_pressed = false;
+        step(&mut g, 2., "atc right", &c, 2, 300.);
+        assert_eq!(step(&mut g, 4.5, "atc right", &c, 2, 290.), 250.);
+    }
+
+    #[test]
+    fn bad_clock_or_speed_cannot_sustain_a_cap() {
+        for (time, kph) in [(1., 36.), (f64::NAN, 36.), (3., f64::NAN), (3., 19.)] {
+            let mut g = GapSeek::default();
+            let c = car(36., true);
+            step(&mut g, 0., "atc right", &c, 2, 320.);
+            assert!(step(&mut g, 2.1, "atc right", &c, 2, 300.) < 250.);
+            let next = car(kph, true);
+            assert_eq!(step(&mut g, time, "atc right", &next, 2, 290.), 250.);
+            assert!(!g.active());
+        }
     }
 
     #[test]
