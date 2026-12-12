@@ -1,6 +1,6 @@
 //! Voice setting edits, one-shot driving requests, Tools actions and
 //! connection moves. Port of carrot's `server/services/assistant_*.py`.
-use super::permissions::{digest, identity, invalid, token, Fault, Permissions};
+use super::permissions::{digest, identity, invalid, Fault, Permissions};
 use serde_json::{json, Map, Value};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -90,7 +90,7 @@ impl Settings {
         let now = monotonic();
         self.proposals.retain(|_, v| v["until"].as_f64().unwrap_or(0.) > now);
         self.results.retain(|_, v| v.0 > now);
-        let request_id = command.get("id").and_then(Value::as_str).filter(|s| s.chars().count() == 43).ok_or_else(|| invalid("Invalid request identity"))?;
+        let request_id = command.get("id").and_then(Value::as_str).filter(|s| identity(s)).ok_or_else(|| invalid("Invalid request identity"))?;
         let key = (owner.clone(), request_id.to_owned());
         if let Some((_, result)) = self.results.get(&key) {
             return Ok(result.clone());
@@ -157,8 +157,8 @@ impl Settings {
                         return Err(invalid("Too many pending proposals"));
                     }
                     // A correction replaces the previous proposal for this owner.
+                    let proposal_id = super::permissions::token()?;
                     self.proposals.retain(|_, v| v["owner"] != json!(owner));
-                    let proposal_id = super::permissions::token();
                     let mut proposal = snapshot.clone();
                     proposal["proposed"] = json!(proposed as i64);
                     proposal["owner"] = json!(owner);
@@ -195,6 +195,18 @@ fn finished(status: &str) -> bool {
     TERMINAL.contains(&status) || matches!(status, "applied" | "unchanged")
 }
 
+fn feedback_status<'a>(request: &Value, result: &'a Value, now: f64) -> Option<&'a str> {
+    let id = request.get("id")?.as_str()?;
+    let sent = request.get("time")?.as_f64()?;
+    let stamp = result.get("time")?.as_f64()?;
+    if result.get("id")?.as_str()? != id || !(sent..=now).contains(&stamp) {
+        return None;
+    }
+    let status = result.get("status")?.as_str()?;
+    (finished(status) || (matches!(status, "waiting" | "running") && now - stamp < 1.))
+        .then_some(status)
+}
+
 impl Drive {
     pub fn new(path: &Path) -> Result<Self, Fault> {
         Ok(Self { permissions: Permissions::load(path)?, root: ROOT.into(), requests: HashMap::new() })
@@ -218,6 +230,38 @@ impl Drive {
         Ok(())
     }
 
+    /// A server restart loses the in-memory request map, but the vehicle
+    /// still owns the most recent lane and speed requests.
+    fn published(&self, owner: &str, id: &str, now: f64) -> Result<Option<Value>, Fault> {
+        let mut busy = false;
+        for root in [self.root.clone(), self.root.join("speed")] {
+            let mut request = read_json(&root.join("request.json"));
+            if request.get("id").and_then(Value::as_str) == Some(id) {
+                if request.get("owner").and_then(Value::as_str) != Some(owner) {
+                    return Err(Fault::Permission(
+                        "Request belongs to another connection".into(),
+                    ));
+                }
+                request["root"] = json!(root);
+                return Ok(Some(self.status(&request)));
+            }
+            if request
+                .get("time")
+                .and_then(Value::as_f64)
+                .is_some_and(|sent| (0. ..20.).contains(&(now - sent)))
+            {
+                let result = read_json(&root.join("result.json"));
+                busy |= !feedback_status(&request, &result, now).is_some_and(finished);
+            }
+        }
+        if busy {
+            return Err(invalid(
+                "A driving request is already pending; check its result",
+            ));
+        }
+        Ok(None)
+    }
+
     pub fn execute(&mut self, token: &str, origin: &str, command: &Value) -> Result<Value, Fault> {
         let owner = self.permissions.authorize(token, origin)?;
         let now = monotonic();
@@ -228,6 +272,9 @@ impl Drive {
                 return Err(Fault::Permission("Request belongs to another connection".into()));
             }
             return Ok(self.status(existing));
+        }
+        if let Some(status) = self.published(&owner, id, now)? {
+            return Ok(status);
         }
         if command.get("operation").and_then(Value::as_str) != Some("execute") {
             return Err(invalid("Request is no longer available; do not repeat it automatically"));
@@ -244,17 +291,6 @@ impl Drive {
         if self.requests.len() >= 1000 {
             return Err(invalid("Too many requests"));
         }
-        // One maneuver across all approved web origins; never queue the next one.
-        for path in [self.root.clone(), self.root.join("speed")] {
-            let pending = read_json(&path.join("request.json"));
-            let result = read_json(&path.join("result.json"));
-            if pending.get("time").and_then(Value::as_f64).is_some_and(|t| (0. ..20.).contains(&(now - t)))
-                && (result.get("id") != pending.get("id")
-                    || !result.get("status").and_then(Value::as_str).is_some_and(finished))
-            {
-                return Err(invalid("A driving request is already pending; check its result"));
-            }
-        }
         let lane = action.starts_with("lane_");
         let root = if lane { self.root.clone() } else { self.root.join("speed") };
         let request = json!({"id": id, "owner": owner, "action": action, "value": value, "time": now, "root": root});
@@ -270,20 +306,16 @@ impl Drive {
         let root = PathBuf::from(request["root"].as_str().unwrap_or(ROOT));
         let result = read_json(&root.join("result.json"));
         let time = request["time"].as_f64().unwrap_or(0.);
-        if result.get("id") == request.get("id") {
-            if let (Some(status), Some(stamp)) = (result.get("status").and_then(Value::as_str), result.get("time").and_then(Value::as_f64)) {
-                if (finished(status) || matches!(status, "waiting" | "running")) && time <= stamp && stamp <= now && (finished(status) || now - stamp < 1.) {
-                    let mut out = Map::new();
-                    for key in ["id", "status", "direction", "reason", "previous", "current"] {
-                        if let Some(v) = result.get(key) {
-                            out.insert(key.into(), v.clone());
-                        }
-                    }
-                    return Value::Object(out);
+        if feedback_status(request, &result, now).is_some() {
+            let mut out = Map::new();
+            for key in ["id", "status", "direction", "reason", "previous", "current"] {
+                if let Some(v) = result.get(key) {
+                    out.insert(key.into(), v.clone());
                 }
             }
+            return Value::Object(out);
         }
-        let waiting = now - time <= 1.;
+        let waiting = (0. ..=1.).contains(&(now - time));
         json!({"id": request["id"], "status": if waiting { "waiting" } else { "unverified" },
             "reason": if waiting { "awaiting_vehicle" } else { "vehicle_feedback_unavailable" }})
     }
@@ -385,8 +417,8 @@ impl Tools {
                     return Err(invalid("Unsupported Tools action; choose a listed action"));
                 }
                 self.guard(token, origin, &action, stationary)?;
+                let proposal_id = super::permissions::token()?;
                 self.proposals.retain(|_, v| v["owner"] != json!(owner));
-                let proposal_id = token_value();
                 self.proposals.insert(proposal_id.clone(), json!({"owner": owner, "action": action, "until": now + 60.}));
                 let (title, effect) = match job(&action) {
                     Some(j) => (j.title, j.effect),
@@ -455,10 +487,6 @@ impl Tools {
         self.results.insert(key, (now + 120., result.clone()));
         Ok(result)
     }
-}
-
-fn token_value() -> String {
-    token()
 }
 
 /// `local_origin`: `http://<private IPv4>:7000`, not loopback.
@@ -539,4 +567,53 @@ pub fn move_grants(stores: &mut BTreeMap<&str, &mut Permissions>, origin: &str, 
         }
     }
     Ok((matched.into_iter().map(|m| m.0).collect(), cancelled))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{atomic_json, feedback_status, json, read_json, Drive, Fault};
+
+    #[test]
+    fn a_terminal_result_must_belong_to_the_current_publication() {
+        let req = json!({"id": "a", "time": 12.});
+        let result = |id: &str, time| json!({"id": id, "time": time, "status": "completed"});
+        assert_eq!(feedback_status(&req, &result("a", 11.), 13.), None);
+        assert_eq!(feedback_status(&req, &result("a", 14.), 13.), None);
+        assert_eq!(feedback_status(&req, &result("b", 12.), 13.), None);
+        assert_eq!(feedback_status(&req, &result("a", 12.), 13.), Some("completed"));
+    }
+
+    #[test]
+    fn restart_does_not_publish_a_duplicate_or_queue_a_second_maneuver() -> Result<(), Fault> {
+        let dir = tempfile::tempdir().unwrap();
+        let grants = dir.path().join("grants.json");
+        let mut drive = Drive::new(&grants)?;
+        drive.root = dir.path().join("requests");
+        let owner = drive.permissions.enable("first", true)?;
+        let other = drive.permissions.enable("second", true)?;
+        let id = "a".repeat(43);
+        let lane = json!({"id": id, "operation": "execute", "action": "lane_left"});
+        let speed = json!({"id": "b".repeat(43), "operation": "execute", "action": "speed_up"});
+        drive.execute(&owner, "first", &lane)?;
+        let path = drive.root.join("request.json");
+        let before = read_json(&path);
+        let mut restarted = Drive::new(&grants)?;
+        restarted.root = drive.root;
+        assert!(restarted.execute(&other, "second", &lane).is_err());
+        assert!(restarted.execute(&owner, "first", &speed).is_err());
+        let result = restarted.root.join("result.json");
+        atomic_json(&result, &json!({"id": id, "time": -1., "status": "completed"}))?;
+        assert!(restarted.execute(&owner, "first", &speed).is_err());
+        atomic_json(
+            &result,
+            &json!({"id": id, "time": before["time"], "status": "completed"}),
+        )?;
+        let reply = restarted.execute(&owner, "first", &lane)?;
+        assert_eq!(reply["status"], "completed");
+        assert_eq!(read_json(&path), before);
+        assert!(!restarted.root.join("speed/request.json").exists());
+        restarted.execute(&owner, "first", &speed)?;
+        assert!(restarted.root.join("speed/request.json").is_file());
+        Ok(())
+    }
 }
