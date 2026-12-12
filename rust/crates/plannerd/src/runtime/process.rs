@@ -46,25 +46,27 @@ impl Planner {
         output: &mut impl Output,
     ) -> Result<Tick, Error> {
         let views = Views(state);
-        let radar = radar_decode::radar(views.radar()?)?;
+        let radar_state = views.radar()?;
+        let radar = radar_decode::radar(radar_state)?;
         let radar_topic = state.topic("radarState")?;
+        let radar_valid = radar_topic.valid
+            && radar_topic.alive
+            && radar_decode::healthy(radar_state.get_radar_errors()?);
         if radar_topic.updated {
-            self.fast.observe(
-                &radar,
-                radar_topic.log_mono_time,
-                radar_topic.valid && radar_topic.alive,
-            );
+            self.fast
+                .observe(&radar, radar_topic.log_mono_time, radar_valid);
         }
         let live = state.topic("liveTracks")?;
-        let recent = live.seen && clock.monotonic() - live.receive_time <= 0.10;
+        let recent = live.fresh(clock.monotonic(), 0.10);
         let experimental = views.selfdrive()?.get_experimental_mode();
         let use_live = self.live_tracks
             && !experimental
             && self.carrot.mode == PlannerMode::Acc
             && recent
-            && radar_topic.valid
-            && radar_topic.alive
-            && self.fast.lead_one_ready(&radar);
+            && radar_valid
+            && self.fast.lead_one_ready(&radar)
+            && crate::fast_radar::selection_fresh(radar_topic.log_mono_time, live.log_mono_time)
+            && radar_decode::healthy(views.tracks()?.get_errors()?);
         let trigger_name = if use_live { "liveTracks" } else { "modelV2" };
         let trigger = if use_live {
             PlanningTrigger::LiveTracks

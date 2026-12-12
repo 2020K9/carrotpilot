@@ -37,9 +37,10 @@ impl Planner {
             None
         };
         let fast = if use_live {
-            Some(self.fast.build(
+            let points = radar_decode::selected_points(views.tracks()?, radar)?;
+            Some(self.fast.build_selected(
                 radar,
-                &radar_decode::points(views.tracks()?)?,
+                points.each_ref().map(Option::as_ref),
                 FastInput {
                     ego_speed: f64::from(views.car()?.get_v_ego()),
                     radar_mono_ns: radar_topic.log_mono_time,
