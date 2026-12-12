@@ -255,25 +255,30 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
         } else {
             MOVING_FRONT_RANGE_MAX_SPEED_JUMP_MPS
         };
-        let point = points
+        let mut candidates = points
             .iter()
-            .find(|p| p.source == previous.source && p.track_id == previous.track_id)
-            .filter(|candidate| {
-                candidate.measured
-                    && 0.5 < candidate.d_rel
-                    && candidate.d_rel < 180.
-                    && (candidate.d_rel - (previous.d_rel + previous.v_rel * dt)).abs()
-                        <= MOVING_FRONT_RANGE_MAX_POSITION_ERROR_M
-                    && (candidate.y_rel - (previous.y_rel + previous.yv_rel * dt)).abs()
-                        <= MOVING_FRONT_RANGE_MAX_LATERAL_ERROR_M
-                    && (candidate.v_lead - previous.v_lead).abs() <= speed_jump
-                    && (candidate.v_lead > STATIONARY_MAX_ABS_VLEAD_MPS
-                        || self
-                            .primary_matcher
-                            .stationary_identity
-                            .as_ref()
-                            .is_some_and(|id| candidate.has_identity(id)))
-            })?;
+            .filter(|p| p.source == previous.source && p.track_id == previous.track_id);
+        let point = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        let continuous = point.measured
+            && 0.5 < point.d_rel
+            && point.d_rel < 180.
+            && (point.d_rel - (previous.d_rel + previous.v_rel * dt)).abs()
+                <= MOVING_FRONT_RANGE_MAX_POSITION_ERROR_M
+            && (point.y_rel - (previous.y_rel + previous.yv_rel * dt)).abs()
+                <= MOVING_FRONT_RANGE_MAX_LATERAL_ERROR_M
+            && (point.v_lead - previous.v_lead).abs() <= speed_jump
+            && (point.v_lead > STATIONARY_MAX_ABS_VLEAD_MPS
+                || self
+                    .primary_matcher
+                    .stationary_identity
+                    .as_ref()
+                    .is_some_and(|id| point.has_identity(id)));
+        if !continuous {
+            return None;
+        }
         let d_path = path.project(point.d_rel, point.y_rel).d_path;
         if !d_path.is_finite() || d_path.abs() > RADAR_VISION_FALLBACK_MAX_ABS_DPATH_M {
             return None;
@@ -340,6 +345,13 @@ mod tests {
         assert!(controller
             .confirm_vision_transition(None, Some(&camera), &points, &path, 1.2)
             .is_none());
+        let mut controller = start();
+        let duplicates = [radar.clone(), points[0].clone()];
+        assert!(controller
+            .confirm_vision_transition(None, Some(&camera), &duplicates, &path, 1.1)
+            .is_none());
+        assert!(controller._vision_transition_radar.is_none());
+
         for (time, measured, id, lateral) in [
             (1.16, true, 3, 0.),
             (1.1, false, 3, 0.),

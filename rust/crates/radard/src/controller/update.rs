@@ -52,25 +52,17 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
         scoped: &[scope::Scoped<'_>],
         estimates: &[trajectory_cutin::Estimate],
     ) -> Result<[Vec<Lead>; 3], Error> {
-        let projections: std::collections::HashMap<_, _> = scoped
+        let protected: HashSet<_> = estimates
             .iter()
-            .map(|value| {
-                let key = (value.point.source.as_str(), value.point.track_id);
-                (key, value.projection)
-            })
+            .map(|estimate| (estimate.point.source.as_str(), estimate.point.track_id))
             .collect();
-        let visible: HashSet<_> = scope::visible(scoped, None, &HashSet::new())
-            .into_iter()
-            .chain(estimates.iter().map(|estimate| &estimate.point))
-            .map(|point| (point.source.as_str(), point.track_id))
-            .collect();
+        let visible = scope::visible_scoped(scoped, None, |point| {
+            !protected.is_empty() && protected.contains(&(point.source.as_str(), point.track_id))
+        });
         let mut result = [Vec::new(), Vec::new(), Vec::new()];
-        for value in scoped {
-            let key = (value.point.source.as_str(), value.point.track_id);
-            if !visible.contains(&key) {
-                continue;
-            }
-            let d_path = projections[&key].d_path;
+        for value in visible {
+            // A repeated track ID must not overwrite another observation's lane.
+            let d_path = value.projection.d_path;
             let lead = self.radar_lead(value.point, d_path, 0.03, 0.)?;
             let index = if d_path.abs() < 1.8 {
                 1
@@ -599,5 +591,36 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             leads_cutin: confirmed_leads,
             lead_cutin_risk,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_track_ids_keep_separate_visibility_and_projection() -> Result<(), Error> {
+        let controller: Controller = Controller::new(crate::controller::Options::default());
+        let point = |d_rel| Point {
+            source: "frontRadar".into(),
+            track_id: TrackId(8),
+            measured: true,
+            d_rel,
+            ..Point::default()
+        };
+        let points = [point(10.), point(12.), point(25.)];
+        let scoped: [scope::Scoped<'_>; 3] = std::array::from_fn(|i| scope::Scoped {
+            point: &points[i],
+            distance: points[i].d_rel,
+            projection: crate::path::Projection {
+                d_path: [0., 3., 3.][i],
+                ..Default::default()
+            },
+        });
+        let [left, center, right] = controller.display_leads(&scoped, &[])?;
+        assert_eq!((left.len(), center.len(), right.len()), (1, 1, 0));
+        assert_eq!((left[0].d_rel, left[0].d_path), (12., 3.));
+        assert_eq!((center[0].d_rel, center[0].d_path), (10., 0.));
+        Ok(())
     }
 }

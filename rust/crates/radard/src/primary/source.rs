@@ -1,14 +1,17 @@
 use super::{constants::*, VisionMatch};
 use crate::point::Point;
 
+fn scc_enabled(point: &Point, mode: i32) -> bool {
+    point.d_rel > 0.2
+        && mode > -2
+        && mode != 1
+        && (mode != 2 || point.v_lead < LOW_SPEED_SCC_MAX_VLEAD_MPS)
+}
+
 pub(crate) fn scc_points(points: &[Point], mode: i32) -> impl Iterator<Item = &Point> {
-    points.iter().filter(move |point| {
-        point.source == "scc"
-            && point.d_rel > 0.2
-            && mode > -2
-            && mode != 1
-            && (mode != 2 || point.v_lead < LOW_SPEED_SCC_MAX_VLEAD_MPS)
-    })
+    points
+        .iter()
+        .filter(move |point| point.source == "scc" && scc_enabled(point, mode))
 }
 
 pub fn primary_points(points: &[Point], mode: i32) -> Vec<Point> {
@@ -36,11 +39,9 @@ pub fn dpath_fallback(points: &[Point], mode: i32) -> Vec<Point> {
     if mode <= 0 {
         return primary_points(points, mode);
     }
-    let scc: std::collections::HashSet<_> =
-        scc_points(points, mode).map(|point| point.track_id).collect();
     points
         .iter()
-        .filter(|point| point.source != "scc" || scc.contains(&point.track_id))
+        .filter(|point| point.source != "scc" || scc_enabled(point, mode))
         .cloned()
         .collect()
 }
@@ -89,6 +90,22 @@ pub fn position_continuous(previous: &Point, previous_time: f64, point: &Point, 
 mod tests {
     use super::{dpath_fallback, dpath_primary, primary_points, Point};
     use crate::point::TrackId;
+
+    #[test]
+    fn a_reused_id_cannot_bypass_scc_range_or_speed_checks() {
+        let point = |d_rel, v_lead| Point {
+            source: "scc".into(),
+            track_id: TrackId(7),
+            d_rel,
+            v_lead,
+            ..Point::default()
+        };
+        let points = [point(10., 3.), point(0.1, 3.), point(12., 6.)];
+        let selected = dpath_fallback(&points, 2);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].d_rel, 10.);
+        assert_eq!(dpath_fallback(&points, 3).len(), 2);
+    }
 
     #[test]
     fn source_modes_preserve_front_priority_scc_speed_gate_and_fallback_order() {
