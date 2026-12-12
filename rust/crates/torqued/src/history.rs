@@ -5,6 +5,10 @@ use crate::{
 use openpilot_calibrationd::orientation::rotation;
 use std::collections::VecDeque;
 
+/// Minimum ego speed for a torque sample, in metres per second (10 km/h).
+/// Kept in step with `openpilot/selfdrive/locationd/torqued.py` `MIN_VEL`.
+pub const MIN_SPEED: f64 = 10. / 3.6;
+
 #[derive(Clone, Debug)]
 pub enum Input {
     Control {
@@ -108,7 +112,7 @@ impl History {
                     let acceleration = speed * yaw - roll.sin() * 9.81;
                     if active.iter().all(|v| *v != 0.)
                         && pressed.iter().all(|v| *v == 0.)
-                        && speed > 15.
+                        && speed > MIN_SPEED
                         && steer.abs() > 0.02
                     {
                         return Ok(Some([steer, acceleration]));
