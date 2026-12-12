@@ -107,7 +107,9 @@ pub fn input(value: event::Reader<'_>) -> Result<(f64, Input), Error> {
             let value = value?;
             let rpy = value.get_rpy_calib()?;
             if rpy.len() != 3 {
-                return Err(Error::Contract("calibration RPY must contain three entries"));
+                return Err(Error::Contract(
+                    "calibration RPY must contain three entries",
+                ));
             }
             Input::Calibration {
                 rpy: [rpy.get(0), rpy.get(1), rpy.get(2)].map(f64::from),
