@@ -125,7 +125,10 @@ pub fn input(value: event::Reader<'_>) -> Result<(f64, Input), Error> {
                     acceleration: measurement(value.get_acceleration_device()?),
                     angular_velocity: measurement(angular),
                 },
-                valid: angular.get_valid() && value.get_posenet_o_k() && value.get_inputs_o_k(),
+                valid: angular.get_valid()
+                    && value.get_posenet_o_k()
+                    && value.get_inputs_o_k()
+                    && value.get_sensors_o_k(),
             }
         }
         _ => return Err(Error::Contract("unexpected lag estimator service")),
@@ -165,7 +168,27 @@ pub fn encode(packet: &Packet, timestamp: u64, valid: bool) -> Result<Vec<u8>, E
 
 #[cfg(test)]
 mod tests {
-    use super::{car, car_params, encode, saved, Error, Packet, Status};
+    use super::{car, car_params, encode, event, input, saved, Error, Input, Packet, Status};
+
+    #[test]
+    fn pose_needs_sensor_validity_even_when_the_angular_rate_is_valid() -> Result<(), Error> {
+        for sensors_ok in [false, true] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_valid(true);
+            let mut pose = root.init_live_pose();
+            pose.set_inputs_o_k(true);
+            pose.set_posenet_o_k(true);
+            pose.set_sensors_o_k(sensors_ok);
+            pose.init_angular_velocity_device().set_valid(true);
+            let (_, sample) = input(message.get_root_as_reader::<event::Reader>()?)?;
+            let Input::Pose { valid, .. } = sample else {
+                panic!("expected a pose");
+            };
+            assert_eq!(valid, sensors_ok);
+        }
+        Ok(())
+    }
 
     #[test]
     fn only_valid_bounded_delay_seeds_are_restored() -> Result<(), Error> {

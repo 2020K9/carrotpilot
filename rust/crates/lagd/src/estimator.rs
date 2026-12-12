@@ -79,7 +79,9 @@ impl Estimator {
         }
         let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
         for point in rows {
-            if !point.actual.is_finite() {
+            // Smoothing multiplies by the mask before convolution. NaN * 0
+            // still contaminates its neighbours on either side of the comparison.
+            if !point.actual.is_finite() || !point.desired.is_finite() {
                 return false;
             }
             low = low.min(point.actual);
@@ -164,6 +166,23 @@ mod tests {
         assert!(e.evaluate(false)?.is_none());
         assert_eq!(e.blocks.idx, 0);
         assert_eq!(e.last_estimate_t, 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn a_masked_nonfinite_target_cannot_reach_the_daemon_fft() -> Result<(), Error> {
+        let mut e = estimator()?;
+        for i in 1..=60 {
+            let actual = f64::from(i % 2);
+            e.points.update(Point {
+                time: f64::from(i) * e.settings.dt,
+                actual,
+                desired: if i == 30 { f64::NAN } else { actual },
+                okay: i != 30,
+            });
+        }
+        assert!(e.evaluate(false)?.is_none());
+        assert_eq!(e.blocks.idx, 0);
         Ok(())
     }
 
