@@ -808,7 +808,9 @@ class CAR(Platforms):
   )
   KIA_K9 = HyundaiPlatformConfig(
     [HyundaiCarDocs("Kia K9 2016-2019", "All", car_parts=CarParts.common([CarHarness.hyundai_h]))],
-    CarSpecs(mass=2075, wheelbase=3.15, steerRatio=14.5, tireStiffnessFactor=0.7),
+    # 실차 제원: 공차중량 2,005 kg, 축거 3.105 m, 앞축~무게중심 비율 0.489
+    # (자동차검사 결과표 축중 앞 1,126 kg / 뒤 1,076 kg → 1076 / 2202 = 0.4886)
+    CarSpecs(mass=2005, wheelbase=3.105, steerRatio=14.5, centerToFrontRatio=0.489, tireStiffnessFactor=0.7),
     flags=HyundaiFlags.LEGACY,
   )
   KIA_EV_SK3 = HyundaiPlatformConfig(

@@ -176,7 +176,9 @@ class CarInterface(CarInterfaceBase):
 
     # Common lateral control setup
 
-    ret.centerToFront = ret.wheelbase * 0.4
+    # K9 실차 무게배분(축중 앞 1,126 / 뒤 1,076 kg)의 앞축~무게중심 비율은 0.489,
+    # 나머지 현대·기아는 기본 0.4를 유지합니다.
+    ret.centerToFront = ret.wheelbase * (0.489 if candidate == CAR.KIA_K9 else 0.4)
     ret.steerActuatorDelay = 0.1
     ret.steerLimitTimer = 0.4
     if ret.flags & HyundaiFlags.ANGLE_CONTROL:

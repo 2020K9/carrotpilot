@@ -157,7 +157,9 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
     let mut safety = configs.get(u32::from(extra_safety));
     safety.set_safety_model(detection.safety_model);
     safety.set_safety_param(detection.safety_param);
-    let center = (f64::from(cp.reborrow_as_reader().get_wheelbase()) * 0.4)
+    // K9 실차 무게배분(축중 앞 1,126 / 뒤 1,076 kg)의 앞축~무게중심 비율은 0.489
+    let center_ratio = if input.candidate == "KIA_K9" { 0.489 } else { 0.4 };
+    let center = (f64::from(cp.reborrow_as_reader().get_wheelbase()) * center_ratio)
         .to_f32()
         .ok_or(Error::Numeric)?;
     cp.set_center_to_front(center);

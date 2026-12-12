@@ -3312,10 +3312,10 @@
     {
       "candidate": "KIA_K9",
       "brand": "hyundai",
-      "mass": 2075,
-      "wheelbase": 3.15,
+      "mass": 2005,
+      "wheelbase": 3.105,
       "steer_ratio": 14.5,
-      "center_front_ratio": 0.5,
+      "center_front_ratio": 0.489,
       "min_enable_speed": -1.0,
       "min_steer_speed": 0.0,
       "tire_stiffness_factor": 0.7,
