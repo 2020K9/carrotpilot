@@ -311,6 +311,7 @@ class CenterStream:
 
   # ---- 수명
   def start(self):
+    # PyAV 이 없는 환경이면 여기서 바로 실패시킨다(부르는 쪽이 HUD 를 그대로 두고 포기하게).
     self._decoder = _Decoder(self.rotate)
     self._thread = threading.Thread(target=self._serve, name="cv3d-center", daemon=True)
     self._thread.start()
@@ -336,7 +337,7 @@ class CenterStream:
   def latest(self, max_age: float = STALE_S) -> Frame | None:
     with self._lock:
       frame = self._frame
-    if frame is None or time.monotonic() - frame.received_at > max_age:
+    if not self.connected or frame is None or time.monotonic() - frame.received_at > max_age:
       return None
     return frame
 
@@ -414,6 +415,9 @@ class CenterStream:
       self.log(f"cv3d: [{source}] session ended ({self.last_error})")
     finally:
       self.connected = False
+      with self._lock:
+        self._frame = None
+      self._decoder = None
       try:
         client.close()
       except OSError:
@@ -439,6 +443,9 @@ class CenterStream:
     hello = json.loads((line.decode("utf-8", "replace") or "{}").strip() or "{}")
     if hello.get("cv3d") != 1:
       raise ValueError(f"not the carrot-vision3d app: {hello}")
+    self._decoder = _Decoder(self.rotate)
+    with self._lock:
+      self._frame = None
     self.connected = True
     self.last_error = ""
     self.log(f"cv3d: handshake {hello}")
@@ -458,6 +465,9 @@ class CenterStream:
       if decoded is None:
         continue
       rgb, width, height = decoded
+      if not (0 < width <= 4096 and 0 < height <= 4096 and width * height <= 4096 * 2160 and len(rgb) == width * height * 3):
+        self.last_error = "invalid RGB frame"
+        continue
       self._sequence += 1
       self.decoded += 1
       with self._lock:
@@ -584,6 +594,8 @@ class CenterStream:
           attempted_ok = True
           break
 
+      if attempted_ok:
+        self._stop.wait(2.0)
       if not attempted_ok and not self._stop.is_set():
         self._stop.wait(backoff)
         backoff = min(backoff * 1.5, 12.0)
@@ -598,22 +610,63 @@ class CenterTexture:
     self._texture = None
     self._sequence = -1
     self._log = stream.log
+    self._rgba = None
+    self._failures = 0
+    self._retry_at = 0.0
+    self._last_log_at = float('-inf')
+    self._dumped = False
 
   def _update(self, frame: Frame):
     import raylib as rl
-    if self._texture is None or self._texture.width != frame.width or self._texture.height != frame.height:
-      if self._texture is not None:
-        rl.unload_texture(self._texture)
-      image = rl.gen_image_color(frame.width, frame.height, rl.BLACK)
-      self._texture = rl.load_texture_from_image(image)
-      rl.unload_image(image)
-    rl.update_texture(self._texture, rl.ffi.cast("void *",
-                                                 rl.ffi.from_buffer("unsigned char[]", frame.rgb)))
-    self._sequence = frame.sequence
+    import numpy as np
+    if not (0 < frame.width <= 4096 and 0 < frame.height <= 4096 and frame.width * frame.height <= 4096 * 2160):
+      raise ValueError("invalid frame dimensions")
+    if len(frame.rgb) != frame.width * frame.height * 3:
+      raise ValueError("invalid RGB24 buffer size")
+    recreate = self._texture is None or self._texture.width != frame.width or self._texture.height != frame.height
+    if not recreate and self._sequence == frame.sequence:
+      return self._texture
+    rgba_format = 7  # raylib PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+    shape = (frame.height, frame.width, 4)
+    if self._rgba is None or self._rgba.shape != shape:
+      self._rgba = np.empty(shape, dtype=np.uint8)
+      self._rgba[:, :, 3] = 255
+    self._rgba[:, :, :3] = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
+    ptr = rl.ffi.cast("void *", rl.ffi.from_buffer("unsigned char[]", self._rgba))
+    if recreate:
+      texture = None
+      try:
+        image = rl.gen_image_color(frame.width, frame.height, rl.BLACK)
+        try:
+          if image.format != rgba_format or image.width != frame.width or image.height != frame.height:
+            raise RuntimeError("unexpected image format or size")
+          texture = rl.load_texture_from_image(image)
+        finally:
+          rl.unload_image(image)
+        if not texture.id or texture.format != rgba_format or texture.width != frame.width or texture.height != frame.height:
+          raise RuntimeError("RGBA8 texture allocation failed")
+        rl.update_texture(texture, ptr)
+      except Exception:
+        if texture is not None and texture.id:
+          rl.unload_texture(texture)
+        raise
+      # Commit only after allocation and synchronous upload call succeed.
+      old = self._texture
+      self._texture = texture
+      self._sequence = frame.sequence
+      if old is not None:
+        rl.unload_texture(old)
+    else:
+      if self._texture.format != rgba_format:
+        raise RuntimeError("unexpected texture format")
+      rl.update_texture(self._texture, ptr)
+      self._sequence = frame.sequence
     return self._texture
 
   def draw(self, x: float, y: float, width: float, height: float, align_x: float = .5) -> bool:
     """가운데 사각형에 cover 로 그린다. 프레임이 없으면 False (호출한 쪽이 원래 화면을 그린다)."""
+    if time.monotonic() < self._retry_at:
+      return False
     frame = self.stream.latest()
     if frame is None:
       return False
@@ -623,13 +676,40 @@ class CenterTexture:
     source = rl.Rectangle(sx, sy, sw, sh)
     dest = rl.Rectangle(x, y, width, height)
     rl.draw_texture_pro(texture, source, dest, rl.Vector2(0, 0), 0.0, rl.WHITE)
+    self._failures = 0
+    if not self._dumped:
+      self._dumped = True
+      self._dump(frame)
     return True
 
+  def _dump(self, frame: Frame) -> None:
+    """세션 첫 프레임을 /dev/shm 에 PNG 로 하나 남긴다(원격 확인용). 실패해도 화면엔 영향 없다."""
+    if os.environ.get("CV3D_DUMP", "1").strip() == "0":
+      return
+    try:
+      path = Path(os.environ.get("CV3D_DUMP_PATH", "/dev/shm/cv3d-center-first.png"))
+      preview_png(frame, path)
+      self._log(f"cv3d: first centre frame saved {path} {frame.width}x{frame.height}")
+    except Exception as exc:
+      self._log(f"cv3d: centre frame dump skipped ({type(exc).__name__})")
+
+  def record_failure(self, exc):
+    now = time.monotonic()
+    self._failures += 1
+    if now - self._last_log_at >= 5.0:
+      self._last_log_at = now
+      self._log(f"cv3d: render failed ({type(exc).__name__}): {exc}")
+    if self._failures >= 3:
+      self._retry_at = now + 5.0
+      self._failures = 0
+
   def close(self):
+    self._rgba = None
     if self._texture is not None:
       import raylib as rl
       rl.unload_texture(self._texture)
       self._texture = None
+      self._sequence = -1
 
 
 def preview_png(frame: Frame, path: Path, canvas=(1920, 480), scene=(392.0, 1552.0)):
@@ -701,10 +781,18 @@ def attach(renderer_cls, x0: float = 392.0, x1: float = 1552.0, height: float = 
   def _wrapped_draw_road(self, state):
     try:
       if tex.draw(float(x0), 0.0, width, h):
+        # 도로를 3D 영상으로 대체했으니 앞 프레임의 카메라 투영은 남기지 않는다.
+        self._k9_cam_proj = None
         return
-    except Exception:
-      pass
+    except Exception as exc:
+      try:
+        tex.record_failure(exc)
+      except Exception:
+        pass
     return orig_draw(self, state)
 
   renderer_cls._k9l_draw_road = _wrapped_draw_road
   renderer_cls._cv3d_attached = True
+  print(f'cv3d: centre panel attached to {renderer_cls.__name__} '
+        f'{x0:.0f}-{x1:.0f}x{height:.0f} (rotate {stream.rotate})', flush=True)
+  return tex

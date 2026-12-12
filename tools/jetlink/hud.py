@@ -198,6 +198,15 @@ def main():
   import main as cluster
   from hud_health import HealthRenderer
   cluster.ClusterUiRenderer = HealthRenderer
+  # 2026-12-12 (대감님): carrot-vision3d(TURZX) 앱이 TCP 7790 으로 보내는 화면을 가운데 도로 영역에
+  # 그린다. 새 프레임이 있을 때만 도로를 대체하고, 앱이 없거나 디코드·텍스처가 실패하면 기존 K9 3D
+  # 도로를 그대로 그린다. 이 블록의 어떤 예외도 HUD 를 멈추지 않는다.
+  try:
+    import cv3d_center
+    from cluster_renderer import K9L_SCENE_X0, K9L_SCENE_X1, DESIGN_HEIGHT
+    cv3d_center.attach(HealthRenderer, x0=K9L_SCENE_X0, x1=K9L_SCENE_X1, height=DESIGN_HEIGHT)
+  except Exception as exc:
+    print('cv3d: centre 3D not attached:', type(exc).__name__, exc, flush=True)
   if '--help' not in sys.argv:
     scan = cluster.find_supported_usb_product
     wait_for_usb_display(scan, cluster.product_id_for_hud_mode(1))
