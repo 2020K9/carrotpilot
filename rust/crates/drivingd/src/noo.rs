@@ -19,7 +19,7 @@
 //! Without the recognizer (or older than `RECOG_MAX_AGE_S`) 30-39 stay 0;
 //! the model input (`model_vector`) always leaves them 0, only the log has them.
 use crate::{bus, Error};
-use openpilot_cereal::log_capnp::event;
+use openpilot_cereal::{custom_capnp::carrot_navi_state, log_capnp::event};
 use openpilot_messaging::state::State;
 use openpilot_modeld::navigation::NAVIGATION_LEN;
 
@@ -290,7 +290,14 @@ pub fn read_navi(state: &State, now: f64) -> Result<Option<Navi>, Error> {
     let event::CarrotNavi(value) = topic.event()?.which()? else {
         return Ok(None);
     };
-    let navi = value?;
+    navi_input(value?, topic.log_mono_time, age)
+}
+
+fn navi_input(
+    navi: carrot_navi_state::Reader<'_>,
+    published: u64,
+    age: f64,
+) -> Result<Option<Navi>, Error> {
     if !bus::navi_on_route(navi)? {
         return Ok(None);
     }
@@ -309,34 +316,33 @@ pub fn read_navi(state: &State, now: f64) -> Result<Option<Navi>, Error> {
             .map(|point| (point.get_latitude(), point.get_longitude()))
             .collect(),
     });
-    let guidance = |g: openpilot_cereal::custom_capnp::carrot_navi_state::guidance::Reader<'_>| -> Result<Option<Guidance>, Error> {
-        Ok(g.get_meta()?.get_present().then(|| Guidance {
+    let guidance = |g: carrot_navi_state::guidance::Reader<'_>| -> Result<Option<Guidance>, Error> {
+        let meta = g.get_meta()?;
+        // TMAP retains an unchanged turn at a stop. Only reject future receipts here.
+        let present = meta.get_present() && meta.get_received_mono_time_nanos() <= published;
+        Ok(present.then(|| Guidance {
             turn_type: g.get_turn_type(),
             distance_m: g.get_distance_m(),
         }))
     };
-    let lane = navi.get_lane_current()?;
-    let meta = lane.get_meta()?;
-    let lanes = if meta.get_present()
-        && bus::lane_recent(meta.get_received_mono_time_nanos(), topic.log_mono_time, age)
-    {
-        let available = lane.get_available()?;
-        Some(Lanes {
-            count: lane.get_count().into(),
-            current: lane.get_current_lane().into(),
-            on_route: (0..available.len())
-                .filter(|&i| available.get(i) != 0)
-                .map(|i| i64::from(i) + 1)
-                .collect(),
-        })
-    } else {
-        None
-    };
+    let lanes = bus::current_lane(navi, published, age)?.map(|lane| Lanes {
+        count: lane.count,
+        current: lane.current,
+        on_route: lane.on_route,
+    });
     let signal = navi.get_traffic_signal()?;
-    let signal = (signal.get_meta()?.get_present() && signal.get_visible()).then(|| Signal {
-        red: signal.get_red_on(),
-        green: signal.get_green_on(),
-        left: signal.get_left_on(),
+    let meta = signal.get_meta()?;
+    let fresh = bus::item_age(meta.get_received_mono_time_nanos(), published, age)
+        .is_some_and(|age| age < NAVI_MAX_AGE_S);
+    let signal = (meta.get_present()
+        && signal.get_visible()
+        && signal.get_distance_m() >= 0
+        && fresh
+        && (signal.get_red_valid() || signal.get_green_valid() || signal.get_left_valid()))
+    .then(|| Signal {
+        red: signal.get_red_valid() && signal.get_red_on(),
+        green: signal.get_green_valid() && signal.get_green_on(),
+        left: signal.get_left_valid() && signal.get_left_on(),
         distance_m: signal.get_distance_m(),
     });
     Ok(Some(Navi {
@@ -510,6 +516,58 @@ mod tests {
             lat0 + north / 110_540.0,
             lon0 + east / (111_320.0 * lat0.to_radians().cos()),
         )
+    }
+
+    fn navigation(visible: bool, distance: i32, red_valid: bool, received: u64) -> Navi {
+        let mut message = capnp::message::Builder::new_default();
+        let mut navi = message.init_root::<carrot_navi_state::Builder>();
+        navi.set_schema_version(1);
+        navi.set_connected(true);
+        navi.set_session_id("test");
+
+        let mut lane = navi.reborrow().init_lane_current();
+        lane.reborrow().init_meta().set_present(true);
+        lane.set_visible(visible);
+        lane.set_count(2);
+        lane.set_current_lane(1);
+        lane.set_distance_m(distance);
+        let mut available = lane.init_available(3);
+        available.set(1, 1);
+        available.set(2, 1);
+
+        let mut signal = navi.reborrow().init_traffic_signal();
+        signal.set_visible(true);
+        signal.set_red_valid(red_valid);
+        signal.set_red_on(true);
+        signal.set_green_on(true);
+        signal.set_left_on(true);
+        signal.set_distance_m(35);
+        let mut meta = signal.init_meta();
+        meta.set_present(true);
+        meta.set_received_mono_time_nanos(received);
+
+        let reader = message.get_root_as_reader::<carrot_navi_state::Reader>().unwrap();
+        navi_input(reader, 10_000_000_000, 0.25).unwrap().unwrap()
+    }
+
+    #[test]
+    fn hidden_or_passed_lanes_cannot_guide_the_model() {
+        assert!(navigation(false, 40, false, 0).lanes.is_none());
+        assert!(navigation(true, -1, false, 0).lanes.is_none());
+        let lanes = navigation(true, 40, false, 0).lanes.unwrap();
+        assert_eq!((lanes.count, lanes.current), (2, 1));
+        assert_eq!(lanes.on_route, [2]);
+    }
+
+    #[test]
+    fn a_new_heartbeat_cannot_enable_invalid_or_expired_lamps() {
+        let signal = |valid, received| navigation(true, 40, valid, received).signal;
+        assert!(signal(false, 0).is_none());
+        assert!(signal(true, 9_200_000_000).is_none());
+        assert!(signal(true, 10_000_000_001).is_none());
+        let light = signal(true, 9_500_000_000).unwrap();
+        assert!(light.red && !light.green && !light.left);
+        assert_eq!(light.distance_m, 35);
     }
 
     #[test]

@@ -200,16 +200,20 @@ pub(crate) fn navi_on_route(navi: carrot_navi_state::Reader<'_>) -> Result<bool,
         && !navi.get_navigation_status()?.get_off_route())
 }
 
-/// The enclosing carrotNavi heartbeat can be new while laneCurrent is old.
-pub(crate) fn lane_recent(received: u64, published: u64, since_publish: f64) -> bool {
-    if !(0. ..=3.).contains(&since_publish) {
-        return false;
+/// A new carrotNavi heartbeat can still carry old items.
+pub(crate) fn item_age(received: u64, published: u64, since_publish: f64) -> Option<f64> {
+    if !since_publish.is_finite() || since_publish < 0. {
+        return None;
     }
     // Older senders omit per-item timestamps.
-    received == 0
-        || published
-            .checked_sub(received)
-            .is_some_and(|age| age as f64 * 1e-9 + since_publish <= 3.)
+    if received == 0 {
+        return Some(since_publish);
+    }
+    Some(published.checked_sub(received)? as f64 * 1e-9 + since_publish)
+}
+
+fn lane_recent(received: u64, published: u64, since_publish: f64) -> bool {
+    item_age(received, published, since_publish).is_some_and(|age| age <= 3.)
 }
 
 /// TMAP lane guidance (carrotNavi.laneCurrent) for the desire helper.
@@ -235,16 +239,25 @@ pub fn nav_lane(state: &State) -> Result<Option<NavLane>, Error> {
     if !navi_on_route(navi)? {
         return Ok(None);
     }
+    current_lane(
+        navi,
+        topic.log_mono_time,
+        crate::clock::monotonic() - topic.receive_time,
+    )
+}
+
+/// Keep the model and the desire helper on the same visible lane guidance.
+pub(crate) fn current_lane(
+    navi: carrot_navi_state::Reader<'_>,
+    published: u64,
+    age: f64,
+) -> Result<Option<NavLane>, Error> {
     let lane = navi.get_lane_current()?;
     let meta = lane.get_meta()?;
     if !meta.get_present()
         || !lane.get_visible()
         || lane.get_distance_m() < 0
-        || !lane_recent(
-            meta.get_received_mono_time_nanos(),
-            topic.log_mono_time,
-            crate::clock::monotonic() - topic.receive_time,
-        )
+        || !lane_recent(meta.get_received_mono_time_nanos(), published, age)
     {
         return Ok(None);
     }
