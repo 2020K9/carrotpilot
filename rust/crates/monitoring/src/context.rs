@@ -30,51 +30,51 @@ impl TrafficContext {
         straight: bool,
         coverage: bool,
     ) -> (bool, bool) {
-        if !healthy {
+        if !healthy
+            || !now.is_finite()
+            || objects.iter().any(|obj| {
+                ![obj.x, obj.y, obj.speed, obj.relative_speed]
+                    .iter()
+                    .all(|v| v.is_finite())
+            })
+        {
             self.clear_since = None;
             return (true, false);
         }
-        let old: Vec<_> = self
+        // Keep the original order for distance ties and unmatched tracks.
+        let mut old: Vec<_> = self
             .tracks
             .iter()
             .copied()
             .filter(|t| now - t.last_seen <= 2.)
+            .map(Some)
             .collect();
-        let mut remaining: HashSet<usize> = (0..old.len()).collect();
-        let mut current: Vec<TrafficTrack> = Vec::new();
+        self.tracks.clear();
         let mut new_moving = false;
         for &obj in objects {
-            if ![obj.x, obj.y, obj.speed, obj.relative_speed]
-                .iter()
-                .all(|v| v.is_finite())
-            {
-                self.clear_since = None;
-                return (true, false);
-            }
             if !(-10. ..=150.).contains(&obj.x) || obj.y.abs() > 6. || obj.speed.abs() < 2. {
                 continue;
             }
-            if current.iter().any(|t| {
+            if self.tracks.iter().any(|t| {
                 (obj.x - t.observation.x).abs() < 2. && (obj.y - t.observation.y).abs() < 1.
             }) {
                 continue;
             }
-            let candidate = remaining
+            let candidate = old
                 .iter()
-                .copied()
-                .filter_map(|i| {
-                    let t = old[i];
+                .enumerate()
+                .filter_map(|(i, slot)| {
+                    let t = (*slot)?;
                     let dx = (obj.x
                         - (t.observation.x + t.observation.relative_speed * (now - t.last_seen)))
                         .abs();
                     let dy = (obj.y - t.observation.y).abs();
-                    (dx < 8. && dy < 2.).then_some((dx + 3. * dy, i))
+                    (dx < 8. && dy < 2.).then_some((dx + 3. * dy, i, t))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             let (mut first, mut confirmed) = (now, false);
-            if let Some((_, i)) = candidate {
-                remaining.remove(&i);
-                let previous = old[i];
+            if let Some((_, i, previous)) = candidate {
+                old[i] = None;
                 first = if now - previous.last_seen <= 0.3 {
                     previous.first_seen
                 } else {
@@ -86,17 +86,14 @@ impl TrafficContext {
                 confirmed = true;
                 new_moving = true;
             }
-            current.push(TrafficTrack {
+            self.tracks.push(TrafficTrack {
                 last_seen: now,
                 first_seen: first,
                 observation: obj,
                 confirmed,
             });
         }
-        let mut rest: Vec<_> = remaining.into_iter().collect();
-        rest.sort_unstable();
-        current.extend(rest.into_iter().map(|i| old[i]));
-        self.tracks = current;
+        self.tracks.extend(old.into_iter().flatten());
         if self.tracks.is_empty() {
             self.moving_present = false;
         } else if new_moving && !self.moving_present {
@@ -313,5 +310,47 @@ impl CameraAvailability {
             return false;
         }
         now - *self.healthy_since.get_or_insert(now) >= 2.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn moving(x: f64) -> ObjectObservation {
+        ObjectObservation {
+            x,
+            y: 0.,
+            speed: 10.,
+            relative_speed: 0.,
+        }
+    }
+
+    #[test]
+    fn equal_cost_matches_keep_the_first_track_and_preserve_unmatched_order() {
+        let mut traffic = TrafficContext::default();
+        let initial = [moving(10.), moving(16.), moving(35.)];
+        traffic.update(0., &initial, true, true, true);
+        let result = traffic.update(0.25, &[moving(13.), moving(13.)], true, true, true);
+        assert_eq!(result, (true, false));
+        let xs: Vec<_> = traffic.tracks.iter().map(|t| t.observation.x).collect();
+        assert_eq!(xs, [13., 16., 35.]);
+        assert!(traffic.tracks[0].confirmed);
+        assert!(!traffic.tracks[1].confirmed);
+        assert_eq!(traffic.strict_until, 20.25);
+    }
+
+    #[test]
+    fn invalid_input_cannot_partially_replace_tracks_or_confirm_clear_road() {
+        let mut traffic = TrafficContext::default();
+        traffic.update(1., &[moving(10.)], true, true, true);
+        let invalid = [moving(35.), moving(f64::NAN)];
+        assert_eq!(traffic.update(1.1, &invalid, true, true, true), (true, false));
+        assert_eq!(traffic.tracks.len(), 1);
+        assert_eq!(traffic.tracks[0].observation.x, 10.);
+        traffic.update(4., &[], true, true, true);
+        assert_eq!(traffic.clear_since, Some(4.));
+        assert_eq!(traffic.update(f64::NAN, &[], true, true, true), (true, false));
+        assert_eq!(traffic.clear_since, None);
     }
 }
