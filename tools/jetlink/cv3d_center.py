@@ -449,13 +449,19 @@ class CenterStream:
     self.connected = True
     self.last_error = ""
     self.log(f"cv3d: handshake {hello}")
+    headers = misses = 0
     while not self._stop.is_set():
       header = self._recv_exact(client, HEADER.size, buf)
       if header is None:
+        if headers == 0:
+          self.log("cv3d: session closed before any frame header")
         return True
       magic, length, flags, capture_ms = HEADER.unpack(header)
       if magic != MAGIC or not 0 < length <= MAX_FRAME:
         raise ValueError(f"bad frame header magic={magic!r} length={length}")
+      headers += 1
+      if headers == 1:
+        self.log(f"cv3d: first frame header len={length} flags=0x{flags:x} capture_ms={capture_ms}")
       payload = self._recv_exact(client, length, buf)
       if payload is None:
         return True
@@ -463,6 +469,11 @@ class CenterStream:
       self.received += 1
       decoded = self._decoder.decode(payload)
       if decoded is None:
+        misses += 1
+        # decode failures are not fatal (one broken frame costs one picture), but the
+        # journal has to show that frames arrived and why nothing was drawn.
+        if misses in (1, 3, 10) or misses % 100 == 0:
+          self.log(f"cv3d: decode miss {misses} (payload {length}B, decoder errors {self._decoder.errors})")
         continue
       rgb, width, height = decoded
       if not (0 < width <= 4096 and 0 < height <= 4096 and width * height <= 4096 * 2160 and len(rgb) == width * height * 3):
@@ -470,6 +481,8 @@ class CenterStream:
         continue
       self._sequence += 1
       self.decoded += 1
+      if self._sequence == 1:
+        self.log(f"cv3d: decoded frame {width}x{height} fps={fps or 10}")
       with self._lock:
         self._frame = Frame(rgb, width, height, self._sequence, time.monotonic(), fps or 10)
     return True
