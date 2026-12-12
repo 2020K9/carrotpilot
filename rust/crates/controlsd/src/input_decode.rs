@@ -208,28 +208,25 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         cut_in: radar.get_lead_cut_in_risk()?.get_status(),
     };
     let output = service!(state, "carOutput", CarOutput).get_actuators_output()?;
-    let carrot = service!(state, "carrotMan", CarrotMan);
-    let carrot = Carrot {
-        desired: f64::from(carrot.get_desired_speed()),
-        turn_speed: f64::from(carrot.get_v_turn_speed()),
-        active: carrot.get_active_carrot(),
-        turn_distance: f64::from(carrot.get_x_dist_to_turn()),
-        speed_type: carrot.get_x_spd_type(),
-        speed_limit: f64::from(carrot.get_x_spd_limit()),
-        turn_type: text(carrot.get_atc_type()?)?,
-        road_limit: f64::from(carrot.get_n_road_limit_speed()),
-        turn_info: carrot.get_x_turn_info(),
-        sdi: text(carrot.get_sz_sdi_descr()?)?,
-        desired_source: text(carrot.get_desired_source()?)?,
+    let carrot = if state.topic("carrotMan")?.fresh(now, 1.) {
+        let carrot = service!(state, "carrotMan", CarrotMan);
+        Carrot {
+            desired: f64::from(carrot.get_desired_speed()),
+            turn_speed: f64::from(carrot.get_v_turn_speed()),
+            active: carrot.get_active_carrot(),
+            turn_distance: f64::from(carrot.get_x_dist_to_turn()),
+            speed_type: carrot.get_x_spd_type(),
+            speed_limit: f64::from(carrot.get_x_spd_limit()),
+            turn_type: text(carrot.get_atc_type()?)?,
+            road_limit: f64::from(carrot.get_n_road_limit_speed()),
+            turn_info: carrot.get_x_turn_info(),
+            sdi: text(carrot.get_sz_sdi_descr()?)?,
+            desired_source: text(carrot.get_desired_source()?)?,
+        }
+    } else {
+        Carrot::default()
     };
-    let c = state.topic("carrotMan")?;
-    let age = now - c.receive_time;
-    let carrot_fresh = c.seen
-        && c.alive
-        && c.valid
-        && (0. ..=1.).contains(&age)
-        && carrot.desired > 0.
-        && carrot.desired <= 250.;
+    let carrot_fresh = carrot.desired > 0. && carrot.desired <= 250.;
     let mut input = Inputs {
         startup: crate::readiness::decode(state)?,
         car,
@@ -326,6 +323,36 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_expires_for_steering_and_display_even_while_the_topic_is_alive() {
+        let mut state = State::new(&crate::SERVICES, Default::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder>();
+        event.set_valid(true);
+        let mut carrot = event.init_carrot_man();
+        carrot.set_desired_speed(75);
+        carrot.set_v_turn_speed(-50);
+        carrot.set_atc_type("turn left");
+        carrot.set_active_carrot(3);
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        state.update(10., std::slice::from_ref(&bytes)).unwrap();
+
+        let fresh = decode(&state, 11.).unwrap();
+        assert!(fresh.carrot_fresh);
+        assert_eq!(fresh.carrot.turn_speed, -50.);
+        assert_eq!(fresh.carrot.turn_type, "turn left");
+        state.update(11.01, &[]).unwrap();
+        assert!(state.topic("carrotMan").unwrap().alive);
+        let expired = decode(&state, 11.01).unwrap();
+        assert!(!expired.carrot_fresh);
+        assert_eq!(expired.carrot.turn_speed, 0.);
+        assert!(expired.carrot.turn_type.is_empty());
+        assert_eq!(expired.carrot.active, 0);
+        state.update(12., &[bytes]).unwrap();
+        assert!(!decode(&state, 11.99).unwrap().carrot_fresh);
+        assert!(decode(&state, 12.).unwrap().carrot_fresh);
+    }
 
     #[test]
     fn engagement_expires_between_publications_and_returns_with_a_valid_state() {

@@ -1,5 +1,5 @@
 use crate::{process, Options};
-use openpilot_cereal::car_capnp::car_params;
+use openpilot_cereal::{car_capnp::car_params, custom_capnp::carrot_man};
 use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
@@ -209,6 +209,10 @@ pub fn run(
     let mut internal_stale = false;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
     let mut diagnostics = RuntimeDiagnostics::new("modeld", 1.0);
+    // Reuse an empty instruction after carrotMan stops publishing.
+    let mut empty = capnp::message::Builder::new_default();
+    empty.init_root::<carrot_man::Builder>();
+    let idle_navigation = empty.get_root_as_reader::<carrot_man::Reader>()?;
     while !stop.load(Ordering::Relaxed) {
         if let Some(candidate) = usb_discovery.as_ref().and_then(|rx| rx.try_recv().ok()) {
             recovery = Some(candidate);
@@ -495,6 +499,12 @@ pub fn run(
                 None
             };
             let now = process::timestamp()?;
+            let desire_now = now as f64 * 1e-9;
+            let navigation = if subscribers.state.topic("carrotMan")?.fresh(desire_now, 1.) {
+                sources.navigation
+            } else {
+                idle_navigation
+            };
             let mut messages = publication.build(
                 &mut state,
                 Output {
@@ -519,8 +529,12 @@ pub fn run(
                 },
                 Sources {
                     car: sources.car,
-                    navigation: sources.navigation,
+                    navigation,
                     lane: bus::nav_lane(&subscribers.state).unwrap_or(None),
+                    // 12-09 drive (00000d14): the aux head's stop line jumped 8-24 m and
+                    // held left turns past TMAP's point, and its lines held right turns
+                    // to the end; turn timing is the recognizer's line and TMAP again.
+                    stop_line: bus::stop_line(&subscribers.state, rpy, v_ego, desire_now),
                     radar: sources.radar,
                     noo_line_block,
                     // Off since the 12-09 drive (00000d14): the aux head's lines held

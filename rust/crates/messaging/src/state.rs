@@ -95,6 +95,14 @@ impl Topic {
         Ok(event.get_named(self.service.name)?)
     }
 
+    /// On-demand topics stay alive between messages, even if the publisher exits.
+    pub fn fresh(&self, now: f64, max_age: f64) -> bool {
+        self.seen
+            && self.alive
+            && self.valid
+            && (0. ..=max_age).contains(&(now - self.receive_time))
+    }
+
     pub fn checks_frequency(&self) -> bool {
         self.service.frequency > 0.99 && !self.ignore_frequency && !self.ignore_alive
     }
