@@ -219,7 +219,10 @@ pub fn stop_line(state: &State, rpy: Option<[f64; 3]>, v_ego: f64, now: f64) -> 
 pub(crate) fn navi_on_route(navi: carrot_navi_state::Reader<'_>) -> Result<bool, Error> {
     Ok(navi.get_schema_version() == 1
         && navi.get_connected()
-        && navi.get_session_id()?.to_str().is_ok_and(|id| !id.is_empty())
+        && navi
+            .get_session_id()?
+            .to_str()
+            .is_ok_and(|id| !id.is_empty())
         && !navi.get_navigation_status()?.get_off_route())
 }
 

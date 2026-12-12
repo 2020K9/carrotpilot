@@ -353,14 +353,15 @@ mod cache_tests {
         params.put_bool("IsOnroad", true).unwrap();
         assert!(params.get_bool("IsOnroad").unwrap());
 
-        let old = fs::metadata(params.directory()).unwrap().modified().unwrap();
+        let directory = params.directory();
+        let old = fs::metadata(directory).unwrap().modified().unwrap();
         let next = root.path().join("next");
         fs::create_dir(&next).unwrap();
         fs::write(next.join("IsOnroad"), b"0").unwrap();
         File::open(&next).unwrap().set_modified(old).unwrap();
         let link = root.path().join("next.link");
         symlink(next, &link).unwrap();
-        fs::rename(link, params.directory()).unwrap();
+        fs::rename(link, directory).unwrap();
 
         // Force the next directory check without expiring the cached value.
         params.cache.lock().unwrap().checked = None;
