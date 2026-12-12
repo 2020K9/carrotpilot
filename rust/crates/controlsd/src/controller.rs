@@ -188,7 +188,10 @@ impl Controls {
             && steerable;
         // AlwaysLateral must also stop while manager drains workers for an impact reboot.
         let impact_reboot = params.boolean("ImpactDashcamReboot")?;
-        let suspended = !self.suspend.update(cs, lateral, params)?;
+        // suspend.update returns "lateral may run"; only a frame that asked for
+        // lateral and was refused by the suspend timer is suspended.
+        let asked = lateral;
+        let suspended = asked && !self.suspend.update(cs, lateral, params)?;
         let lateral = !suspended
             && lateral
             && lateral_ready
@@ -509,13 +512,7 @@ impl Controls {
             live_delay: input.delay as f32,
             nnff: self.interface.use_nnff,
             nnff_lite: self.interface.use_nnff_lite,
-            source: if held.custom > 0 {
-                2
-            } else if input.torque_checks && input.torque.use_params {
-                1
-            } else {
-                0
-            },
+            source: held.source,
         };
         let gate = Gate {
             reason,

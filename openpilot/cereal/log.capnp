@@ -977,6 +977,10 @@ struct ControlsState @0x97ff69c53601abf1 {
     # 0 = the carParams torque table, 1 = the live torque estimate,
     # 2 = the LateralTorque* keys (LateralTorqueCustom on).
     torqueSource @20 :Int32;
+    # 1 when controlsd wrote this group. A log recorded before this field
+    # existed decodes with every value 0, so the audit must not read that as
+    # "custom 0, laf 0.000": only version >= 1 means the values are real.
+    appliedVersion @21 :Int32;
   }
 
   # First check that held lateral control off, in controlsd's own order.

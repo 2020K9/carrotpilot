@@ -162,6 +162,8 @@ pub fn publish(
             tuning.set_nnff(applied.nnff);
             tuning.set_nnff_lite(applied.nnff_lite);
             tuning.set_torque_source(applied.source);
+            // Presence marker: a log recorded before this field decodes as 0.
+            tuning.set_applied_version(1);
         }
         cs.set_lateral_off_reason(off(command.gate.reason));
         cs.set_lateral_flags(command.gate.flags);

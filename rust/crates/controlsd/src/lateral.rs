@@ -23,6 +23,10 @@ pub struct Applied {
     pub factor: f32,
     pub friction: f32,
     pub offset: f32,
+    /// 0 = the carParams table, 1 = the live estimate, 2 = the LateralTorque*
+    /// keys. Set where the coefficients are actually changed, not inferred from
+    /// the param value later.
+    pub source: i32,
     pub p: f32,
     pub i: f32,
     pub f: f32,
@@ -39,6 +43,7 @@ impl Default for Applied {
             factor: f32::NAN,
             friction: f32::NAN,
             offset: f32::NAN,
+            source: 0,
             p: f32::NAN,
             i: f32::NAN,
             f: f32::NAN,
@@ -182,6 +187,7 @@ impl Lateral {
                 torque.factor = input.torque.factor;
                 torque.offset = input.torque.offset;
                 torque.friction = input.torque.friction;
+                self.applied.source = 1;
             }
         }
         self.record();
@@ -223,6 +229,12 @@ impl Lateral {
             if let Some(pid) = self.pid.as_mut() {
                 pid.gains = defaults.gains.clone();
             }
+        }
+        if custom > 0 {
+            self.applied.source = 2;
+        } else if self.custom > 0 {
+            // The turn-off branch above restored the car's values.
+            self.applied.source = 0;
         }
         self.custom = custom;
         self.record();
