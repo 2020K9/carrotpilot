@@ -86,6 +86,8 @@ pub struct CarrotPlanner {
     pub following: FollowingTime,
     pub traffic_state: TrafficState,
     pub x_state: XState,
+    last_model_ns: Option<u64>,
+    model_updated: bool,
     stop_filter: Window<3>,
     stop_filter2: Window<15>,
     velocity_filter: Window<10>,
@@ -154,6 +156,8 @@ impl CarrotPlanner {
             following: FollowingTime::default(),
             traffic_state: TrafficState::Off,
             x_state: XState::Cruise,
+            last_model_ns: None,
+            model_updated: false,
             stop_filter: Window::default(),
             stop_filter2: Window::default(),
             velocity_filter: Window::default(),
@@ -200,6 +204,17 @@ impl CarrotPlanner {
             stop_prepare: crate::signal::prepare::Prepare::default(),
             vehicle_navi_junction_accel_limited: false,
         })
+    }
+
+    // Several liveTracks ticks may use the same camera result. Only a newer
+    // model advances sample windows and frame-based confirmations.
+    fn observe_model(&mut self, stamp: u64) {
+        self.model_updated = self.last_model_ns.is_none_or(|last| stamp > last);
+        if self.model_updated {
+            self.last_model_ns = Some(stamp);
+        } else if self.last_model_ns.is_some_and(|last| stamp < last) {
+            self.start_sign_count = 0;
+        }
     }
 
     /// `teslaTrafficStopTakeover` / `teslaTrafficStopWarning`, added every
@@ -372,12 +387,75 @@ mod stop_release_tests {
     struct Settings;
     impl Parameters for Settings {
         fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
-            Ok(if key == "MyDrivingMode" { 3 } else { 0 })
+            Ok(match key {
+                "MyDrivingMode" => 3,
+                "TrafficLightDetectMode" => 2,
+                _ => 0,
+            })
         }
         fn float(&mut self, _: &'static str) -> Result<f64, Error> {
             Ok(0.)
         }
     }
+    #[test]
+    fn two_planner_ticks_per_camera_frame_still_require_twenty_greens() -> Result<(), Error> {
+        let mut planner = CarrotPlanner::new(&mut Settings)?;
+        planner.x_state = XState::E2eStop;
+        let car = CarState {
+            v_ego: 11.,
+            ..CarState::default()
+        };
+        let mut model = Model::default();
+        model.position.x = vec![140.; 33];
+        model.position.y = vec![0.; 33];
+        model.velocity.x = vec![11., 12.];
+        let mut shorter = model.clone();
+        shorter.position.x[31] = 100.;
+        shorter.velocity.x[1] = 10.;
+        let radar = Radar::default();
+        let mut input = Input {
+            car: &car,
+            model: &model,
+            radar: &radar,
+            personality: Personality::Standard,
+            navigation: None,
+            navigation_receive_time: None,
+            mode_checks: false,
+            lane_valid: false,
+            model_ns: 0,
+            radar_ns: 0,
+            pose_ns: 0,
+            pose_valid: false,
+            yaw_rate: 0.,
+        };
+        for frame in 1..=20 {
+            input.model = if frame == 2 { &shorter } else { &model };
+            input.model_ns = frame * 50_000_000;
+            for _ in 0..2 {
+                input.radar_ns += 25_000_000;
+                planner.update(
+                    &input,
+                    80.,
+                    PlannerMode::Acc,
+                    &mut Settings,
+                    &mut || 100.,
+                    &mut || 100.,
+                )?;
+                if frame == 2 {
+                    // Stop medians are 140 and 120. A second tick adds no weight.
+                    assert_eq!(planner.x_stop, 130.);
+                    assert_eq!(planner.velocity_filter.mean()?, 11.);
+                }
+                assert_eq!(planner.start_sign_count, frame);
+                assert_eq!(planner.x_state == XState::E2eCruise, frame == 20);
+            }
+        }
+        planner.observe_model(input.model_ns - 50_000_000);
+        assert!(!planner.model_updated);
+        assert_eq!(planner.start_sign_count, 0);
+        Ok(())
+    }
+
     #[test]
     fn a_brief_green_does_not_release_a_stop_being_approached() {
         let mut planner = CarrotPlanner::new(&mut Settings).unwrap();

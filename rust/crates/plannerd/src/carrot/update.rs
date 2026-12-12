@@ -35,6 +35,7 @@ impl CarrotPlanner {
             Some(source) => source.policy()?,
             None => false,
         };
+        let resumed = self.signal_detection_suspended && !suspended;
         self.signal_policy(input, suspended);
         self.signal_lead_present = input.radar.lead_one.status;
         self.parameters_update(parameters)?;
@@ -59,6 +60,7 @@ impl CarrotPlanner {
             &self.config.response_overrides,
             input.personality,
         ));
+        self.observe_model(input.model_ns);
         self.update_desire(input)?;
         self.events.clear();
         self.soft_hold_active = input.car.soft_hold_active;
@@ -101,12 +103,15 @@ impl CarrotPlanner {
             .x
             .get(31)
             .ok_or(Error::Contract("missing traffic stop horizon"))?;
-        self.stop_filter.push(position);
-        self.stop_filter2.push(self.stop_filter.median()?);
-        self.x_stop = self.stop_filter2.mean()?;
+        if self.model_updated {
+            self.stop_filter.push(position);
+            self.stop_filter2.push(self.stop_filter.median()?);
+            self.x_stop = self.stop_filter2.mean()?;
+        }
         let stop_raw = self.x_stop;
         let stop_rl = match self.stop_x_rate_limited {
             None => stop_raw,
+            Some(previous) if !self.model_updated => previous,
             Some(previous) if stop_raw > previous => stop_raw,
             Some(previous) => maximum(previous - (input.car.v_ego * 0.05 + 0.5), stop_raw),
         };
@@ -123,7 +128,7 @@ impl CarrotPlanner {
             self.stop_sign_count = 0;
             self.start_sign_count = 0;
         } else {
-            self.check_stopping(input, cruise)?;
+            self.check_stopping(input, cruise, resumed)?;
         }
         if self.driving_mode == DrivingMode::High || self.config.traffic_light_mode == 0 {
             self.traffic_state = TrafficState::Off;
@@ -201,7 +206,7 @@ impl CarrotPlanner {
             None
         };
         let first = |values: &[f64]| values.first().copied().unwrap_or(f64::NAN);
-        self.traffic_stop_model_lead_offset = self.matcher.update(&ModelLeadInput {
+        let observation = ModelLeadInput {
             stop_active: self.stopping() && stop < 300.,
             allow_confirmation: self.traffic_state == TrafficState::Red && input.car.v_ego > 0.3,
             active_lead: input.radar.lead_one.status,
@@ -212,7 +217,9 @@ impl CarrotPlanner {
             lead_x_std: lead.map_or(f64::NAN, |lead| first(&lead.x_std)),
             lead_y_std: lead.map_or(f64::NAN, |lead| first(&lead.y_std)),
             lead_v_std: lead.map_or(f64::NAN, |lead| first(&lead.v_std)),
-        })?;
+        };
+        self.traffic_stop_model_lead_offset =
+            self.matcher.update_frame(&observation, self.model_updated)?;
         if self.stopping() && stop < 300. {
             let soft = maximum(stop - 1., 0.);
             cruise = minimum(cruise, maximum(0., 2. * self.comfort_brake * soft).sqrt());

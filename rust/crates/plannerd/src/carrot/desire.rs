@@ -19,7 +19,9 @@ impl CarrotPlanner {
                 .desire_state
                 .get(if car.left_blinker { 3 } else { 4 })
                 .ok_or(Error::Contract("missing lane-change desire"))?;
-            self.desire_state_count += 1;
+            if self.model_updated {
+                self.desire_state_count = self.desire_state_count.saturating_add(1);
+            }
         } else {
             self.desire_state = 0.;
             self.desire_state_count = 0;
