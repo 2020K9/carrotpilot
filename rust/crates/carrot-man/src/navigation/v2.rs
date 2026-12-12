@@ -188,14 +188,9 @@ impl NavigationRuntime {
         if !now.is_finite() || times.iter().any(|t| !t.is_finite() || *t > now) {
             return false;
         }
-        if !same_session {
-            self.v2_items.clear();
-            self.v2_session.clone_from(&payload.session_id);
-        }
-        for ((name, meta), time) in items.into_iter().zip(times) {
-            self.v2_items.insert(name, (meta.sequence, time));
-        }
-        self.v2_sequence += 1;
+        let session = (!same_session).then(|| payload.session_id.clone());
+        let revisions = items.map(|(name, meta)| (name, meta.sequence));
+        let sequence = self.v2_sequence + 1;
         let off_route =
             payload.navigation_status.meta.present && payload.navigation_status.off_route;
         let guidance_active =
@@ -410,10 +405,10 @@ impl NavigationRuntime {
             || c.current.present
             || c.next.present
             || c.route_present;
-        let accepted = self.accept(Snapshot {
+        if !self.accept(Snapshot {
             source: Source::CarrotNaviV2,
             session_id: payload.session_id,
-            sequence: self.v2_sequence,
+            sequence,
             lifecycle: if guiding {
                 Lifecycle::Guiding
             } else {
@@ -424,11 +419,22 @@ impl NavigationRuntime {
             control: c,
             owner_received_mono_s: None,
             original_json: None,
-        });
-        if accepted && !off_route && payload.lane_current.meta.present {
+        }) {
+            return false;
+        }
+        // Only an accepted snapshot may establish the receipt of an item.
+        if let Some(session) = session {
+            self.v2_items.clear();
+            self.v2_session = session;
+        }
+        for ((name, revision), time) in revisions.into_iter().zip(times) {
+            self.v2_items.insert(name, (revision, time));
+        }
+        self.v2_sequence = sequence;
+        if !off_route && payload.lane_current.meta.present {
             self.v2_lane = Some((times[6], payload.lane_current));
         }
-        accepted
+        true
     }
 }
 
@@ -468,6 +474,20 @@ mod tests {
         p.connected = false;
         assert!(!nav.accept_v2(p, 15.1));
         assert!(nav.lane_for(&view, 15.1).is_none());
+    }
+
+    #[test]
+    fn rejected_session_cannot_refresh_the_original_lane() {
+        let mut nav = NavigationRuntime::default();
+        let p = guiding();
+        assert!(nav.accept_v2(p.clone(), 10.));
+        let mut old = p.clone();
+        old.session_id = "older".into();
+        assert!(!nav.accept_v2(old, 9.));
+        assert!(nav.accept_v2(p, 14.));
+        let view = nav.select(14., None).unwrap();
+        assert!(view.selection.snapshot.is_some());
+        assert!(nav.lane_for(&view, 14.).is_none());
     }
 
     #[test]

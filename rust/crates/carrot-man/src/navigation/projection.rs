@@ -69,8 +69,14 @@ impl Projector {
             (0, Key::Speed(primary, secondary, category, c.off_route)),
             (1, Key::Guidance(c.current.clone())),
             (2, Key::Guidance(c.next.clone())),
-            (3, Key::Receipt(c.position_present, c.position_received_mono_s)),
-            (5, Key::Receipt(c.traffic_present, c.traffic_received_mono_s)),
+            (
+                3,
+                Key::Receipt(c.position_present, c.position_received_mono_s),
+            ),
+            (
+                5,
+                Key::Receipt(c.traffic_present, c.traffic_received_mono_s),
+            ),
         ];
         for (index, key) in keys {
             if self.keys[index].as_ref() != Some(&key) {

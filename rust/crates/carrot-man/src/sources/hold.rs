@@ -108,6 +108,12 @@ impl GuidanceHold {
             self.latch = None;
             return;
         };
+        // An explicit reroute is different from a missing periodic update.
+        // Never restore the previous instruction over an off-route indication.
+        if candidate.control.off_route {
+            self.latch = None;
+            return;
+        }
         if self.latch.as_ref().is_some_and(|l| {
             l.kept.source != candidate.source
                 || l.kept.session_id != candidate.session_id
@@ -127,6 +133,7 @@ impl GuidanceHold {
                     && p.session_id == candidate.session_id
                     && p.lifecycle == Lifecycle::Guiding
                     && candidate.lifecycle == Lifecycle::Guiding
+                    && !p.control.off_route
                     && p.control.current.present
                     && recent_turn(p, now)
             }) else {
@@ -178,7 +185,6 @@ impl GuidanceHold {
             c.route_points = k.route_points.clone();
             c.remaining_distance_m = k.remaining_distance_m;
             c.remaining_time_s = k.remaining_time_s;
-            c.off_route = k.off_route;
         }
         if k.position_present {
             c.position_present = true;
@@ -225,6 +231,34 @@ mod tests {
             owner_received_mono_s: None,
             original_json: None,
         }
+    }
+
+    #[test]
+    fn off_route_cancels_a_held_turn_and_prevents_relatching() {
+        let mut hold = GuidanceHold::default();
+        hold.set_odometer(Some(1000.));
+        let before = snap(1, 0., Some((12, 29.)), 37.3038);
+        assert!(hold.holds(0., Some(0.)));
+        let mut waiting = snap(2, 1., None, 37.3037);
+        hold.keep_near_turn(1., Some(&before), &mut waiting);
+        assert!(waiting.control.current.present);
+
+        let mut away = snap(3, 2., None, 37.3040);
+        away.control.off_route = true;
+        hold.keep_near_turn(2., Some(&waiting), &mut away);
+        assert!(away.control.off_route);
+        assert!(!away.control.current.present);
+        assert_eq!(away.control.route_revision, Some(3));
+        assert_eq!(away.control.position_latitude, 37.3040);
+        assert!(hold.latch.is_none());
+
+        let mut next = snap(4, 3., None, 37.3041);
+        hold.keep_near_turn(3., Some(&away), &mut next);
+        assert!(!next.control.current.present);
+        let mut away = snap(5, 4., None, 37.3042);
+        away.control.off_route = true;
+        hold.keep_near_turn(4., Some(&before), &mut away);
+        assert!(!away.control.current.present);
     }
 
     /// 00000cff: left turn (12) 29 m ahead, the phone's position jumps at
