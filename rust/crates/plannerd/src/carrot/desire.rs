@@ -36,7 +36,10 @@ impl CarrotPlanner {
         } else {
             self.lane_change_tracker.direction()
         };
-        let valid = input.lane_valid && input.model_ns.abs_diff(input.radar_ns) <= 200_000_000;
+        let valid = input.lane_valid
+            && input.model_ns != 0
+            && input.radar_ns != 0
+            && input.model_ns.abs_diff(input.radar_ns) <= 200_000_000;
         if !valid || direction == 0 {
             self.lane_change_tracker.reset();
             self.lane_change_gap = Plan {
@@ -51,19 +54,18 @@ impl CarrotPlanner {
             self.lane_change_model_ns = 0;
             return Ok(());
         }
-        if input.model_ns == self.lane_change_model_ns {
-            return Ok(());
-        }
-        self.lane_change_model_ns = input.model_ns;
-        let pose_valid = input.pose_valid && input.model_ns.abs_diff(input.pose_ns) <= 150_000_000;
-        self.lane_change_gap = self.lane_change_tracker.update(&lane_change_gap::Input {
+        let repeated = input.model_ns == self.lane_change_model_ns;
+        let pose_valid = input.pose_valid
+            && input.pose_ns != 0
+            && input.model_ns.abs_diff(input.pose_ns) <= 150_000_000;
+        let frame = lane_change_gap::Input {
             now: timestamp_seconds(input.model_ns)?,
             direction,
             speed: car.v_ego,
             yaw_rate: if pose_valid { input.yaw_rate } else { f64::NAN },
-            path_t: input.model.position.t.clone(),
-            path_x: input.model.position.x.clone(),
-            path_y: input.model.position.y.clone(),
+            path_t: input.model.position.t.as_slice(),
+            path_x: input.model.position.x.as_slice(),
+            path_y: input.model.position.y.as_slice(),
             primary: Some(input.radar.lead_one),
             secondary: Some(input.radar.lead_two),
             blindspot: !signal
@@ -74,7 +76,13 @@ impl CarrotPlanner {
                 },
             valid,
             legacy_side_input: false,
-        })?;
+        };
+        self.lane_change_gap = self.lane_change_tracker.update_frame(
+            &frame,
+            std::mem::take(&mut self.lane_change_gap),
+            repeated,
+        )?;
+        self.lane_change_model_ns = input.model_ns;
         Ok(())
     }
 }
