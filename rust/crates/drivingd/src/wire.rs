@@ -55,7 +55,8 @@ pub fn desire_input(
     let position = model.get_position()?;
     Ok(Input {
         car: Car {
-            can_valid: car.get_can_valid(),
+            // A cached CAN bit cannot authorize a maneuver on a stale control/model frame.
+            can_valid: indicator.valid && car.get_can_valid() && !car.get_can_timeout(),
             left_blinker: car.get_left_blinker(),
             right_blinker: car.get_right_blinker(),
             v_ego: car.get_v_ego().into(),

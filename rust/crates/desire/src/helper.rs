@@ -1146,8 +1146,15 @@ impl DesireHelper {
         // (Ioniq PHEV logs, 2026-11-27). Until then the driver's nudge starts them,
         // as before; a pocket opening beside the last lane still starts by itself.
         // AtcLaneChangeNoBsd lets a car without BSD start them by itself anyway.
-        self.bsd_seen[0] |= car.left_blindspot;
-        self.bsd_seen[1] |= car.right_blindspot;
+        let vehicle_ready = car.can_valid
+            && car.drive
+            && !car.vehicle_sensors_invalid
+            && car.v_ego.is_finite()
+            && car.v_ego >= 0.;
+        if vehicle_ready {
+            self.bsd_seen[0] |= car.left_blindspot;
+            self.bsd_seen[1] |= car.right_blindspot;
+        }
         // To the left only by itself when TMAP shows a route lane to the left
         // of the car: on an undivided road the lane beyond the left line
         // may be the oncoming one, and without the line's colour the model's
@@ -1422,7 +1429,8 @@ impl DesireHelper {
                                     || (self.tesla.signal_request_id != 0
                                         && car.auto_turn_signal_ready_request_id
                                             == self.tesla.signal_request_id);
-                                let mut can_start = gate
+                                let mut can_start = vehicle_ready
+                                    && gate
                                     && start
                                     && !lever_undecided
                                     && signal_ready
@@ -2455,6 +2463,31 @@ mod pocket_tests {
         input.model.lane_line_probs = [0.9; 4];
         input.model.road_edges = [vec![-8.75; N], vec![8.75; N]];
         input
+    }
+
+    #[test]
+    fn invalid_car_data_cannot_prove_bsd_or_start_a_change() {
+        for (can_valid, sensors_invalid, drive) in [
+            (false, false, true),
+            (true, true, true),
+            (true, false, false),
+        ] {
+            let mut helper = DesireHelper::new(false, None);
+            helper.config.atc_without_bsd = true;
+            run(&mut helper, &middle_lane(60., ""), 10);
+            let mut input = middle_lane(60., "atc right");
+            input.car.can_valid = can_valid;
+            input.car.vehicle_sensors_invalid = sensors_invalid;
+            input.car.drive = drive;
+            input.car.right_blindspot = true;
+            step(&mut helper, &input);
+            assert_eq!(helper.bsd_seen, [false, false]);
+            input.car.right_blindspot = false;
+            for _ in 0..60 {
+                step(&mut helper, &input);
+                assert_ne!(helper.lane_change_state, State::Starting);
+            }
+        }
     }
 
     #[test]
