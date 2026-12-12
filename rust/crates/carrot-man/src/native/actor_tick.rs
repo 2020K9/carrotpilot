@@ -90,15 +90,18 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         .navigation
         .select(mono, odometer)
         .map_err(Error::Contract)?;
-    let guide = owner.navigation.lane_for(&projected, mono).and_then(|lane| {
-        crate::serv::types::LaneGuide::from_tmap(
-            lane.visible,
-            lane.count,
-            lane.current_lane,
-            lane.distance_m,
-            &lane.available,
-        )
-    });
+    let guide = owner
+        .navigation
+        .lane_for(&projected, mono)
+        .and_then(|lane| {
+            crate::serv::types::LaneGuide::from_tmap(
+                lane.visible,
+                lane.count,
+                lane.current_lane,
+                lane.distance_m,
+                &lane.available,
+            )
+        });
     let action = owner.serv.project(projected);
     owner.serv.nav.lane_guide = guide;
     if let Some(action) = action {
