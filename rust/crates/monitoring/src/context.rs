@@ -17,11 +17,18 @@ struct TrafficTrack {
 #[derive(Default)]
 pub struct TrafficContext {
     tracks: Vec<TrafficTrack>,
+    previous: Vec<Option<TrafficTrack>>,
     pub strict_until: f64,
     clear_since: Option<f64>,
     moving_present: bool,
 }
 impl TrafficContext {
+    /// Interrupt the clear-road interval without discarding moving tracks
+    /// or shortening the existing strict monitoring window.
+    pub fn interrupt_clear(&mut self) {
+        self.clear_since = None;
+    }
+
     pub fn update(
         &mut self,
         now: f64,
@@ -38,18 +45,17 @@ impl TrafficContext {
                     .all(|v| v.is_finite())
             })
         {
-            self.clear_since = None;
+            self.interrupt_clear();
             return (true, false);
         }
         // Keep the original order for distance ties and unmatched tracks.
-        let mut old: Vec<_> = self
-            .tracks
-            .iter()
-            .copied()
-            .filter(|t| now - t.last_seen <= 2.)
-            .map(Some)
-            .collect();
-        self.tracks.clear();
+        let old = &mut self.previous;
+        old.extend(
+            self.tracks
+                .drain(..)
+                .filter(|t| now - t.last_seen <= 2.)
+                .map(Some),
+        );
         let mut new_moving = false;
         for &obj in objects {
             if !(-10. ..=150.).contains(&obj.x) || obj.y.abs() > 6. || obj.speed.abs() < 2. {
@@ -93,7 +99,7 @@ impl TrafficContext {
                 confirmed,
             });
         }
-        self.tracks.extend(old.into_iter().flatten());
+        self.tracks.extend(old.drain(..).flatten());
         if self.tracks.is_empty() {
             self.moving_present = false;
         } else if new_moving && !self.moving_present {
@@ -104,7 +110,7 @@ impl TrafficContext {
         if clear {
             self.clear_since.get_or_insert(now);
         } else {
-            self.clear_since = None;
+            self.interrupt_clear();
         }
         (
             now < self.strict_until,
@@ -338,6 +344,24 @@ mod tests {
         assert!(traffic.tracks[0].confirmed);
         assert!(!traffic.tracks[1].confirmed);
         assert_eq!(traffic.strict_until, 20.25);
+    }
+
+    #[test]
+    fn a_break_between_radar_frames_requires_a_new_clear_interval() {
+        let mut traffic = TrafficContext::default();
+        assert!(!traffic.update(1., &[], true, true, true).1);
+        assert!(traffic.update(11., &[], true, true, true).1);
+        traffic.interrupt_clear();
+        assert!(!traffic.update(12., &[], true, true, true).1);
+        assert!(!traffic.update(21.9, &[], true, true, true).1);
+        assert!(traffic.update(22., &[], true, true, true).1);
+
+        traffic.update(23., &[moving(15.)], true, true, true);
+        traffic.update(23.25, &[moving(15.)], true, true, true);
+        traffic.interrupt_clear();
+        assert_eq!(traffic.strict_until, 43.25);
+        assert!(traffic.tracks[0].confirmed);
+        assert!(traffic.previous.is_empty());
     }
 
     #[test]

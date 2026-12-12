@@ -444,6 +444,7 @@ impl Controller {
             }
             self.monitoring.update_parked_reset(now, parked);
         } else if paused {
+            self.interrupt_road_context();
             self.monitoring.update_parked_reset(now, false);
         } else if self.demo && camera_ok && state.topic("driverStateV2")?.updated {
             self.monitoring
@@ -480,6 +481,12 @@ impl Controller {
         self.frame = self.frame.wrapping_add(1);
         Ok(Some(Publication { bytes, frame_id }))
     }
+    fn interrupt_road_context(&mut self) {
+        self.strict = true;
+        self.clear = false;
+        self.traffic.interrupt_clear();
+    }
+
     fn road_context(
         &mut self,
         state: &State,
@@ -493,10 +500,8 @@ impl Controller {
             || !state.topic("modelV2")?.seen
             || !state.topic("carState")?.seen
         {
-            self.strict = true;
-            self.clear = false;
-            self.traffic.update(now, &[], false, false, self.covered);
-            return Ok((true, false));
+            self.interrupt_road_context();
+            return Ok((self.strict, self.clear));
         }
         let radar = read!(state, "radarState", RadarState);
         let errors = radar.get_radar_errors()?;
@@ -504,7 +509,28 @@ impl Controller {
             || errors.get_radar_fault()
             || errors.get_wrong_config()
             || errors.get_radar_unavailable_temporary());
-        if healthy && !state.topic("radarState")?.updated {
+        if !healthy {
+            self.interrupt_road_context();
+            return Ok((self.strict, self.clear));
+        }
+        let cs = read!(state, "carState", CarState);
+        let model = read!(state, "modelV2", ModelV2);
+        let z = model.get_orientation_rate()?.get_z()?;
+        let probs = model.get_lane_line_probs()?;
+        let straight = cs.get_steering_angle_deg().abs() < 5.
+            && cs.get_a_ego().abs() < 0.5
+            && z.len() >= 10
+            && z.iter().take(10).all(|v| v.abs() < 0.01)
+            && probs.len() == 4
+            && clear_lane_pair(probs.get(1), probs.get(2))
+            && !cs.get_left_blinker()
+            && !cs.get_right_blinker();
+        if !state.topic("radarState")?.updated {
+            // Steering and blinkers can change between two radar messages.
+            if !straight || !self.covered {
+                self.clear = false;
+                self.traffic.interrupt_clear();
+            }
             return Ok((self.strict, self.clear));
         }
         let objects = &mut self.objects;
@@ -535,18 +561,6 @@ impl Controller {
                 add(lead);
             }
         }
-        let cs = read!(state, "carState", CarState);
-        let model = read!(state, "modelV2", ModelV2);
-        let z = model.get_orientation_rate()?.get_z()?;
-        let probs = model.get_lane_line_probs()?;
-        let straight = cs.get_steering_angle_deg().abs() < 5.
-            && cs.get_a_ego().abs() < 0.5
-            && z.len() >= 10
-            && z.iter().take(10).all(|v| v.abs() < 0.01)
-            && probs.len() == 4
-            && clear_lane_pair(probs.get(1), probs.get(2))
-            && !cs.get_left_blinker()
-            && !cs.get_right_blinker();
         let result = self
             .traffic
             .update(now, objects, healthy, straight, self.covered);
