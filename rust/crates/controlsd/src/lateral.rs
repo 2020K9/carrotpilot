@@ -12,6 +12,51 @@ use openpilot_control_policy::{
     vehicle::VehicleModel,
 };
 
+/// The torque tuning this controller has in hand right now: the car's values,
+/// the LateralTorque* keys when LateralTorqueCustom is on, or the live
+/// estimate. Recorded per frame for the drive log (see applied.rs).
+#[derive(Clone, Copy)]
+pub struct Applied {
+    pub custom: i32,
+    /// The p/i/f/d below came from the LateralTorque* keys.
+    pub custom_gains: bool,
+    pub factor: f32,
+    pub friction: f32,
+    pub offset: f32,
+    pub p: f32,
+    pub i: f32,
+    pub f: f32,
+    pub d: f32,
+}
+
+impl Default for Applied {
+    fn default() -> Self {
+        // NaN: this tuning kind has no such value (an angle car has no torque
+        // table), and the log must not read as a real zero.
+        Self {
+            custom: 0,
+            custom_gains: false,
+            factor: f32::NAN,
+            friction: f32::NAN,
+            offset: f32::NAN,
+            p: f32::NAN,
+            i: f32::NAN,
+            f: f32::NAN,
+            d: f32::NAN,
+        }
+    }
+}
+
+/// A gain coefficient as it is applied; a speed-scheduled gain (not used by the
+/// torque tables this fork runs) has no single value and reads as NaN.
+fn coefficient(gain: &Gain) -> f32 {
+    if gain.x.len() <= 1 && gain.y.len() == 1 {
+        gain.y[0] as f32
+    } else {
+        f32::NAN
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Request<'a> {
     pub config: &'a Config,
@@ -49,6 +94,8 @@ pub struct Lateral {
     pub custom: i32,
     pub frame: u64,
     pub neural: Option<Neural>,
+    /// What the last refresh/live call actually applied (read by publication).
+    pub applied: Applied,
 }
 impl Lateral {
     pub fn new(
@@ -65,6 +112,7 @@ impl Lateral {
             custom: 0,
             frame: 0,
             neural: None,
+            applied: Applied::default(),
         };
         if !config.angle {
             match &config.tuning {
@@ -79,7 +127,26 @@ impl Lateral {
                 Tuning::Other => return Err(Error::Contract("unsupported lateral tuning")),
             }
         }
+        out.record();
         Ok(out)
+    }
+    /// Copy the values now in hand, so the log states what ran rather than what
+    /// was configured at start-up (the LateralTorque* keys are read every 10
+    /// frames, the live estimate every frame).
+    fn record(&mut self) {
+        if let Some(torque) = &self.torque {
+            self.applied.factor = torque.factor;
+            self.applied.friction = torque.friction;
+            self.applied.offset = torque.offset;
+        }
+        if let Some(pid) = &self.pid {
+            self.applied.p = coefficient(&pid.gains.p);
+            self.applied.i = coefficient(&pid.gains.i);
+            self.applied.f = pid.gains.f as f32;
+            self.applied.d = coefficient(&pid.gains.d);
+        }
+        self.applied.custom = self.custom;
+        self.applied.custom_gains = self.custom > 0;
     }
     pub fn reset(&mut self) {
         self.saturation = 0.;
@@ -117,6 +184,7 @@ impl Lateral {
                 torque.friction = input.torque.friction;
             }
         }
+        self.record();
     }
     pub(crate) fn refresh(&mut self, params: &mut impl Parameters) -> Result<(), Error> {
         self.frame += 1;
@@ -157,6 +225,7 @@ impl Lateral {
             }
         }
         self.custom = custom;
+        self.record();
         Ok(())
     }
     pub fn update(

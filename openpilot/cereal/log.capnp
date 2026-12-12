@@ -876,6 +876,22 @@ struct ControlsState @0x97ff69c53601abf1 {
 
   activeLaneLine @67 : Bool;
 
+  # *********** Fork (K9 audit): applied lateral tuning ***********
+  # The tuning controlsd actually ran on this frame, after the
+  # LateralTorqueCustom/LateralTorque*/CustomSR/SteerActuatorDelay/
+  # CenterToFrontRatio/LatSmoothSec params and the live estimate had been
+  # applied, plus the reason lateral control was off and the aim error the loop
+  # worked against. carParams only states what the drive started with, so this
+  # is what a drive log needs to explain its own torque behaviour. Appended
+  # after the upstream fields: a reader that predates them ignores them, and
+  # codes/bits are mirrored in device-automation's
+  # comma-k9-tuning-audit ANALYZE program (same numbers on the wire).
+  lateralTuning @69 :LateralTuning;
+  lateralOffReason @70 :LateralOff;  # active when the controller was steering
+  lateralFlags @71 :UInt32;          # every lateral condition true this frame
+  lateralAngleErrorDeg @72 :Float32; # desired - measured steering angle
+  lateralCurvatureError @73 :Float32; # desired - measured curvature (1/m)
+
   lateralControlState :union {
     pidState @53 :LateralPIDState;
     angleState @58 :LateralAngleState;
@@ -930,6 +946,55 @@ struct ControlsState @0x97ff69c53601abf1 {
     steeringAngleDeg @1 :Float32;
     output @2 :Float32;
     saturated @3 :Bool;
+  }
+
+  # What was applied, not what was configured: the LateralTorque* keys are
+  # read every 10 frames (lateral.rs refresh), the live estimate every frame
+  # (lateral.rs live), and the ratio/delay/geometry come from the same frame's
+  # params and liveParameters. NaN means "no such value" (angle tuning, a
+  # table gain, a value the log predates) and is read as "-".
+  struct LateralTuning {
+    custom @0 :Int32;               # LateralTorqueCustom as read (1 = custom table)
+    customGains @1 :Bool;           # p/i/f/d below came from the LateralTorque* keys
+    latAccelFactor @2 :Float32;
+    friction @3 :Float32;
+    kp @4 :Float32;
+    ki @5 :Float32;
+    kf @6 :Float32;
+    kd @7 :Float32;
+    customSteerRatio @8 :Int32;     # CustomSR as read (x10 percent, 0 = off)
+    steerRatio @9 :Float32;         # ratio the vehicle model ran with
+    steerActuatorDelay @10 :Float32;# delay the plan was lag-adjusted by (s)
+    centerToFrontRatio @11 :Float32;
+    latSmoothSec @12 :Float32;      # LatSmoothSec (s)
+    latAccelOffset @13 :Float32;
+    stiffnessFactor @14 :Float32;   # the value the vehicle model ran with
+    angleOffsetDeg @15 :Float32;
+    roll @16 :Float32;
+    liveDelay @17 :Float32;         # liveDelay the plan was lag-adjusted by (s)
+    nnff @18 :Bool;
+    nnffLite @19 :Bool;
+    # 0 = the carParams torque table, 1 = the live torque estimate,
+    # 2 = the LateralTorque* keys (LateralTorqueCustom on).
+    torqueSource @20 :Int32;
+  }
+
+  # First check that held lateral control off, in controlsd's own order.
+  enum LateralOff {
+    active @0;          # lateral was on this frame
+    noSelfdrive @1;     # selfdriveState not current (startup/shutdown)
+    notEngaged @2;      # selfdrive not active and AlwaysLateral off
+    alwaysGear @3;      # AlwaysLateral on, not in drive gear
+    jetlinkLost @4;     # AlwaysLateral blocked by a lost model link
+    latDisabled @5;     # carState latEnabled false (LKAS off / car button)
+    faultTemporary @6;  # carState steerFaultTemporary
+    faultPermanent @7;  # carState steerFaultPermanent
+    standstill @8;      # at standstill, brand not steerable there
+    lowSpeed @9;        # below minSteerSpeed
+    suspended @10;      # LatSuspendAngleDeg hold (driver held the angle)
+    startup @11;        # lateral readiness gate not passed yet
+    vehicleFault @12;
+    impactReboot @13;   # manager draining for an impact reboot
   }
 
   deprecated :group {

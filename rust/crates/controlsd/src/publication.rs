@@ -13,6 +13,28 @@ use openpilot_cereal::{
 };
 use openpilot_control_policy::math::minimum;
 
+/// `ControlsState.lateralOffReason`: the code the audit mirrors (applied.rs).
+fn off(reason: crate::applied::Off) -> controls_state::LateralOff {
+    use crate::applied::Off;
+    use controls_state::LateralOff as Wire;
+    match reason {
+        Off::Active => Wire::Active,
+        Off::NoSelfdrive => Wire::NoSelfdrive,
+        Off::NotEngaged => Wire::NotEngaged,
+        Off::AlwaysGear => Wire::AlwaysGear,
+        Off::JetlinkLost => Wire::JetlinkLost,
+        Off::LatDisabled => Wire::LatDisabled,
+        Off::FaultTemporary => Wire::FaultTemporary,
+        Off::FaultPermanent => Wire::FaultPermanent,
+        Off::Standstill => Wire::Standstill,
+        Off::LowSpeed => Wire::LowSpeed,
+        Off::Suspended => Wire::Suspended,
+        Off::Startup => Wire::Startup,
+        Off::VehicleFault => Wire::VehicleFault,
+        Off::ImpactReboot => Wire::ImpactReboot,
+    }
+}
+
 pub fn state(state: State) -> LongControlState {
     match state {
         State::Off => LongControlState::Off,
@@ -113,7 +135,38 @@ pub fn publish(
         cs.set_uf_accel_cmd(controls.longitudinal.pid.f as f32);
         write_monitoring_decel(input, cs.reborrow());
         cs.set_active_lane_line(controls.lane_lines);
-        lateral(controls, &command.log, cs.init_lateral_control_state());
+        lateral(controls, &command.log, cs.reborrow().init_lateral_control_state());
+        // The tuning this frame ran with, and why lateral was off (or what was
+        // overriding it). Appended fork fields: an older reader ignores them.
+        let applied = command.applied;
+        {
+            let mut tuning = cs.reborrow().init_lateral_tuning();
+            tuning.set_custom(applied.custom);
+            tuning.set_custom_gains(applied.custom_gains);
+            tuning.set_lat_accel_factor(applied.lat_accel_factor);
+            tuning.set_friction(applied.friction);
+            tuning.set_kp(applied.kp);
+            tuning.set_ki(applied.ki);
+            tuning.set_kf(applied.kf);
+            tuning.set_kd(applied.kd);
+            tuning.set_custom_steer_ratio(applied.custom_steer_ratio);
+            tuning.set_steer_ratio(applied.steer_ratio);
+            tuning.set_steer_actuator_delay(applied.steer_actuator_delay);
+            tuning.set_center_to_front_ratio(applied.center_to_front_ratio);
+            tuning.set_lat_smooth_sec(applied.lat_smooth_sec);
+            tuning.set_lat_accel_offset(applied.lat_accel_offset);
+            tuning.set_stiffness_factor(applied.stiffness_factor);
+            tuning.set_angle_offset_deg(applied.angle_offset_deg);
+            tuning.set_roll(applied.roll);
+            tuning.set_live_delay(applied.live_delay);
+            tuning.set_nnff(applied.nnff);
+            tuning.set_nnff_lite(applied.nnff_lite);
+            tuning.set_torque_source(applied.source);
+        }
+        cs.set_lateral_off_reason(off(command.gate.reason));
+        cs.set_lateral_flags(command.gate.flags);
+        cs.set_lateral_angle_error_deg(command.gate.angle_error_deg);
+        cs.set_lateral_curvature_error(command.gate.curvature_error);
     }
     car.get_root::<event::Builder<'_>>()?
         .set_log_mono_time(clock());

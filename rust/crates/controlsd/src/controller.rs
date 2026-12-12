@@ -1,4 +1,5 @@
 use crate::{
+    applied::{flags as F, Gate, Off, Tuning as AppliedTuning},
     centering::{Centering, Sample},
     config::Config,
     inputs::{Inputs, Pose},
@@ -38,6 +39,10 @@ pub struct Command {
     pub torque: f32,
     pub angle: f32,
     pub log: Log,
+    /// The lateral tuning this frame actually ran with, for the drive log.
+    pub applied: AppliedTuning,
+    /// Why lateral was on/off and what else was true, for the drive log.
+    pub gate: Gate,
     pub errors: Vec<String>,
 }
 pub struct Controls {
@@ -147,10 +152,11 @@ impl Controls {
                 self.config.physical.steer_ratio,
             )
         };
+        let custom_ratio = params.float("CustomSR")?;
         let ratio = drive::steer_ratio(
             live.ratio,
             params.float("SteerRatioRate")?,
-            params.float("CustomSR")?,
+            custom_ratio,
         );
         self.vm.update_geometry(input.center_to_front_ratio);
         self.vm.update(maximum(live.stiffness, 0.1), ratio);
@@ -168,21 +174,121 @@ impl Controls {
         self.lateral.live(input);
         let jetlink_lost =
             input.model.jetlink_latched || (input.model.jetlink && !input.model_checks);
-        let always = cs.driving_gear && params.boolean("AlwaysLateral")? && !jetlink_lost;
+        let always_param = params.boolean("AlwaysLateral")?;
+        let always = cs.driving_gear && always_param && !jetlink_lost;
         let below = cs.speed.abs() <= maximum(self.config.min_steer_speed, 0.3);
         let standstill = self.config.brand == "tesla" && self.config.standstill_steering;
+        let engaged = input.selfdrive.active || always;
+        let steerable = (cs.standstill && standstill) || (!cs.standstill && !below);
         let lateral = input.selfdrive.current
-            && (input.selfdrive.active || always)
+            && engaged
             && cs.lat_enabled
             && !cs.fault_temporary
             && !cs.fault_permanent
-            && ((cs.standstill && standstill) || (!cs.standstill && !below));
+            && steerable;
         // AlwaysLateral must also stop while manager drains workers for an impact reboot.
         let impact_reboot = params.boolean("ImpactDashcamReboot")?;
-        let lateral = self.suspend.update(cs, lateral, params)?
+        let suspended = !self.suspend.update(cs, lateral, params)?;
+        let lateral = !suspended
+            && lateral
             && lateral_ready
             && !input.vehicle_fault
             && !impact_reboot;
+        // The log's reason for this frame: the same checks, in the same order.
+        let reason = if lateral {
+            Off::Active
+        } else if !input.selfdrive.current {
+            Off::NoSelfdrive
+        } else if !engaged {
+            if always_param && !cs.driving_gear {
+                Off::AlwaysGear
+            } else if always_param && jetlink_lost {
+                Off::JetlinkLost
+            } else {
+                Off::NotEngaged
+            }
+        } else if !cs.lat_enabled {
+            Off::LatDisabled
+        } else if cs.fault_temporary {
+            Off::FaultTemporary
+        } else if cs.fault_permanent {
+            Off::FaultPermanent
+        } else if !steerable {
+            if cs.standstill {
+                Off::Standstill
+            } else {
+                Off::LowSpeed
+            }
+        } else if suspended {
+            Off::Suspended
+        } else if !lateral_ready {
+            Off::Startup
+        } else if input.vehicle_fault {
+            Off::VehicleFault
+        } else {
+            Off::ImpactReboot
+        };
+        let mut gate_flags = 0u32;
+        if cs.steering_pressed {
+            gate_flags |= F::PRESSED;
+        }
+        if cs.gas {
+            gate_flags |= F::GAS;
+        }
+        if cs.brake {
+            gate_flags |= F::BRAKE;
+        }
+        if below {
+            gate_flags |= F::BELOW_MIN_SPEED;
+        }
+        if cs.standstill {
+            gate_flags |= F::STANDSTILL;
+        }
+        if !cs.lat_enabled {
+            gate_flags |= F::LAT_DISABLED;
+        }
+        if cs.fault_temporary {
+            gate_flags |= F::FAULT_TEMPORARY;
+        }
+        if cs.fault_permanent {
+            gate_flags |= F::FAULT_PERMANENT;
+        }
+        if suspended {
+            gate_flags |= F::SUSPENDED;
+        }
+        if !lateral_ready {
+            gate_flags |= F::STARTUP_NOT_READY;
+        }
+        if input.vehicle_fault {
+            gate_flags |= F::VEHICLE_FAULT;
+        }
+        if always {
+            gate_flags |= F::ALWAYS_LATERAL;
+        }
+        if jetlink_lost {
+            gate_flags |= F::JETLINK_LOST;
+        }
+        if impact_reboot {
+            gate_flags |= F::IMPACT_REBOOT;
+        }
+        if input.lateral.lane_lines && input.lateral.curvatures.is_empty() {
+            gate_flags |= F::LANE_MISSING;
+        }
+        if input.torque_checks && input.torque.use_params {
+            gate_flags |= F::LIVE_TORQUE;
+        }
+        if !input.model_checks {
+            gate_flags |= F::MODEL_STALE;
+        }
+        if cs.soft_hold {
+            gate_flags |= F::SOFT_HOLD;
+        }
+        if input.distracted {
+            gate_flags |= F::DISTRACTED;
+        }
+        if input.selfdrive.soft_disabling {
+            gate_flags |= F::SOFT_DISABLING;
+        }
         let longitudinal = input.selfdrive.enabled
             && !input.override_long
             && !input.vehicle_fault
@@ -360,6 +466,73 @@ impl Controls {
                 curvature_limited,
             },
         )?;
+        if log.saturated {
+            gate_flags |= F::SATURATED;
+        }
+        if curvature_limited {
+            gate_flags |= F::CURVATURE_LIMITED;
+        }
+        if self.safety_limited {
+            gate_flags |= F::SAFETY_LIMITED;
+        }
+        // What the drive actually ran with: the torque table in hand (car's,
+        // LateralTorque* or the live estimate, see Lateral::record), and the
+        // ratio/delay/geometry/smoothing this frame used. NaN where this kind
+        // of tuning has no such value.
+        let held = self.lateral.applied;
+        let applied = AppliedTuning {
+            custom: held.custom,
+            custom_gains: held.custom_gains,
+            lat_accel_factor: held.factor,
+            friction: held.friction,
+            kp: held.p,
+            ki: held.i,
+            kf: held.f,
+            kd: held.d,
+            custom_steer_ratio: if custom_ratio.is_finite() {
+                custom_ratio.round() as i32
+            } else {
+                0
+            },
+            steer_ratio: self.vm.steer_ratio as f32,
+            steer_actuator_delay: delay as f32,
+            center_to_front_ratio: if self.vm.physical.wheelbase > 0. {
+                (self.vm.physical.center_front / self.vm.physical.wheelbase) as f32
+            } else {
+                f32::NAN
+            },
+            lat_smooth_sec: tau as f32,
+            lat_accel_offset: held.offset,
+            stiffness_factor: maximum(live.stiffness, 0.1) as f32,
+            angle_offset_deg: live.offset as f32,
+            roll: live.roll as f32,
+            live_delay: input.delay as f32,
+            nnff: self.interface.use_nnff,
+            nnff_lite: self.interface.use_nnff_lite,
+            source: if held.custom > 0 {
+                2
+            } else if input.torque_checks && input.torque.use_params {
+                1
+            } else {
+                0
+            },
+        };
+        let gate = Gate {
+            reason,
+            flags: gate_flags,
+            // Only while the controller is steering: an inactive frame has no
+            // aim to be in error against.
+            angle_error_deg: if lateral {
+                (angle - cs.steer_angle) as f32
+            } else {
+                f32::NAN
+            },
+            curvature_error: if lateral {
+                (desired - self.curvature) as f32
+            } else {
+                f32::NAN
+            },
+        };
         let route = input.model.assistant_route.as_str();
         let native_voice = route == "native" && !input.model.assistant_id.is_empty() && lateral;
         let lane_lamps = input.selfdrive.current
@@ -385,6 +558,8 @@ impl Controls {
             torque: torque as f32,
             angle: angle as f32,
             log,
+            applied,
+            gate,
             errors: Vec::new(),
         };
         crate::sanitize::apply(&mut command, self.longitudinal.state)?;
