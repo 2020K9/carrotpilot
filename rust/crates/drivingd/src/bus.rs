@@ -149,6 +149,9 @@ fn rotation([roll, pitch, yaw]: [f64; 3]) -> [[f64; 3]; 3] {
 /// the calibrated camera pose (same projection as the lead-brake observer:
 /// forward = R0.p, down = R2.p, row = cy + f down/forward, p = [d, 0, h]).
 pub fn ground_distance(row: f64, width: u32, height: u32, rpy: [f64; 3]) -> Option<f64> {
+    if !(0. ..f64::from(height)).contains(&row) {
+        return None;
+    }
     let focal = match width {
         1928 => 2648.0,
         1344 => 1141.5,
@@ -164,32 +167,52 @@ pub fn ground_distance(row: f64, width: u32, height: u32, rpy: [f64; 3]) -> Opti
     (distance.is_finite() && distance > 0.0 && distance <= STOP_LINE_MAX_M).then_some(distance)
 }
 
+// This path runs every model frame. Skip the unrelated lane, BSD and obstacle data.
+#[derive(serde::Deserialize)]
+struct Vision {
+    recog: StopLine,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StopLine {
+    valid: Option<bool>,
+    stop_line: bool,
+    stop_line_row: f64,
+    frame_width: u32,
+    frame_height: u32,
+    received_mono_time_nanos: u64,
+}
+
 /// The recognizer's stop line ahead in metres, moved on by the distance driven
 /// since that frame; `None` without a fresh one.
 pub fn stop_line(state: &State, rpy: Option<[f64; 3]>, v_ego: f64, now: f64) -> Option<f64> {
     let rpy = rpy?;
     let topic = state.topic("customReservedRawData0").ok()?;
-    if !topic.seen {
+    if !topic.fresh(now, STOP_LINE_MAX_AGE_S) || !v_ego.is_finite() {
         return None;
     }
-    let since_receive = now - topic.receive_time;
     let event::CustomReservedRawData0(bytes) = topic.event().ok()?.which().ok()? else {
         return None;
     };
-    let json: serde_json::Value = serde_json::from_slice(bytes.ok()?).ok()?;
-    let recog = json.get("recog")?;
-    if !recog.get("stopLine")?.as_bool()? {
+    let Vision { recog } = serde_json::from_slice(bytes.ok()?).ok()?;
+    if !recog.stop_line || recog.valid == Some(false) || recog.received_mono_time_nanos == 0 {
         return None;
     }
-    let row = recog.get("stopLineRow")?.as_f64()?;
-    let width = u32::try_from(recog.get("frameWidth")?.as_u64()?).ok()?;
-    let height = u32::try_from(recog.get("frameHeight")?.as_u64()?).ok()?;
-    let received = recog.get("receivedMonoTimeNanos")?.as_u64()?;
-    let age = topic.log_mono_time.checked_sub(received)? as f64 * 1e-9 + since_receive.max(0.0);
-    if !(0.0..=STOP_LINE_MAX_AGE_S).contains(&age) || row < 0.0 {
+    let age = item_age(
+        recog.received_mono_time_nanos,
+        topic.log_mono_time,
+        now - topic.receive_time,
+    )?;
+    if age > STOP_LINE_MAX_AGE_S {
         return None;
     }
-    let distance = ground_distance(row, width, height, rpy)?;
+    let distance = ground_distance(
+        recog.stop_line_row,
+        recog.frame_width,
+        recog.frame_height,
+        rpy,
+    )?;
     Some((distance - v_ego.max(0.0) * age).max(0.0))
 }
 
@@ -200,7 +223,7 @@ pub(crate) fn navi_on_route(navi: carrot_navi_state::Reader<'_>) -> Result<bool,
         && !navi.get_navigation_status()?.get_off_route())
 }
 
-/// A new carrotNavi heartbeat can still carry old items.
+/// An enclosing message can be new while individual items are old.
 pub(crate) fn item_age(received: u64, published: u64, since_publish: f64) -> Option<f64> {
     if !since_publish.is_finite() || since_publish < 0. {
         return None;
@@ -312,5 +335,7 @@ mod stop_line_tests {
         // at or above the horizon, or an unknown camera: none
         assert!(ground_distance(604.0, 1928, 1208, [0.0; 3]).is_none());
         assert!(ground_distance(900.0, 1920, 1080, [0.0; 3]).is_none());
+        assert!(ground_distance(1208., 1928, 1208, [0.; 3]).is_none());
+        assert!(ground_distance(f64::NAN, 1928, 1208, [0.; 3]).is_none());
     }
 }

@@ -374,38 +374,42 @@ pub fn parse_recog(
     rpy: Option<[f64; 3]>,
     v_ego: f64,
 ) -> Option<Recog> {
-    if !(0.0..=RECOG_MAX_AGE_S).contains(&age) {
+    parse_items(json, Some(age), Some(age), rpy, v_ego)
+}
+
+fn parse_items(
+    json: &serde_json::Value,
+    lane_age: Option<f64>,
+    recog_age: Option<f64>,
+    rpy: Option<[f64; 3]>,
+    v_ego: f64,
+) -> Option<Recog> {
+    let fresh = 0. ..=RECOG_MAX_AGE_S;
+    let lane = json.get("lane").filter(|lane| {
+        lane_age.is_some_and(|age| fresh.contains(&age))
+            && lane.get("valid").and_then(serde_json::Value::as_bool) == Some(true)
+    });
+    let recog = json.get("recog").filter(|recog| {
+        recog.is_object() && recog.get("valid").is_none_or(|v| v.as_bool() == Some(true))
+    });
+    let observation = recog.zip(recog_age.filter(|age| fresh.contains(age)));
+    if lane.is_none() && observation.is_none() {
         return None;
     }
-    let lane = json.get("lane")?;
-    let int = |key: &str| {
-        lane.get(key)
+    let field = |key: &str| {
+        lane?.get(key)
             .and_then(serde_json::Value::as_i64)
-            .unwrap_or(-1) as i8
-    };
-    let valid = lane
-        .get("valid")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    let (left_kind, right_kind) = if valid {
-        (int("leftLine"), int("rightLine"))
-    } else {
-        (-1, -1)
-    };
-    let colour = |key: &str| {
-        lane.get(key)
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0) as i8
+            .and_then(|v| i8::try_from(v).ok())
     };
     let mut out = Recog {
         stop_m: None,
         crosswalk_m: None,
-        left_kind,
-        left_color: colour("leftColor"),
-        right_kind,
-        right_color: colour("rightColor"),
+        left_kind: field("leftLine").unwrap_or(-1),
+        left_color: field("leftColor").unwrap_or(0),
+        right_kind: field("rightLine").unwrap_or(-1),
+        right_color: field("rightColor").unwrap_or(0),
     };
-    if let (Some(recog), Some(rpy)) = (json.get("recog"), rpy) {
+    if let (Some((recog, age)), Some(rpy)) = (observation, rpy.filter(|_| v_ego.is_finite())) {
         let width = recog
             .get("frameWidth")
             .and_then(serde_json::Value::as_u64)
@@ -452,28 +456,29 @@ pub fn read_recog(
     now: f64,
 ) -> Result<Option<Recog>, Error> {
     let topic = state.topic("customReservedRawData0")?;
-    if !topic.seen {
+    if !topic.fresh(now, RECOG_MAX_AGE_S) {
         return Ok(None);
     }
-    let since_receive = (now - topic.receive_time).max(0.);
+    let since_receive = now - topic.receive_time;
     let event::CustomReservedRawData0(bytes) = topic.event()?.which()? else {
         return Ok(None);
     };
     let Ok(json) = serde_json::from_slice::<serde_json::Value>(bytes?) else {
         return Ok(None);
     };
-    let received = json
-        .get("recog")
-        .and_then(|r| r.get("receivedMonoTimeNanos"))
-        .and_then(serde_json::Value::as_u64);
-    let age = match received {
-        Some(received) => match topic.log_mono_time.checked_sub(received) {
-            Some(lag) => lag as f64 * 1e-9 + since_receive,
-            None => return Ok(None),
-        },
-        None => since_receive,
+    // Lane and stop-line inference are published independently. A fresh item
+    // cannot refresh another, and an old result must not hide a fresh one.
+    let age = |key: &str| match json.get(key)?.get("receivedMonoTimeNanos") {
+        Some(stamp) => {
+            let received = stamp.as_u64()?;
+            if received == 0 {
+                return None;
+            }
+            bus::item_age(received, topic.log_mono_time, since_receive)
+        }
+        None => Some(since_receive),
     };
-    Ok(parse_recog(&json, age, rpy, v_ego))
+    Ok(parse_items(&json, age("lane"), age("recog"), rpy, v_ego))
 }
 
 pub fn read(state: &State, rpy: Option<[f64; 3]>, v_ego: f64, now: f64) -> Inputs {
@@ -755,6 +760,51 @@ mod tests {
             serde_json::from_str(r#"{"lane":{"leftLine":1,"rightLine":1,"valid":true}}"#).unwrap();
         let r = parse_recog(&old, 0.2, Some([0.0; 3]), 10.).unwrap();
         assert_eq!((r.stop_m, r.left_kind), (None, 1));
+    }
+
+    fn recognizer_state(lane: u64, stop: u64, valid: bool) -> State {
+        let json = serde_json::json!({
+            "lane": {
+                "valid": true, "leftLine": 1, "leftColor": 2, "receivedMonoTimeNanos": lane
+            },
+            "recog": {
+                "valid": valid, "stopLine": true, "stopLineRow": 765.5,
+                "frameWidth": 1928, "frameHeight": 1208, "receivedMonoTimeNanos": stop
+            }
+        });
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder>();
+        event.set_valid(true);
+        event.set_log_mono_time(10_000_000_000);
+        event.set_custom_reserved_raw_data0(&serde_json::to_vec(&json).unwrap());
+        let mut state = State::new(&["modelV2", "customReservedRawData0"], Default::default())
+            .unwrap();
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        state.update(10., &[bytes]).unwrap();
+        state
+    }
+
+    #[test]
+    fn lane_and_stop_line_receipts_are_independent() {
+        let rpy = Some([0.; 3]);
+        let fresh = 10_000_000_000;
+        let old = 8_000_000_000;
+        let state = recognizer_state(old, fresh, true);
+        let obs = read_recog(&state, rpy, 10., 10.2).unwrap().unwrap();
+        assert_eq!((obs.left_kind, obs.left_color), (-1, 0));
+        let stop = bus::stop_line(&state, rpy, 10., 10.2).unwrap();
+        assert!((stop - 18.).abs() < 0.05);
+        assert_eq!(obs.stop_m, Some(stop));
+        assert!(bus::stop_line(&state, rpy, 10., 9.9).is_none());
+        assert!(bus::stop_line(&state, rpy, 10., 10.41).is_none());
+
+        for (stamp, valid) in [(old, true), (fresh + 1, true), (fresh, false), (0, true)] {
+            let state = recognizer_state(fresh, stamp, valid);
+            let obs = read_recog(&state, rpy, 10., 10.2).unwrap().unwrap();
+            assert_eq!((obs.left_kind, obs.left_color), (1, 2));
+            assert!(obs.stop_m.is_none());
+            assert!(bus::stop_line(&state, rpy, 10., 10.2).is_none());
+        }
     }
 
     #[test]
