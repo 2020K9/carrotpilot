@@ -39,27 +39,25 @@ pub struct Frame {
 }
 
 impl Frame {
-    fn finite(self) -> Self {
-        let value = |v: f32| if v.is_finite() { v } else { 0. };
-        Self {
-            u_req: value(self.u_req),
-            u_can: value(self.u_can),
-            can_raw: value(self.can_raw),
-            angle: value(self.angle),
-            rate: value(self.rate),
-            a_yaw: value(self.a_yaw),
-            a_vm: value(self.a_vm),
-            curvature: value(self.curvature),
-            a_des: value(self.a_des),
-            t_col: value(self.t_col),
-            t_eps: value(self.t_eps),
-            speed: value(self.speed),
-            error: value(self.error),
-            p: value(self.p),
-            i: value(self.i),
-            f: value(self.f),
-            ..self
-        }
+    /// Every signal a diagnosis reads. A frame with a missing one is kept as
+    /// recorded (a zero would read as a real measurement) and skipped where it
+    /// would be used.
+    pub fn is_finite(&self) -> bool {
+        [
+            self.u_req,
+            self.u_can,
+            self.angle,
+            self.rate,
+            self.a_yaw,
+            self.a_vm,
+            self.curvature,
+            self.a_des,
+            self.t_col,
+            self.speed,
+            self.error,
+        ]
+        .iter()
+        .all(|value| value.is_finite())
     }
 }
 
@@ -84,7 +82,7 @@ impl Default for Ring {
 
 impl Ring {
     pub fn push(&mut self, frame: Frame) {
-        self.frames[self.next] = frame.finite();
+        self.frames[self.next] = frame;
         self.next = (self.next + 1) % RING;
         self.filled = (self.filled + 1).min(RING);
     }
@@ -219,7 +217,7 @@ pub fn capture(ring: &Ring, window: usize) -> Peaks {
     }
     let mut saturated = 0;
     let mut pressed = 0;
-    let mut previous_can = None;
+    let mut previous_can: Option<f32> = None;
     // Oldest -> newest so the finite difference runs forwards in time.
     for back in (0..window).rev() {
         let Some(frame) = ring.get(back) else {
@@ -239,10 +237,14 @@ pub fn capture(ring: &Ring, window: usize) -> Peaks {
         peaks.speed.push(frame.speed, t);
         peaks.error.push(frame.error, t);
         if let Some(previous) = previous_can {
-            let rate = (frame.u_can - previous) / DT as f32;
-            peaks.can_rate.push(rate, t);
+            if frame.u_can.is_finite() && previous.is_finite() {
+                let rate = (frame.u_can - previous) / DT as f32;
+                peaks.can_rate.push(rate, t);
+            }
+            previous_can = Some(frame.u_can);
+        } else {
+            previous_can = Some(frame.u_can);
         }
-        previous_can = Some(frame.u_can);
         if frame.saturated {
             saturated += 1;
         }
@@ -282,12 +284,19 @@ mod tests {
     }
 
     #[test]
-    fn ring_replaces_non_finite_values_so_a_peak_is_never_nan() {
+    fn a_missing_signal_is_kept_but_never_becomes_a_peak() {
         let mut ring = Ring::default();
+        ring.push(frame(0.4, 0.1, false));
         ring.push(frame(f32::NAN, f32::INFINITY, false));
-        let held = ring.get(0).unwrap();
-        assert_eq!(held.u_req, 0.);
-        assert_eq!(held.error, 0.);
+        // Stored as recorded, so a reader can tell it was missing...
+        assert!(ring.get(0).unwrap().u_req.is_nan());
+        assert!(!ring.get(0).unwrap().is_finite());
+        // ...and skipped by the peak search instead of reading as 0.
+        let peaks = capture(&ring, RING);
+        assert_eq!(peaks.frames, 2);
+        assert!((peaks.u_req.min - 0.4).abs() < 1e-6);
+        assert!(peaks.error.max.is_finite());
+        assert!(peaks.can_rate.seen);
     }
 
     #[test]

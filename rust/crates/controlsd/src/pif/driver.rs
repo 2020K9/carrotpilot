@@ -45,6 +45,10 @@ pub struct Episode {
     /// copied when the grip starts: the episode can outlast the 3 s ring, and
     /// its cause is always in the seconds *before* it.
     pub pre: Vec<super::ring::Frame>,
+    /// What the grip itself did: an indicator or a snatch during the grip is
+    /// an intentional departure even when the window before it was clean.
+    pub blinker: bool,
+    pub rate_peak: f64,
 }
 
 impl Episode {
@@ -92,6 +96,8 @@ pub struct Driver {
     lambda_sum: f64,
     frames: u32,
     pre: Vec<super::ring::Frame>,
+    blinker: bool,
+    rate_peak: f64,
     /// Consensus of the torque sign with the measured acceleration change, so a
     /// harness whose column torque is inverted shows up instead of teaching.
     pub sign_agreement: f64,
@@ -115,6 +121,8 @@ impl Default for Driver {
             lambda_sum: 0.,
             frames: 0,
             pre: Vec::new(),
+            blinker: false,
+            rate_peak: 0.,
             sign_agreement: 0.,
         }
     }
@@ -138,12 +146,21 @@ impl Driver {
                 self.peak_lambda = 0.;
                 self.lambda_sum = 0.;
                 self.frames = 0;
+                self.blinker = false;
+                self.rate_peak = 0.;
                 // Frames 1..=200: the grip's own frame is 0 and is not a cause.
                 self.pre = (1..=PRE + 50).filter_map(|back| ring.get(back)).collect();
             }
             self.pressed = true;
             self.end = t;
             self.frames = self.frames.saturating_add(1);
+            if let Some(current) = ring.get(0) {
+                self.blinker |= current.blinker;
+                let rate = f64::from(current.rate).abs();
+                if rate.is_finite() && rate > self.rate_peak {
+                    self.rate_peak = rate;
+                }
+            }
             if lambda.is_finite() {
                 self.lambda_sum += lambda;
                 if lambda.abs() > self.peak_lambda.abs() {
@@ -174,6 +191,8 @@ impl Driver {
             lambda_sum: self.lambda_sum,
             frames: self.frames,
             pre: std::mem::take(&mut self.pre),
+            blinker: std::mem::take(&mut self.blinker),
+            rate_peak: std::mem::take(&mut self.rate_peak),
         }
     }
     pub fn reset(&mut self) {
@@ -187,7 +206,15 @@ pub fn classify(episode: &Episode, hunt: f64) -> Decision {
     let duration = episode.duration();
     // 1.5 s before the grip (spec DRIVER_W_PRE) for the statistics, and the
     // extra 0.5 s kept beside it for the indicator / steer-rate exclusion.
-    let pre: Vec<super::ring::Frame> = episode.pre.iter().take(PRE).copied().collect();
+    // A frame with a missing signal would poison every mean it enters, so the
+    // window keeps only real measurements.
+    let pre: Vec<super::ring::Frame> = episode
+        .pre
+        .iter()
+        .take(PRE)
+        .copied()
+        .filter(super::ring::Frame::is_finite)
+        .collect();
     let guard: Vec<super::ring::Frame> = episode.pre.clone();
     if pre.len() < 20 {
         decision.class = Class::Uncertain;
@@ -196,11 +223,10 @@ pub fn classify(episode: &Episode, hunt: f64) -> Decision {
     let n = pre.len() as f64;
     let mean_demand = pre.iter().map(|f| f64::from(f.a_des)).sum::<f64>() / n;
     let mean_speed = pre.iter().map(|f| f64::from(f.speed)).sum::<f64>() / n;
-    let mean_lambda = pre
-        .iter()
-        .map(|f| f64::from(f.t_col) / T_PRESS)
-        .sum::<f64>()
-        / n;
+    // The driver's own pull decides the direction. The window before the grip
+    // holds the EPS assist torque (the driver is not holding the wheel yet),
+    // so its mean says nothing about which way the driver pulled.
+    let grip_lambda = episode.lambda_sum / f64::from(episode.frames.max(1));
     let direction = if mean_demand >= 0. { 1. } else { -1. };
     decision.e_plus = pre
         .iter()
@@ -215,14 +241,15 @@ pub fn classify(episode: &Episode, hunt: f64) -> Decision {
         .map(|f| f64::from(f.u_req).abs())
         .fold(0., f64::max);
     decision.sat_fraction = pre.iter().filter(|f| f.saturated).count() as f64 / n;
-    decision.aim = direction * mean_lambda;
+    decision.aim = direction * grip_lambda;
     decision.correlation = correlation(&pre);
 
     let rate_peak = guard
         .iter()
         .map(|f| f64::from(f.rate).abs())
-        .fold(0., f64::max);
-    let blinker = guard.iter().any(|f| f.blinker);
+        .filter(|rate| rate.is_finite())
+        .fold(episode.rate_peak, f64::max);
+    let blinker = episode.blinker || guard.iter().any(|f| f.blinker);
     let lambda_peak = episode.peak_lambda.abs();
     let excluded = blinker
         || rate_peak > 150.
@@ -330,10 +357,25 @@ mod tests {
         (1..=PRE + 50).filter_map(|back| ring.get(back)).collect()
     }
 
+    fn episode_with(pre: Vec<Frame>, lambda_sum: f64, frames: u32) -> Episode {
+        Episode {
+            start: 3.0,
+            end: 3.5,
+            peak_lambda: lambda_sum / f64::from(frames.max(1)),
+            lambda_sum,
+            frames,
+            pre,
+            blinker: false,
+            rate_peak: 0.,
+        }
+    }
+
     #[test]
     fn a_pull_towards_the_path_with_headroom_is_a_gain_short_episode() {
         let mut ring = Ring::default();
         // 4 s of a left demand with a 0.4 m/s^2 shortfall and no saturation.
+        // The assist torque before the grip is +100 counts and the driver's own
+        // pull is +225 counts: both towards the curve.
         fill(&mut ring, 400, |_| Frame {
             a_des: 1.5,
             error: 0.4,
@@ -343,17 +385,45 @@ mod tests {
             rate: 20.,
             ..Frame::default()
         });
-        let episode = Episode {
-            start: 3.0,
-            end: 3.5,
-            peak_lambda: 1.5,
-            lambda_sum: 0.,
-            frames: 50,
-            pre: pre_of(&ring),
-        };
+        let episode = episode_with(pre_of(&ring), 1.5 * 50., 50);
         let decision = classify(&episode, 0.2);
         assert_eq!(decision.class, Class::Assist);
         assert!(decision.weight > 0.3);
+    }
+
+    #[test]
+    fn the_grip_decides_the_direction_not_the_assist_before_it() {
+        // Same clean window before the grip, but the driver pulled against the
+        // curve: that is counter-steering, not a gain shortfall.
+        let mut ring = Ring::default();
+        fill(&mut ring, 400, |_| Frame {
+            a_des: 1.5,
+            error: -0.4,
+            u_req: 0.4,
+            speed: 15.,
+            t_col: -100.,
+            rate: 20.,
+            ..Frame::default()
+        });
+        let decision = classify(&episode_with(pre_of(&ring), -1.5 * 50., 50), 0.2);
+        assert_eq!(decision.class, Class::Counter);
+    }
+
+    #[test]
+    fn a_turn_signal_during_the_grip_excludes_the_episode() {
+        let mut ring = Ring::default();
+        fill(&mut ring, 400, |_| Frame {
+            a_des: 1.5,
+            error: 0.4,
+            u_req: 0.4,
+            speed: 15.,
+            t_col: 0.,
+            rate: 20.,
+            ..Frame::default()
+        });
+        let mut episode = episode_with(pre_of(&ring), 1.5 * 50., 50);
+        episode.blinker = true;
+        assert_eq!(classify(&episode, 0.2).class, Class::Excluded);
     }
 
     #[test]
@@ -385,14 +455,7 @@ mod tests {
         driver.pre = (1..=PRE + 50)
             .filter_map(|back| ring_at_grip.get(back))
             .collect();
-        let episode = Episode {
-            start: 4.0,
-            end: 9.0,
-            peak_lambda: 1.4,
-            lambda_sum: 0.,
-            frames: 500,
-            pre: std::mem::take(&mut driver.pre),
-        };
+        let episode = episode_with(std::mem::take(&mut driver.pre), 1.4 * 500., 500);
         assert_eq!(classify(&episode, 0.2).class, Class::Assist);
     }
 
@@ -409,20 +472,12 @@ mod tests {
             rate: 20.,
             ..Frame::default()
         });
-        let episode = Episode {
-            start: 3.0,
-            end: 3.5,
-            peak_lambda: 1.5,
-            lambda_sum: 0.,
-            frames: 50,
-            pre: pre_of(&ring),
-        };
-        let decision = classify(&episode, 0.2);
+        let decision = classify(&episode_with(pre_of(&ring), 1.5 * 50., 50), 0.2);
         assert_eq!(decision.class, Class::Saturated);
     }
 
     #[test]
-    fn a_turn_signal_during_the_grip_excludes_the_episode() {
+    fn a_missing_signal_in_the_window_does_not_poison_the_means() {
         let mut ring = Ring::default();
         fill(&mut ring, 400, |_| Frame {
             a_des: 1.5,
@@ -431,18 +486,11 @@ mod tests {
             speed: 15.,
             t_col: 100.,
             rate: 20.,
-            blinker: true,
             ..Frame::default()
         });
-        let episode = Episode {
-            start: 3.0,
-            end: 3.5,
-            peak_lambda: 1.5,
-            lambda_sum: 0.,
-            frames: 50,
-            pre: pre_of(&ring),
-        };
-        let decision = classify(&episode, 0.2);
-        assert_eq!(decision.class, Class::Excluded);
+        let mut pre = pre_of(&ring);
+        pre[10].error = f32::NAN;
+        let decision = classify(&episode_with(pre, 1.5 * 50., 50), 0.2);
+        assert_eq!(decision.class, Class::Assist);
     }
 }

@@ -416,6 +416,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LateralTorqueKiV", {PERSISTENT, INT, "10"}},
     {"LateralTorqueKf", {PERSISTENT, INT, "100"}},
     {"LateralTorqueKd", {PERSISTENT, INT, "0"}},
+    // Stage 1 P·I·F shadow learner (controlsd/src/pif.rs): 0 off, 1 shadow.
+    // The learner logs only; the key must exist here or a read is an UnknownKey
+    // error and would end the control frame.
+    {"LateralPifMode", {PERSISTENT, INT, "1"}},
 
     {"CustomSteerMax", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaUp", {PERSISTENT, INT, "0"}},

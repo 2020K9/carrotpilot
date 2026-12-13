@@ -288,13 +288,16 @@ impl Metrics {
             None
         }
     }
-    /// How many of the newest `window` plateaus carry a bias above `threshold`.
-    pub fn bias_hits(&self, window: usize, threshold: f64) -> usize {
+    /// How many of the newest `window` plateaus carry a bias above `threshold`
+    /// once the proportional share (`slope * demand`) is removed. That residual
+    /// is the intercept the integrator is responsible for; the raw error also
+    /// carries the slope the Kf side owns.
+    pub fn bias_hits(&self, window: usize, threshold: f64, slope: f64) -> usize {
         self.plateaus
             .iter()
             .rev()
             .take(window)
-            .filter(|point| point.error.abs() > threshold)
+            .filter(|point| (point.error - slope * point.demand).abs() > threshold)
             .count()
     }
 }
@@ -371,6 +374,20 @@ mod tests {
         let (beta, intercept) = metrics.regression().expect("points");
         assert!((beta - 0.005).abs() < 0.02, "beta = {}", beta);
         assert!((intercept - 0.06).abs() < 0.02, "b = {}", intercept);
-        assert!(metrics.bias_hits(12, 0.04) >= 4);
+        assert!(metrics.bias_hits(12, 0.04, beta) >= 4);
+        // A pure proportional error (slope only, no intercept) is not a bias.
+        let mut slope_only = Metrics::default();
+        for k in 0..8usize {
+            let demand = if k.is_multiple_of(2) { 1.5 } else { 0.8 };
+            for _ in 0..900 {
+                slope_only.push(0.2 * demand, demand, 0.1);
+            }
+            for _ in 0..400 {
+                slope_only.push(0.0, demand + 2.0, 0.1);
+            }
+        }
+        let (beta, intercept) = slope_only.regression().expect("points");
+        assert!(intercept.abs() < 0.02, "b = {intercept}");
+        assert_eq!(slope_only.bias_hits(12, 0.04, beta), 0);
     }
 }

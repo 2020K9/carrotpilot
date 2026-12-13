@@ -162,6 +162,10 @@ impl Iv {
         self.pending.clear();
         self.block = Sums::default();
         self.block_frames = 0;
+        // The filtered torque ran through the discarded time (a grip moves it a
+        // long way), so it restarts from a clean sample instead of carrying
+        // that excursion into the next window.
+        self.lp_u.reset();
         dropped
     }
     pub fn reset(&mut self) {

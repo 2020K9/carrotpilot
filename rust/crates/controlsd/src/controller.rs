@@ -584,7 +584,7 @@ impl Controls {
             steer_ratio: self.vm.steer_ratio,
             lateral_flags: gate_flags,
         };
-        let pif = self.pif.update(&sample, params)?;
+        let pif = self.pif.update(&sample, params);
         let route = input.model.assistant_route.as_str();
         let native_voice = route == "native" && !input.model.assistant_id.is_empty() && lateral;
         let lane_lamps = input.selfdrive.current

@@ -24,7 +24,7 @@ pub mod log;
 pub mod metrics;
 pub mod ring;
 
-use crate::{parameters::Parameters, Error};
+use crate::parameters::Parameters;
 use estimate::{kf_at, Iv, KfBand, KF_MAX, KF_MIN};
 use filter::{LowPass, DT};
 use log::{EventLog, LearnLog};
@@ -61,6 +61,21 @@ pub const UP_BUDGET: f64 = 0.05;
 pub const DOWN_BUDGET: f64 = 0.08;
 /// A trigger freezes learning at least this long (then 30/60/180 by stress).
 pub const FREEZE_S: f64 = 5.;
+/// How many triggered windows can be held for the log at once (a second
+/// trigger 50 ms after the first must not erase the first one).
+const STICKY_QUEUE: usize = 4;
+/// Gates that mean "this frame does not teach": the whole learner state is
+/// held (init, estimates, gains, episodes). Speed/rate/saturation/active are
+/// sample-level gates and do not stop the 1 Hz decisions.
+const PAUSE_BITS: u16 = hold::ACTIVE
+    | hold::CUSTOM
+    | hold::FAULT
+    | hold::SENSORS
+    | hold::MODEL
+    | hold::NNFF
+    | hold::FROZEN
+    | hold::VALUE
+    | hold::YAW;
 
 /// `LateralLearn.holdReason` bits: every gate that held the learner off this
 /// frame, so an audit can tell "no data" from "quiet road".
@@ -214,6 +229,9 @@ pub struct Pif {
     metrics: Metrics,
     driver: driver::Driver,
     hold: u16,
+    paused: bool,
+    kp_cap: f64,
+    yaw_sign: f64,
     trigger_mask: u32,
     a_des_lp: LowPass,
     a_des_rate: LowPass,
@@ -229,7 +247,7 @@ pub struct Pif {
     saturation_reported: bool,
     trigger_at: [f64; 8],
     event_id: u32,
-    sticky: Option<(EventLog, f64)>,
+    sticky: std::collections::VecDeque<(EventLog, f64)>,
     yaw_agree: f64,
     kp_no_up_until: f64,
     kp_up_streak: u32,
@@ -274,6 +292,9 @@ impl Default for Pif {
             metrics: Metrics::default(),
             driver: driver::Driver::default(),
             hold: 0,
+            paused: false,
+            kp_cap: f64::NAN,
+            yaw_sign: 1.,
             trigger_mask: 0,
             a_des_lp: LowPass::new(1.),
             a_des_rate: LowPass::new(1.),
@@ -289,7 +310,7 @@ impl Default for Pif {
             saturation_reported: false,
             trigger_at: [-1e9; 8],
             event_id: 0,
-            sticky: None,
+            sticky: std::collections::VecDeque::with_capacity(STICKY_QUEUE),
             yaw_agree: 0.,
             kp_no_up_until: -1e9,
             kp_up_streak: 0,
@@ -337,8 +358,12 @@ impl Pif {
         for entry in &mut self.kf {
             *entry = KfBand::new(kf, sample.factor);
         }
+        self.ki = self.ki.min(KI_MAX.min(0.35 * self.kp).max(KI_MIN));
         self.kp_target = self.kp;
         self.ki_target = self.ki;
+        self.kp_cap = kp_critical(sample.delay, KP_TAU_S, self.kf_gain(2))
+            .map(|value| (KP_CEIL_COEF * value).min(KP_MAX))
+            .unwrap_or(KP_MAX);
     }
     fn rearm(&mut self) {
         // A mode change restarts the evidence: a sample that straddles it
@@ -353,18 +378,16 @@ impl Pif {
         self.trigger_mask = 0;
     }
     /// Every frame. `params` is read only for `LateralPifMode`, on the same
-    /// ten-frame cadence `lateral.rs` uses for its keys.
-    pub fn update(
-        &mut self,
-        sample: &Sample,
-        params: &mut impl Parameters,
-    ) -> Result<PifLog, Error> {
+    /// ten-frame cadence `lateral.rs` uses for its keys. A read that fails (an
+    /// unregistered key, a corrupt value) leaves the learner in shadow mode:
+    /// the shadow learner must never be able to fail a control frame.
+    pub fn update(&mut self, sample: &Sample, params: &mut impl Parameters) -> PifLog {
         self.frame = self.frame.wrapping_add(1);
         let t = self.frame as f64 * DT;
-        self.seed(sample);
         if self.mode_read < 0 || self.frame.is_multiple_of(10) {
             let mode = params
-                .integer_or("LateralPifMode", MODE_SHADOW)?
+                .integer_or("LateralPifMode", MODE_SHADOW)
+                .unwrap_or(MODE_SHADOW)
                 .clamp(0, MODE_MAX);
             if mode != self.mode_read {
                 if self.mode_read >= 0 {
@@ -398,6 +421,15 @@ impl Pif {
             self.yaw_agree = (0.9995 * self.yaw_agree + 0.0005 * agree).clamp(-1., 1.);
         }
         let yaw_sign = if self.yaw_agree < -0.2 { -1. } else { 1. };
+        if yaw_sign != self.yaw_sign {
+            // The angle convention just changed: every statistic collected in
+            // the old one (committed or still pending) is in the wrong sign.
+            self.yaw_sign = yaw_sign;
+            for iv in &mut self.iv {
+                iv.reset();
+            }
+            self.metrics.reset();
+        }
         let a_yaw = yaw_sign * a_yaw_raw;
 
         let demand_rate = if self.have_previous {
@@ -491,6 +523,12 @@ impl Pif {
             self.metrics.reset();
         }
         self.hold = hold;
+        self.paused = hold & PAUSE_BITS != 0;
+        // Seeding waits for a frame that may teach: a drive that starts on the
+        // manual table must not take that table's gains as its baseline.
+        if !self.paused {
+            self.seed(sample);
+        }
 
         // ---- ring + events (recorded in every mode) ----
         self.ring.push(ring::Frame {
@@ -533,13 +571,20 @@ impl Pif {
         let event = self.sticky_event(t);
 
         if self.mode == MODE_OFF {
-            return Ok(PifLog { learn: None, event });
+            return PifLog { learn: None, event };
         }
 
+        // The PID works in its own torque sign (`lateral_torque.rs` publishes
+        // `log.output = -output`), and the acceleration it compares against is
+        // in that same sign. The IV must regress the torque that produced the
+        // measured acceleration, so it takes the controller sign, not the car
+        // command's: without this the gain comes out negative and Kf never
+        // learns. `sample.u_req` itself stays the car command for the log.
+        let u_internal = -sample.u_req;
         // Delay lines run every frame; only the gate decides what is a sample.
         let mut delayed = [0.; 3];
         for (index, iv) in self.iv.iter_mut().enumerate() {
-            delayed[index] = iv.delayed(sample.u_req);
+            delayed[index] = iv.delayed(u_internal);
         }
         // Quantise the delay to 5 frames (50 ms): rebuilding a delay line per
         // frame would allocate in the control loop for a value that jitters.
@@ -548,11 +593,16 @@ impl Pif {
             iv.set_delay_frames(delay_frames);
         }
         let index = band(speed);
-        if hold == 0 {
+        // Saturation is measured over active lateral frames, outside the gate:
+        // `saturated` holds the gate closed, so counting inside it would always
+        // report 0 %.
+        if sample.active {
             self.band_frames[index] = self.band_frames[index].saturating_add(1);
             if sample.saturated {
                 self.band_saturated[index] = self.band_saturated[index].saturating_add(1);
             }
+        }
+        if hold == 0 {
             self.iv[index].push(a_des, a_yaw, delayed[index]);
             if speed >= EVAL_MIN_SPEED {
                 self.metrics.push(sample.error, slow_demand, sample.p);
@@ -570,10 +620,10 @@ impl Pif {
         if self.frame.is_multiple_of(100) {
             self.tick(t, sample, speed);
         }
-        Ok(PifLog {
+        PifLog {
             learn: Some(self.snapshot(sample, index, a_yaw, a_des, yaw_sign)),
             event,
-        })
+        }
     }
 
     fn rising(&mut self, sample: &Sample) -> u32 {
@@ -620,7 +670,9 @@ impl Pif {
         } else {
             30.
         };
-        self.freeze_until = t + freeze.max(FREEZE_S);
+        // A weak event after a severe one must not shorten the freeze the
+        // severe one asked for.
+        self.freeze_until = self.freeze_until.max(t + freeze.max(FREEZE_S));
         self.event_id = self.event_id.wrapping_add(1);
         let event = EventLog {
             id: self.event_id,
@@ -653,13 +705,33 @@ impl Pif {
             hold: self.hold,
             sat_fraction: peaks.sat_fraction,
         };
-        self.sticky = Some((event, t + 5.));
-    }
-    fn sticky_event(&self, t: f64) -> Option<EventLog> {
-        match &self.sticky {
-            Some((event, until)) if t <= *until && event.window_ms > 0 => Some(*event),
-            _ => None,
+        // One slot per event, published in order: a second trigger a few
+        // frames later appends instead of erasing the window before the first,
+        // so a qlog sample cannot lose either event.
+        while let Some((_, until)) = self.sticky.front() {
+            if *until <= t {
+                self.sticky.pop_front();
+            } else {
+                break;
+            }
         }
+        if self.sticky.len() >= STICKY_QUEUE {
+            self.sticky.pop_front();
+        }
+        self.sticky.push_back((event, t + 5.));
+    }
+    fn sticky_event(&mut self, t: f64) -> Option<EventLog> {
+        while let Some((_, until)) = self.sticky.front() {
+            if *until < t {
+                self.sticky.pop_front();
+            } else {
+                break;
+            }
+        }
+        self.sticky
+            .front()
+            .filter(|(event, _)| event.window_ms > 0)
+            .map(|(event, _)| *event)
     }
     fn kf_gain(&self, index: usize) -> f64 {
         let gain = self.kf.get(index).map(|band| band.g).unwrap_or(f64::NAN);
@@ -672,6 +744,17 @@ impl Pif {
         }
     }
     fn tick(&mut self, t: f64, sample: &Sample, speed: f64) {
+        self.i_high = sample.i.abs() > 0.35;
+        self.authority_short = sample.safety_limited || sample.saturated;
+        self.kp_cap = kp_critical(sample.delay, KP_TAU_S, self.kf_gain(2))
+            .map(|value| (KP_CEIL_COEF * value).min(KP_MAX))
+            .unwrap_or(KP_MAX);
+        // A held frame (manual table, fault, stale model, freeze) does not
+        // decide gains either: the gate has to hold the whole learner, not
+        // only the samples it would collect.
+        if self.paused || speed < EVAL_MIN_SPEED {
+            return;
+        }
         if (t / 600.).floor() != self.credit_epoch {
             self.credit_epoch = (t / 600.).floor();
             self.up_credit = 0.;
@@ -685,15 +768,7 @@ impl Pif {
         for (entry, estimate) in self.kf.iter_mut().zip(estimates) {
             entry.update(estimate, sample.factor, 1.);
         }
-        self.i_high = sample.i.abs() > 0.35;
-        self.authority_short = sample.safety_limited || sample.saturated;
-        if speed < EVAL_MIN_SPEED {
-            return;
-        }
-        let critical = kp_critical(sample.delay, KP_TAU_S, self.kf_gain(2));
-        let cap = critical
-            .map(|value| (KP_CEIL_COEF * value).min(KP_MAX))
-            .unwrap_or(KP_MAX);
+        let cap = self.kp_cap;
         if let Some(report) = self.metrics.window() {
             if report.hunt > 1.0 {
                 let cut = (0.05 * report.hunt.min(2.0)).min(0.05);
@@ -718,10 +793,13 @@ impl Pif {
         if let Some((beta, intercept)) = self.metrics.regression() {
             self.bias = intercept;
             self.kf_conflict = beta.abs() > 0.08;
-            let ready = self.metrics.bias_hits(12, 0.04) >= 8
+            // Ki is the intercept (steady bias), not the slope: a proportional
+            // shortfall the Kf side is supposed to explain must not raise it.
+            let ready = self.metrics.bias_hits(12, 0.04, beta) >= 8
                 && self.metrics.last_report.hunt < 0.5
                 && self.metrics.carry_over().abs() < 0.03
                 && sample.i.abs() < 0.35
+                && !self.kf_conflict
                 && t >= self.ki_up_until;
             if ready {
                 let ki_cap = KI_MAX.min(0.35 * self.kp);
@@ -733,14 +811,25 @@ impl Pif {
             self.ki = (self.ki * 0.95).clamp(KI_MIN, KI_MAX);
             self.ki_down_until = t + 60.;
         }
+        self.clamp_ki();
         self.kp_target = self.kp;
         self.ki_target = self.ki.min(0.35 * self.kp);
+    }
+    /// `Ki <= 0.35 * Kp`, enforced on the stored value, not only on the target.
+    fn clamp_ki(&mut self) {
+        let high = KI_MAX.min(0.35 * self.kp).max(KI_MIN);
+        self.ki = self.ki.clamp(KI_MIN, high);
     }
     fn episode(&mut self, t: f64, speed: f64, episode: &driver::Episode) {
         self.episodes = self.episodes.saturating_add(1);
         let hunt = self.metrics.last_report.hunt;
         let decision = driver::classify(episode, hunt);
         let index = band(speed);
+        if self.paused {
+            // Counted and classified for the log, but a held frame teaches
+            // nothing.
+            return;
+        }
         match decision.class {
             driver::Class::Excluded => {}
             driver::Class::Assist => {
@@ -766,14 +855,35 @@ impl Pif {
         }
     }
     fn bump_up(&mut self, amount: f64, index: usize) {
-        if !amount.is_finite() || self.up_credit + amount > UP_BUDGET {
+        if !amount.is_finite() || amount <= 0. {
             return;
         }
-        self.up_credit += amount;
-        self.kp = bump(self.kp, amount, KP_MIN, KP_MAX);
-        if let Some(entry) = self.kf.get_mut(index) {
-            entry.kf = bump(entry.kf, amount, KF_MIN, KF_MAX);
+        // The stability cap applies to every way Kp can grow, the driver
+        // evidence included. The budget is spent by the log change that is
+        // actually made: Kp and the band's Kf move together.
+        let high = if self.kp_cap.is_finite() {
+            self.kp_cap.min(KP_MAX).max(KP_MIN)
+        } else {
+            KP_MAX
+        };
+        let kp = bump(self.kp, amount, KP_MIN, high);
+        let (kf_before, kf) = match self.kf.get(index) {
+            Some(entry) => (entry.kf, bump(entry.kf, amount, KF_MIN, KF_MAX)),
+            None => (f64::NAN, f64::NAN),
+        };
+        let mut spent = (kp / self.kp).ln().abs();
+        if kf_before.is_finite() && kf.is_finite() && kf_before > 0. {
+            spent += (kf / kf_before).ln().abs();
         }
+        if spent <= 0. || self.up_credit + spent > UP_BUDGET {
+            return;
+        }
+        self.up_credit += spent;
+        self.kp = kp;
+        if let Some(entry) = self.kf.get_mut(index) {
+            entry.kf = kf;
+        }
+        self.clamp_ki();
     }
     fn bump_down(&mut self, amount: f64, index: usize, gain: usize) {
         if !amount.is_finite() || self.down_credit + amount > DOWN_BUDGET {
@@ -781,7 +891,10 @@ impl Pif {
         }
         self.down_credit += amount;
         match gain {
-            0 => self.kp = bump(self.kp, -amount, KP_MIN, KP_MAX),
+            0 => {
+                self.kp = bump(self.kp, -amount, KP_MIN, KP_MAX);
+                self.clamp_ki();
+            }
             1 => self.ki = bump(self.ki, -amount, KI_MIN, KI_MAX),
             _ => {
                 if let Some(entry) = self.kf.get_mut(index) {
@@ -830,9 +943,11 @@ impl Pif {
             factor: sample.factor as f32,
             hunt: self.metrics.last_report.hunt as f32,
             under: self.metrics.last_report.under as f32,
-            kp_cap: kp_critical(sample.delay, KP_TAU_S, self.kf_gain(2))
-                .map(|value| (KP_CEIL_COEF * value).min(KP_MAX) as f32)
-                .unwrap_or(f32::NAN),
+            kp_cap: if self.kp_cap.is_finite() {
+                self.kp_cap as f32
+            } else {
+                f32::NAN
+            },
             bias: self.bias as f32,
             carry: self.metrics.carry_over() as f32,
             ki_cap: (KI_MAX.min(0.35 * self.kp)) as f32,
@@ -902,6 +1017,7 @@ fn current_mask(sample: &Sample) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Error;
 
     /// A params store that answers nothing: the learner must then run in its
     /// default (shadow) mode.
@@ -976,7 +1092,6 @@ mod tests {
         let mut params = EmptyParams;
         let log = pif
             .update(&sample(20., 0.02, 0.05, 0.1), &mut params)
-            .expect("no error")
             .learn
             .expect("shadow mode logs");
         assert_eq!(log.mode, MODE_SHADOW);
@@ -991,7 +1106,7 @@ mod tests {
         let mut params = EmptyParams;
         let mut input = sample(20., 0.02, 0.05, 0.1);
         input.custom = 1;
-        let log = pif.update(&input, &mut params).unwrap().learn.unwrap();
+        let log = pif.update(&input, &mut params).learn.unwrap();
         assert_ne!(log.hold & hold::CUSTOM, 0);
         assert_eq!(log.kf_h, 1.0);
     }
@@ -1004,11 +1119,11 @@ mod tests {
             let mut input = sample(20., 0.02, 0.05, 0.1);
             input.steer_torque = 10. + (i % 7) as f64;
             input.u_req = 0.3;
-            pif.update(&input, &mut params).unwrap();
+            pif.update(&input, &mut params);
         }
         let mut faulted = sample(20., 0.02, 0.05, 0.1);
         faulted.fault_temporary = true;
-        let log = pif.update(&faulted, &mut params).unwrap();
+        let log = pif.update(&faulted, &mut params);
         let event = log.event.expect("an event");
         assert_ne!(event.triggers & trigger::FAULT_TEMPORARY, 0);
         assert_eq!(event.window_ms, 3000);
@@ -1018,11 +1133,11 @@ mod tests {
         let mut after = sample(20., 0.02, 0.05, 0.1);
         after.fault_temporary = true;
         for _ in 0..400 {
-            assert!(pif.update(&after, &mut params).unwrap().event.is_some());
+            assert!(pif.update(&after, &mut params).event.is_some());
         }
         for _ in 0..200 {
             after.fault_temporary = false;
-            pif.update(&after, &mut params).unwrap();
+            pif.update(&after, &mut params);
         }
         assert!(pif.sticky_event(1000.).is_none());
     }
@@ -1032,18 +1147,41 @@ mod tests {
         let mut pif = Pif::default();
         let mut params = EmptyParams;
         for _ in 0..200 {
-            pif.update(&sample(20., 0.02, 0.05, 0.1), &mut params)
-                .unwrap();
+            pif.update(&sample(20., 0.02, 0.05, 0.1), &mut params);
         }
         let before = pif.kp;
         let mut pressed = sample(20., 0.02, 0.05, 0.1);
         pressed.pressed = true;
         pressed.steer_torque = 120.;
         for _ in 0..100 {
-            let log = pif.update(&pressed, &mut params).unwrap().learn.unwrap();
+            let log = pif.update(&pressed, &mut params).learn.unwrap();
             assert_ne!(log.hold & hold::PRESSED, 0);
         }
         assert_eq!(pif.kp, before);
+    }
+
+    #[test]
+    fn the_mode_key_is_registered_and_unset_reads_as_shadow() {
+        // A key that is not in `openpilot/common/params_keys.h` is
+        // `Error::UnknownKey` from `params` (`path()`), not an empty value, and
+        // the leaner used to propagate that error into the control frame. The
+        // key must exist in the registry, and an unset key must read as the
+        // shadow default.
+        assert!(openpilot_params::metadata("LateralPifMode").is_some());
+        let root = std::env::temp_dir().join(format!("pif-params-{}", std::process::id()));
+        let mut params = openpilot_params::Params::open(&root, "d").expect("a params dir");
+        assert_eq!(
+            params.integer_or("LateralPifMode", MODE_SHADOW).unwrap(),
+            MODE_SHADOW
+        );
+        // What an unregistered key does, for the record.
+        assert!(params.integer_or("PifModeNotInTheRegistry", 1).is_err());
+        // And the learner itself never returns that error: it runs in shadow.
+        let log = Pif::default()
+            .update(&sample(20., 0.02, 0.05, 0.1), &mut params)
+            .learn
+            .expect("shadow mode logs");
+        assert_eq!(log.mode, MODE_SHADOW);
     }
 
     #[test]
@@ -1074,7 +1212,7 @@ mod tests {
             if i % 211 == 0 {
                 input.fault_temporary = true;
             }
-            let log = pif.update(&input, &mut params).unwrap().learn.unwrap();
+            let log = pif.update(&input, &mut params).learn.unwrap();
             assert!((KP_MIN..=KP_MAX).contains(&pif.kp), "kp = {}", pif.kp);
             assert!((KI_MIN..=KI_MAX).contains(&pif.ki), "ki = {}", pif.ki);
             assert!((KF_MIN..=KF_MAX).contains(&pif.kf[0].kf));
