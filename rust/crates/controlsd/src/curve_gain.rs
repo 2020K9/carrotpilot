@@ -18,9 +18,10 @@
 //! a lane change running or starting (`JetlinkLaneChangeBoost` scales that move
 //! itself), an ATC turn or an unusable input drops the gain at once; inside a
 //! bend it is held in lateral acceleration, so it changes at most `RATE` per
-//! second and never exceeds `ACCEL_MAX` however the speed moves, and a request
-//! that reverses drops the old gain instead of steering against the bend.
-//! `clip_curvature` and the car's steering limits still apply after.
+//! second however the speed moves, and a request that reverses drops the old
+//! gain instead of steering against the bend. It sets no cap of its own on the
+//! added amount: `clip_curvature` and the car's steering limits are what bound
+//! the command afterwards, and a request whose product overflows adds nothing.
 
 const DT: f64 = 0.01;
 const V_ON: f64 = 32. / 3.6;
@@ -29,8 +30,7 @@ const K_ON: f64 = 0.0006;
 const K_FULL: f64 = 0.0018;
 /// The catalogue offers 100..150; a stored value beyond it must not gain more.
 const GAIN_MAX: f64 = 1.5;
-/// m/s² of added lateral acceleration, and m/s² per second it may change.
-pub const ACCEL_MAX: f64 = 0.5;
+/// m/s² per second the added lateral acceleration may change.
 const RATE: f64 = 1.0;
 
 pub struct Sample {
@@ -62,7 +62,11 @@ fn target_accel(s: &Sample) -> Option<f64> {
         return None;
     }
     let accel = (gain - 1.) * s.curvature * by_speed * by_curvature * s.speed.powi(2);
-    Some(accel.clamp(-ACCEL_MAX, ACCEL_MAX))
+    if !accel.is_finite() {
+        // A finite speed whose square, or the product, overflows: add nothing.
+        return None;
+    }
+    Some(accel)
 }
 
 /// The curvature (1/m, same sign as the request) one step should add.
@@ -74,7 +78,7 @@ pub fn target(s: &Sample) -> f64 {
 /// The gain held between steps, as added lateral acceleration.
 #[derive(Default)]
 pub struct CurveGain {
-    /// m/s², the state both limits apply to.
+    /// m/s², the state `RATE` applies to.
     pub added_accel: f64,
 }
 
@@ -91,7 +95,6 @@ impl CurveGain {
         }
         let step = RATE * DT;
         self.added_accel += (target - self.added_accel).clamp(-step, step);
-        self.added_accel = self.added_accel.clamp(-ACCEL_MAX, ACCEL_MAX);
         if !self.added_accel.is_finite() {
             self.added_accel = 0.;
         }
@@ -111,7 +114,7 @@ impl CurveGain {
 
 #[cfg(test)]
 mod tests {
-    use super::{target, CurveGain, Sample, ACCEL_MAX};
+    use super::{target, CurveGain, Sample};
 
     fn sample(gain: f64, speed: f64, curvature: f64) -> Sample {
         Sample {
@@ -138,10 +141,9 @@ mod tests {
         assert!((k + 0.0004).abs() < 1e-12, "{k}");
         // Above 45 km/h the full strength stays.
         assert!((target(&sample(1.2, 30., 0.002)) - 0.0004).abs() < 1e-12);
-        // A stored value past the catalogue's 150 still gains at most 1.5,
-        // and 25 m/s caps the added acceleration at 0.5 m/s².
-        let capped = ACCEL_MAX / 625.;
-        assert!((target(&sample(5., 25., 0.002)) - capped).abs() < 1e-12);
+        // A stored value past the catalogue's 150 still gains at most 1.5:
+        // 0.5 * 0.002 * 625 = 0.625 m/s², which is 0.001 of curvature.
+        assert!((target(&sample(5., 25., 0.002)) - 0.001).abs() < 1e-12);
         assert_eq!(
             target(&sample(1.5, 25., 0.002)),
             target(&sample(2., 25., 0.002))
@@ -185,6 +187,20 @@ mod tests {
         assert_eq!(target(&sample(1.5, f64::INFINITY, 0.002)), 0.);
         assert_eq!(gain.update(&sample(1.5, 25., f64::NAN)), 0.);
         assert!(gain.added_accel.is_finite());
+        // Finite inputs whose square or product overflows add nothing.
+        assert_eq!(
+            target(&sample(1.5, f64::MAX, 0.002)),
+            0.,
+            "overflowing speed"
+        );
+        assert_eq!(
+            target(&sample(1.5, 25., f64::MAX)),
+            0.,
+            "overflowing curvature"
+        );
+        let mut gain = CurveGain { added_accel: 0.25 };
+        assert_eq!(gain.update(&sample(1.5, f64::MAX, 0.002)), 0.);
+        assert_eq!(gain.added_accel, 0., "and clears the held gain");
     }
 
     #[test]
@@ -232,14 +248,16 @@ mod tests {
             assert!(change <= 1.0 * 0.01 + 1e-12, "{change}");
             last = gain.added_accel;
         }
-        assert!((gain.added_accel - ACCEL_MAX).abs() < 1e-9);
+        // 0.5 * 0.002 * 25.98² = 0.6749604 m/s² is 0.001 of curvature.
+        let last_speed = 25. + f64::from(49) * 0.02;
+        assert!((gain.added_accel - 0.001 * last_speed.powi(2)).abs() < 1e-9);
     }
 
     #[test]
     fn bounded_and_fading_at_a_bounded_rate() {
-        // 0.5 * 0.004 * 30² would be 1.8 m/s²; the cap holds it to 0.5.
+        // 0.5 * 0.004 * 30² = 1.8 m/s², which is 0.002 of added curvature.
         let k = target(&sample(1.5, 30., 0.004));
-        assert!((k * 900. - ACCEL_MAX).abs() < 1e-9, "{k}");
+        assert!((k - 0.002).abs() < 1e-12, "{k}");
 
         let mut gain = CurveGain::default();
         let first = gain.update(&sample(1.2, 25., 0.002));
@@ -296,15 +314,19 @@ mod tests {
     }
 
     #[test]
-    fn the_cap_holds_as_the_car_speeds_up() {
+    fn the_gain_follows_the_request_as_the_car_speeds_up() {
         let mut gain = CurveGain::default();
         for _ in 0..100 {
             gain.update(&sample(1.5, 25., 0.002));
         }
-        assert!((gain.added_accel - ACCEL_MAX).abs() < 1e-12);
-        // 25 -> 40 m/s with the same request: still 0.5 m/s², less curvature.
-        let added = gain.update(&sample(1.5, 40., 0.002));
-        assert!(added * 1600. <= ACCEL_MAX + 1e-12, "{added}");
-        assert!((gain.added_accel - ACCEL_MAX).abs() < 1e-12);
+        // 0.5 * 0.002 * 625 = 0.625 m/s², and 0.625 / 625 = 0.001 of curvature.
+        assert!((gain.added_accel - 0.625).abs() < 1e-12);
+        // 25 -> 40 m/s with the same request asks for 0.5 * 0.002 * 1600 =
+        // 1.6 m/s²; it ramps in at RATE and keeps the same 0.001 of curvature.
+        for _ in 0..200 {
+            gain.update(&sample(1.5, 40., 0.002));
+        }
+        assert!((gain.added_accel - 1.6).abs() < 1e-9);
+        assert!(gain.added_accel.is_finite());
     }
 }
