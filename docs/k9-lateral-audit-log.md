@@ -85,7 +85,7 @@ controlsd 가 매 프레임 **실제로 돌린** 횡제어 값과, 횡제어가 
 | 2 | `brake` | 브레이크 |
 | 3 | `sat` | steer-limit 타이머가 찼다(포화) |
 | 4 | `curvLimit` | `clip_curvature` 가 목표 곡률을 깎았다 |
-| 5 | `safetyLimit` | 계획이 안전 한도 아래 |
+| 5 | `safetyLimit` | 카드가 요청 토크/곡률/조향각을 따라오지 못했다(`safety_limited`). **횡제어가 켜진 프레임에만** 갱신한다 — AlwaysLateral 은 selfdrive 비활성이어도 횡제어를 하므로 함께 포함된다(2026-12-13 이전에는 `selfdrive.active` 에서만 갱신해 AlwaysLateral 구간에서 옛 값이 남았다) |
 | 6 | `belowMinSpeed` | 최소 조향 속도 이하 |
 | 7 | `standstill` | 정차 |
 | 8 | `disable` | `latEnabled` false |
