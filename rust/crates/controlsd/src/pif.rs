@@ -391,6 +391,13 @@ impl Pif {
     pub fn update(&mut self, sample: &Sample, params: &mut impl Parameters) -> PifLog {
         self.frame = self.frame.wrapping_add(1);
         let t = self.frame as f64 * DT;
+        // The ten-minute budget rolls with the clock, before anything can
+        // spend it (an episode runs before the 1 Hz judgement).
+        if (t / 600.).floor() != self.credit_epoch {
+            self.credit_epoch = (t / 600.).floor();
+            self.up_credit = 0.;
+            self.down_credit = 0.;
+        }
         if self.mode_read < 0 || self.frame.is_multiple_of(10) {
             let mode = params
                 .integer_or("LateralPifMode", MODE_SHADOW)
@@ -444,6 +451,9 @@ impl Pif {
             // across the flip, would mix the two torque signs into one piece of
             // evidence.
             self.driver.reset();
+            // The ring still holds frames written in the old sign, and the next
+            // grip would copy them as its cause window.
+            self.ring.reset();
             self.have_previous = false;
             self.kp_cap = f64::NAN;
         }
@@ -626,7 +636,7 @@ impl Pif {
                 self.band_saturated[index] = self.band_saturated[index].saturating_add(1);
             }
         }
-        if hold == 0 {
+        if self.hold == 0 {
             self.iv[index].push(a_des, a_yaw, delayed[index]);
             if speed >= EVAL_MIN_SPEED {
                 self.metrics.push(sample.error, slow_demand, sample.p);
@@ -676,18 +686,23 @@ impl Pif {
             }
         }
         let peaks = ring::capture(&self.ring, RING);
+        // Only a signal that was really measured may set the stress: the
+        // extreme's default 0 is "missing", not "quiet".
         let mut usable = 0;
-        let stress = [
-            f64::from(peaks.u_req.abs) / 0.90,
-            f64::from(peaks.rate.abs) / 200.,
-            f64::from(peaks.a_yaw.abs) / 3.0,
-        ]
-        .into_iter()
-        .filter(|value| {
-            usable += u32::from(value.is_finite());
-            value.is_finite()
-        })
-        .fold(0.0_f64, f64::max);
+        let mut stress = 0.0_f64;
+        for (extreme, scale) in [
+            (&peaks.u_req, 0.90),
+            (&peaks.rate, 200.),
+            (&peaks.a_yaw, 3.0),
+        ] {
+            if extreme.seen {
+                let value = f64::from(extreme.abs) / scale;
+                if value.is_finite() {
+                    usable += 1;
+                    stress = stress.max(value);
+                }
+            }
+        }
         // No usable signal at all is not a quiet event: hold learning for the
         // longest period we have instead of the shortest.
         let stress = if usable == 0 { 1.0 } else { stress };
@@ -708,6 +723,9 @@ impl Pif {
         // A weak event after a severe one must not shorten the freeze the
         // severe one asked for.
         self.freeze_until = self.freeze_until.max(t + freeze.max(FREEZE_S));
+        // This frame is already held, and the snapshot below must say so.
+        self.paused = true;
+        self.hold |= hold::FROZEN;
         self.event_id = self.event_id.wrapping_add(1);
         // A signal that was never a real measurement is NaN in the log, not 0:
         // "missing" and "measured zero" are different diagnoses.
@@ -828,13 +846,6 @@ impl Pif {
         // only the samples it would collect.
         if self.paused {
             return;
-        }
-        // The ten-minute budget rolls over even when no judgement runs (low
-        // speed), so an old window cannot be spent later by an episode.
-        if (t / 600.).floor() != self.credit_epoch {
-            self.credit_epoch = (t / 600.).floor();
-            self.up_credit = 0.;
-            self.down_credit = 0.;
         }
         let estimates = [
             self.iv[0].estimate(),
