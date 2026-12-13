@@ -1060,6 +1060,7 @@ struct ControlsState @0x97ff69c53601abf1 {
     yawRate @57 :Float32;       # carState.yawRate as decoded
     envelopeAlpha @58 :Float32; # 1.0 until stage 2 (kept for the audit shape)
     eventsDropped @59 :UInt32;  # trigger windows the 5 s queue could not hold
+    runId @60 :UInt32;          # differs per controlsd run (0 = unknown)
   }
 
   # Sticky snapshot of the windows before a steering error event. Each peak

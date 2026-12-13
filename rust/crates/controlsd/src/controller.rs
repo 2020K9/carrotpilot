@@ -141,7 +141,8 @@ impl Controls {
             calibration: [0.; 3],
             pose: None,
             physical_hold,
-            pif: crate::pif::Pif::default(),
+            // A per-process value: two controlsd runs must not share a counter.
+            pif: crate::pif::Pif::new((crate::platform::monotonic() * 1000.) as u64 as u32),
         })
     }
     pub fn control(
@@ -161,11 +162,7 @@ impl Controls {
             )
         };
         let custom_ratio = params.float("CustomSR")?;
-        let ratio = drive::steer_ratio(
-            live.ratio,
-            params.float("SteerRatioRate")?,
-            custom_ratio,
-        );
+        let ratio = drive::steer_ratio(live.ratio, params.float("SteerRatioRate")?, custom_ratio);
         self.vm.update_geometry(input.center_to_front_ratio);
         self.vm.update(maximum(live.stiffness, 0.1), ratio);
         let angle = (cs.steer_angle - live.offset).to_radians();

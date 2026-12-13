@@ -215,6 +215,9 @@ fn bump(gain: f64, amount: f64, low: f64, high: f64) -> f64 {
 }
 
 pub struct Pif {
+    /// A value that differs between controlsd runs: the audit needs it to tell
+    /// two runs' counters apart instead of guessing from a time gap.
+    run_id: u32,
     frame: u64,
     mode_read: i32,
     mode: i32,
@@ -276,6 +279,7 @@ pub struct Pif {
 impl Default for Pif {
     fn default() -> Self {
         Self {
+            run_id: 0,
             frame: 0,
             mode_read: -1,
             mode: MODE_SHADOW,
@@ -341,6 +345,15 @@ impl Default for Pif {
 }
 
 impl Pif {
+    /// A learner for one controlsd run. `run_id` must differ between runs
+    /// (controller passes the process start time); 0 means "unknown", which the
+    /// audit reads as an old log.
+    pub fn new(run_id: u32) -> Self {
+        Self {
+            run_id,
+            ..Self::default()
+        }
+    }
     /// The shadow gains start from what the controller is actually running, so
     /// a drive is not spent walking back from a default.
     fn seed(&mut self, sample: &Sample) {
@@ -1066,6 +1079,7 @@ impl Pif {
             cache_reject: 0,
             dropped: self.dropped,
             events_dropped: self.events_dropped,
+            run_id: self.run_id,
             a_yaw: a_yaw as f32,
             a_des: a_des as f32,
             yaw_sign: yaw_sign as f32,
