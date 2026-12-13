@@ -6,6 +6,7 @@ the normal K9 road on screen and must never raise through the renderer.
 """
 import struct
 import sys
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -116,6 +117,74 @@ def test_a_failing_texture_falls_back_and_throttles(monkeypatch):
     inst._k9l_draw_road(None)
   assert inst.roads == 4          # every frame still drew the normal road
   assert tex.failures == 4        # and the failure was reported, not raised
+
+
+def test_camera_view_helper_reads_numbers_and_digits():
+  assert c.camera_view_takes_the_road(types.SimpleNamespace(camera_view_mode=4))
+  assert c.camera_view_takes_the_road(types.SimpleNamespace(camera_view_mode="3"))
+  assert not c.camera_view_takes_the_road(types.SimpleNamespace(camera_view_mode=1))
+  assert not c.camera_view_takes_the_road(types.SimpleNamespace(camera_view_mode="default"))
+  assert not c.camera_view_takes_the_road(types.SimpleNamespace())
+  assert not c.camera_view_takes_the_road(None)
+
+
+class RecordingTexture:
+  """CenterTexture replacement: counts how often the 3D picture was drawn."""
+
+  def __init__(self, stream):
+    self.draws = 0
+    self.failures = 0
+
+  def draw(self, *a, **k):
+    self.draws += 1
+    return True
+
+  def record_failure(self, exc):
+    self.failures += 1
+
+
+def _attach_with_a_live_frame(monkeypatch):
+  frame = c.Frame(bytes(4 * 2 * 3), 4, 2, 1, 0.0, 10)
+  monkeypatch.setattr(c, "CenterStream", lambda *a, **k: StubStream([frame]))
+  monkeypatch.setattr(c, "CenterTexture", RecordingTexture)
+  renderer = type("R", (Renderer,), {})
+  return renderer, c.attach(renderer, 392.0, 1552.0, 480.0)
+
+
+def test_camera_view_modes_hand_the_road_to_the_renderer(monkeypatch):
+  # 대감님 12-13 "일반카메라 안 뜬다": 2=일반, 3=광각, 4=속도 자동 에서는 3D 앱 영상이
+  # 도로를 차지하면 안 되고, 원래 렌더러가 카메라(없으면 3D 도로)를 그린다.
+  renderer, tex = _attach_with_a_live_frame(monkeypatch)
+  inst = renderer()
+  for mode in (2, 3, 4):
+    inst._k9l_draw_road(types.SimpleNamespace(camera_view_mode=mode))
+  assert inst.roads == 3
+  assert tex.draws == 0
+
+
+def test_every_other_view_keeps_the_3d_picture(monkeypatch):
+  renderer, tex = _attach_with_a_live_frame(monkeypatch)
+  inst = renderer()
+  for state in (types.SimpleNamespace(camera_view_mode=0), types.SimpleNamespace(camera_view_mode=1),
+                types.SimpleNamespace(camera_view_mode=9), types.SimpleNamespace(), None):
+    inst._k9l_draw_road(state)
+  assert tex.draws == 5
+  assert inst.roads == 0
+
+
+def test_a_camera_view_that_raises_falls_back_to_the_3d_picture(monkeypatch):
+  class Boom(Renderer):
+    def _k9l_draw_road(self, state):
+      raise RuntimeError("renderer broke")
+
+  frame = c.Frame(bytes(4 * 2 * 3), 4, 2, 1, 0.0, 10)
+  monkeypatch.setattr(c, "CenterStream", lambda *a, **k: StubStream([frame]))
+  monkeypatch.setattr(c, "CenterTexture", RecordingTexture)
+  renderer = type("B", (Boom,), {})
+  tex = c.attach(renderer, 392.0, 1552.0, 480.0)
+  inst = renderer()
+  inst._k9l_draw_road(types.SimpleNamespace(camera_view_mode=2))
+  assert tex.draws == 1        # 카메라 경로가 터지면 3D 영상으로 화면을 지킨다
 
 
 def test_attach_is_idempotent(monkeypatch):
