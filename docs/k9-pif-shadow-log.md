@@ -105,7 +105,7 @@ P·I·F 학습을 실차에 붙이기 전에 **로그만으로 판단 근거를 
 | `kiPlateaus` / `kpWindows` @55/@56 | 회귀 점 수 / 닫힌 10초 창 수 |
 | `yawRate` @57 | `carState.yawRate` 원값 |
 | `envelopeAlpha` @58 | 1.0 (2단계까지) |
-| `eventsDropped` @59 | 5초 큐(8칸)가 담지 못해 기록하지 못한 이벤트 창 수 |
+| `eventsDropped` @59 | 5초 큐(8칸)가 담지 못해 기록하지 못한 이벤트 창 수. 모드 0은 `lateralLearn` 자체를 쓰지 않으므로 이 값도 보이지 않는다(이벤트 창은 `lateralEvent`로 계속 남는다). 감사기는 이 값을 실행별로 합산한다 |
 
 ## `lateralEvent` — 오류 이벤트의 직전 창
 
