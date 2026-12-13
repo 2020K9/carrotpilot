@@ -7,8 +7,10 @@
 //! params read is a filesystem round trip, and a limit that moves once a second
 //! is what the setting promises. Turning it on applies at the next read;
 //! turning it off waits until the command already in hand fits the normal
-//! limits, so dropping the limit cannot pull the wheel into a tighter bend than
-//! the car is already steering.
+//! limits, so the limit never drops under a command that is outside it. That
+//! condition avoids a sudden limit cut; how the car itself moves through the
+//! moment (speed, roll, the control loop behind the command) is not something it
+//! verifies, and the raised mode is not vehicle-validated.
 //!
 //! A key that is not in `openpilot/common/params_keys.h` is `Error::UnknownKey`
 //! from `params`, and an unreadable value is not a reason to fail a control

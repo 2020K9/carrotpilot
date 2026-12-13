@@ -117,18 +117,18 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **217 parameters**. The driver-monitoring exception and `NNFF` are search only; the remaining entries appear in these menus:
+The current `carrot_settings.json` contains **218 parameters**. The driver-monitoring exception and `NNFF` are search only; the remaining entries appear in these menus:
 
 | Category | Count | Groups |
 |---|---:|---|
-| Driving control | 142 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap, experimental |
+| Driving control | 143 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap, experimental |
 | Vehicle and hardware | 32 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
 | Display | 34 | Information, path, brightness/on-road view, external HUD |
 | System | 9 | Recording/power, network/map, sound, software |
 
 ## Driving control
 
-These 137 settings can affect driving behavior. Change one item at a time.
+These 138 settings can affect driving behavior. Change one item at a time.
 
 <a id="start-auto"></a>
 ### Startup and auto — 9 settings; Tesla — 6 settings
@@ -303,7 +303,7 @@ For Hyundai/Kia CANFD openpilot longitudinal control, aReqRaw and aReqValue beco
 |---|---|---|
 | Experimental | `K9LatLimitUp` | Steering limit up (off by default): raises the curvature limits to the carrot-dev values |
 
-`K9LatLimitUp` (steering limit up) defaults to `0` (off). At `0` nothing changes (lateral accel 4.5/3.0 m/s², lateral jerk 5.0 m/s³, curvature ±0.2); at `1` the final curvature clamp uses the carrot-dev values: lateral jerk 7.0 m/s³, lateral accel easing from 6.5 m/s² at or below 80 km/h to 4.5 m/s² from 120 km/h, and a maximum curvature of ±0.4. It steers further into sharp bends and, if a road impact kicks the car, the wheel moves further too. A change applies within 1 s while driving; turning it off waits until the current steering command is inside the normal limits, so the limit cannot drop under the wheel and jerk it. Car torque limits, steering limits and panda safety limits are unchanged, and at the default `0` behavior is exactly what it was before the key was read. Not vehicle-validated.
+`K9LatLimitUp` (steering limit up) defaults to `0` (off). At `0` nothing changes (lateral accel 4.5/3.0 m/s², lateral jerk 5.0 m/s³, curvature ±0.2); at `1` the final curvature clamp uses the carrot-dev values: lateral jerk 7.0 m/s³, lateral accel easing from 6.5 m/s² at or below 80 km/h to 4.5 m/s² from 120 km/h, and a maximum curvature of ±0.4. It steers further into sharp bends and, if a road impact kicks the car, the wheel moves further too. A change applies within 1 s while driving; turning it off waits until the current steering command is inside the normal limits, so the limit never drops under a command that is outside it (a condition that avoids a sudden limit cut, not a guarantee about how the car moves; speed, roll and the control loop behind it still decide that, and it is not vehicle-validated). Car torque limits, steering limits and panda safety limits are unchanged, and at the default `0` behavior is exactly what it was before the key was read.
 
 ## Vehicle and hardware
 

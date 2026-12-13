@@ -109,7 +109,9 @@ pub const K9_UP_MAX_LATERAL_ACCEL_NO_ROLL_LOW_SPEED: f64 = 6.5;
 /// 4.5 m/s² from 120 km/h, ±0.4 1/m), 0 keeps the values above. With 0 the
 /// result is exactly what it was before the switch existed.
 ///
-/// Returns the clipped curvature and whether any limit moved it.
+/// Returns the clipped curvature and whether the lateral acceleration or
+/// absolute curvature limit moved it. The per-frame jerk rate is applied
+/// first and is not reported, as before.
 pub fn clip_curvature(
     speed: f64,
     previous: f64,
@@ -193,6 +195,60 @@ mod tests {
         let (up, limited) = clip_curvature(1., 0.3, 0.3, 0., true).unwrap();
         assert!((up - 0.3).abs() < 1e-12);
         assert!(!limited);
+    }
+
+    #[test]
+    fn boundaries_look_up_roll_and_symmetry() {
+        // A held request above the acceleration limit is clipped to the limit
+        // itself, so each speed shows its exact allowance.
+        let accel = |speed: f64, up: bool| {
+            let allowed = if up {
+                match speed {
+                    s if s <= 80. / 3.6 => 6.5,
+                    s if s >= 120. / 3.6 => 4.5,
+                    s => 6.5 - 2. * (s - 80. / 3.6) / (120. / 3.6 - 80. / 3.6),
+                }
+            } else {
+                match speed {
+                    s if s <= 80. / 3.6 => 4.5,
+                    s if s >= 120. / 3.6 => 3.,
+                    s => 4.5 - 1.5 * (s - 80. / 3.6) / (120. / 3.6 - 80. / 3.6),
+                }
+            };
+            (allowed / speed.powi(2), allowed)
+        };
+        // 80 km/h, 100 km/h and 120 km/h boundaries: the interpolation runs
+        // from the low-speed allowance to the high-speed one, both modes.
+        for (speed, up_kmh) in [
+            (80. / 3.6, 6.5),
+            (100. / 3.6, 5.5),
+            (120. / 3.6, 4.5),
+            (150. / 3.6, 4.5),
+        ] {
+            let (bound, allowed) = accel(speed, true);
+            assert!((allowed - up_kmh).abs() < 1e-12, "{speed} {allowed}");
+            let (value, _) = clip_curvature(speed, 0.02, 0.02, 0., true).unwrap();
+            assert!((value - bound).abs() < 1e-12, "{speed} {value} {bound}");
+        }
+        for (speed, normal_kmh) in [(80. / 3.6, 4.5), (100. / 3.6, 3.75), (120. / 3.6, 3.)] {
+            let (bound, allowed) = accel(speed, false);
+            assert!((allowed - normal_kmh).abs() < 1e-12, "{speed} {allowed}");
+            let (value, _) = clip_curvature(speed, 0.02, 0.02, 0., false).unwrap();
+            assert!((value - bound).abs() < 1e-12, "{speed} {value} {bound}");
+        }
+        // Negative curvature is limited the same way.
+        let (value, _) = clip_curvature(20., -0.015, -0.015, 0., false).unwrap();
+        assert!((value + 0.01125).abs() < 1e-12);
+        let (value, _) = clip_curvature(20., -0.015, -0.015, 0., true).unwrap();
+        assert!((value + 0.015).abs() < 1e-12);
+        // Roll shifts both acceleration bounds by g*roll.
+        let (value, _) = clip_curvature(20., 0.02, 0.02, 0.05, false).unwrap();
+        assert!((value - (4.5 + 0.05 * 9.81) / 400.).abs() < 1e-12);
+        let (value, _) = clip_curvature(20., -0.02, -0.02, 0.05, false).unwrap();
+        assert!((value - (-4.5 + 0.05 * 9.81) / 400.).abs() < 1e-12);
+        // Below 1 m/s the calculation still uses 1 m/s (the jerk step shows it).
+        let (value, _) = clip_curvature(0.5, 0., 0.5, 0., true).unwrap();
+        assert!((value - 7. / 1. * 0.01).abs() < 1e-12);
     }
 
     #[test]
