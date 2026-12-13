@@ -162,13 +162,20 @@ pub fn publish(
             tuning.set_nnff(applied.nnff);
             tuning.set_nnff_lite(applied.nnff_lite);
             tuning.set_torque_source(applied.source);
-            // Presence marker: a log recorded before this field decodes as 0.
-            tuning.set_applied_version(1);
+            // Presence marker: a log recorded before this field decodes as 0,
+            // and 2 means the PIF shadow group below is written too.
+            tuning.set_applied_version(2);
         }
         cs.set_lateral_off_reason(off(command.gate.reason));
         cs.set_lateral_flags(command.gate.flags);
         cs.set_lateral_angle_error_deg(command.gate.angle_error_deg);
         cs.set_lateral_curvature_error(command.gate.curvature_error);
+        if let Some(learn) = &command.learn {
+            learn_log(learn, cs.reborrow().init_lateral_learn());
+        }
+        if let Some(event) = &command.event {
+            event_log(event, cs.reborrow().init_lateral_event());
+        }
     }
     car.get_root::<event::Builder<'_>>()?
         .set_log_mono_time(clock());
@@ -181,6 +188,121 @@ fn write_monitoring_decel(input: &Inputs, mut state: controls_state::Builder<'_>
     state.set_force_decel(
         (!input.monitoring_disabled && input.distracted) || input.selfdrive.soft_disabling,
     );
+}
+
+/// `ControlsState.lateralLearn`: the shadow learner's frame. Mirrors
+/// `pif/log.rs` field by field (see docs/k9-pif-shadow-log.md).
+fn learn_log(
+    learn: &crate::pif::log::LearnLog,
+    mut out: controls_state::lateral_learn::Builder<'_>,
+) {
+    out.set_mode(learn.mode);
+    out.set_mode_epoch(learn.epoch);
+    out.set_hold_reason(learn.hold);
+    out.set_kp_applied(learn.kp);
+    out.set_ki_applied(learn.ki);
+    out.set_kf_applied(learn.kf);
+    out.set_kp_target(learn.kp_target);
+    out.set_ki_target(learn.ki_target);
+    out.set_kf_l(learn.kf_l);
+    out.set_kf_m(learn.kf_m);
+    out.set_kf_h(learn.kf_h);
+    out.set_g_hat_l(learn.g_l);
+    out.set_g_hat_m(learn.g_m);
+    out.set_g_hat_h(learn.g_h);
+    out.set_n_eff_l(learn.n_l);
+    out.set_n_eff_m(learn.n_m);
+    out.set_n_eff_h(learn.n_h);
+    out.set_conf_f(learn.confidence);
+    out.set_factor_ref(learn.factor);
+    out.set_hunt_score(learn.hunt);
+    out.set_under_track(learn.under);
+    out.set_kp_cap(learn.kp_cap);
+    out.set_bias_e(learn.bias);
+    out.set_carry_over(learn.carry);
+    out.set_ki_cap(learn.ki_cap);
+    out.set_kf_conflict(learn.kf_conflict);
+    out.set_kf_at_bound(learn.kf_at_bound);
+    out.set_i_high(learn.i_high);
+    out.set_authority_short(learn.authority_short);
+    out.set_sat_frac_l(learn.sat_l);
+    out.set_sat_frac_m(learn.sat_m);
+    out.set_sat_frac_h(learn.sat_h);
+    out.set_class_a(learn.class_a);
+    out.set_class_b(learn.class_b);
+    out.set_class_c(learn.class_c);
+    out.set_validation_stage(learn.stage);
+    out.set_validation_mask(learn.mask);
+    out.set_cache_accepted(learn.cache_accepted);
+    out.set_cache_reject_reason(learn.cache_reject);
+    out.set_dropped_learning_frames(learn.dropped);
+    out.set_version(crate::pif::log::VERSION);
+    out.set_a_yaw(learn.a_yaw);
+    out.set_a_des(learn.a_des);
+    out.set_yaw_sign(learn.yaw_sign);
+    out.set_yaw_agree(learn.yaw_agree);
+    out.set_error(learn.error);
+    out.set_error_lp(learn.error_lp);
+    out.set_u_req(learn.u_req);
+    out.set_u_can(learn.u_can);
+    out.set_p_term(learn.p);
+    out.set_i_term(learn.i);
+    out.set_f_term(learn.f);
+    out.set_can_raw(learn.can_raw);
+    out.set_episodes(learn.episodes);
+    out.set_uncertain(learn.uncertain);
+    out.set_ki_plateaus(learn.plateaus);
+    out.set_kp_windows(learn.windows);
+    out.set_yaw_rate(learn.yaw_rate);
+    out.set_envelope_alpha(learn.alpha);
+}
+
+/// `ControlsState.lateralEvent`: the sticky pre-event window (mirrors
+/// `pif/log.rs`).
+fn event_log(
+    event: &crate::pif::log::EventLog,
+    mut out: controls_state::lateral_event::Builder<'_>,
+) {
+    out.set_version(crate::pif::log::VERSION);
+    out.set_event_id(event.id);
+    out.set_trigger_mask(event.triggers);
+    out.set_peak_window_ms(event.window_ms);
+    out.set_peak_torque_req(event.u_req);
+    out.set_peak_torque_can(event.u_can);
+    out.set_peak_can_rate(event.can_rate);
+    out.set_peak_steer_angle(event.angle);
+    out.set_peak_steer_rate(event.rate);
+    out.set_peak_accel(event.accel);
+    out.set_peak_curvature(event.curvature);
+    out.set_peak_driver_torque(event.driver_torque);
+    out.set_peak_speed(event.speed);
+    out.set_t_before(event.t_before);
+    out.set_stress_score(event.stress);
+    out.set_stress_ref(f32::NAN);
+    out.set_envelope_alpha(1.);
+    // Stage 2 (envelope caps) does not exist yet: NaN, not a fake zero.
+    out.set_cap_kp(f32::NAN);
+    out.set_cap_ki(f32::NAN);
+    out.set_cap_kf_l(f32::NAN);
+    out.set_cap_kf_m(f32::NAN);
+    out.set_cap_kf_h(f32::NAN);
+    out.set_fallback(false);
+    out.set_fallback_reason(0);
+    out.set_a_yaw_max(event.a_yaw_max);
+    out.set_a_yaw_min(event.a_yaw_min);
+    out.set_error_max(event.error_max);
+    out.set_error_min(event.error_min);
+    out.set_u_req_max(event.u_req_max);
+    out.set_u_req_min(event.u_req_min);
+    out.set_t_torque_req(event.t_u_req);
+    out.set_t_torque_can(event.t_u_can);
+    out.set_t_steer_rate(event.t_rate);
+    out.set_t_accel(event.t_accel);
+    out.set_t_driver_torque(event.t_driver);
+    out.set_t_error(event.t_error);
+    out.set_t_a_yaw(event.t_a_yaw);
+    out.set_hold_reason(event.hold);
+    out.set_sat_frac(event.sat_fraction);
 }
 
 fn lateral(

@@ -5,6 +5,12 @@ pub struct CarState {
     pub steer_angle: f64,
     pub steer_rate: f64,
     pub steer_torque: f64,
+    /// `steeringTorqueEps` (MDPS12 output torque, non-standard unit): logged
+    /// only, never used as a physical torque.
+    pub steer_torque_eps: f64,
+    /// `yawRate` (ESP12.YAW_RATE): the independent lateral acceleration the
+    /// PIF shadow learner uses (`v * yawRate`).
+    pub yaw_rate: f64,
     pub steering_pressed: bool,
     /// Either indicator lamp.
     pub blinker: bool,
@@ -17,6 +23,9 @@ pub struct CarState {
     pub lat_enabled: bool,
     pub fault_temporary: bool,
     pub fault_permanent: bool,
+    pub sensors_invalid: bool,
+    pub invalid_lkas: bool,
+    pub low_speed_alert: bool,
     pub standstill: bool,
     pub brake: bool,
     pub gas: bool,
@@ -150,6 +159,9 @@ pub struct Inputs {
     pub radar: Radar,
     pub carrot: Carrot,
     pub output_torque: f64,
+    /// `carOutput.actuatorsOutput.torqueOutputCan`: the value actually sent over
+    /// CAN (after the card's limit), for the shadow learner's authority check.
+    pub output_can: f64,
     pub output_angle: f64,
     pub output_curvature: f64,
     pub delay: f64,

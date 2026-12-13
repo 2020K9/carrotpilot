@@ -14,6 +14,7 @@ mod lateral_torque;
 pub mod longitudinal;
 pub mod parameters;
 pub mod physical_hold;
+pub mod pif;
 pub mod pocket_hold;
 pub mod publication;
 mod readiness;

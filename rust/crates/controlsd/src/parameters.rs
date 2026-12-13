@@ -3,6 +3,10 @@ use openpilot_params::Params;
 
 pub trait Parameters {
     fn integer(&mut self, key: &'static str) -> Result<i32, Error>;
+    /// A stored value, or `default` when the key has never been written. A key
+    /// that exists but is not a number also reads as `default`, like `integer`
+    /// reads it as 0: one corrupt setting must not fail a control frame.
+    fn integer_or(&mut self, key: &'static str, default: i32) -> Result<i32, Error>;
     fn float(&mut self, key: &'static str) -> Result<f64, Error>;
     fn boolean(&mut self, key: &'static str) -> Result<bool, Error>;
     fn string(&mut self, key: &'static str) -> Result<Option<String>, Error>;
@@ -22,6 +26,13 @@ impl Parameters for Params {
     // a single corrupt setting must not fail every control frame.
     fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
         Ok(openpilot_beepd::integer(&raw(self, key)?).unwrap_or(0))
+    }
+    fn integer_or(&mut self, key: &'static str, default: i32) -> Result<i32, Error> {
+        let bytes = raw(self, key)?;
+        if bytes.is_empty() {
+            return Ok(default);
+        }
+        Ok(openpilot_beepd::integer(&bytes).unwrap_or(default))
     }
     fn float(&mut self, key: &'static str) -> Result<f64, Error> {
         Ok(openpilot_calibrationd::parameters::parse_float(&raw(self, key)?).unwrap_or(0.))

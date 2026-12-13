@@ -29,9 +29,11 @@ controlsd 가 매 프레임 **실제로 돌린** 횡제어 값과, 횡제어가 
 
 ### `appliedVersion` — 존재 표시
 
-`LateralTuning.appliedVersion @21` 이 `1` 이면 controlsd 가 이 그룹을 쓴 로그다.
+`LateralTuning.appliedVersion @21` 이 `1` 이상이면 controlsd 가 이 그룹을 쓴 로그다.
+`2` 는 여기에 더해 아래 `lateralLearn @74` · `lateralEvent @75` (P·I·F 그림자 학습,
+[`k9-pif-shadow-log.md`](k9-pif-shadow-log.md)) 도 같은 프레임에 기록됐다는 뜻이다.
 이 필드가 생기기 전에 기록된 로그를 새 스키마로 읽으면 **예외 없이 전부 0**(`custom 0`, `laf 0.000`, `lateralOffReason=active`)으로 복호화된다.
-그래서 감사는 `appliedVersion >= 1` 일 때만 적용값·해제 사유를 읽고, 아니면 `not collected` 로 적는다.
+그래서 감사는 `appliedVersion >= 1` 일 때만 적용값·해제 사유를, `>= 2` 일 때만 그림자 학습 그룹을 읽고, 아니면 `not collected` 로 적는다.
 
 ## `LateralTuning` (실제 적용값)
 
@@ -121,3 +123,6 @@ enum 코드·비트 번호는 wire 계약이다. 한쪽을 고치면 **함께** 
 1. `rust/crates/controlsd/src/applied.rs`
 2. `device-automation/payloads/comma-k9-tuning-audit-20261212-02.py` 의 `LATERAL_OFF` / `LATERAL_FLAG` 두 벌(맨 위 상수 + ANALYZE 문자열 안)
 3. 이 문서
+
+P·I·F 그림자 학습 그룹(`lateralLearn` / `lateralEvent`)은 [`k9-pif-shadow-log.md`](k9-pif-shadow-log.md) 가 따른다:
+`log.capnp` · `controlsd/src/pif/log.rs` · `publication.rs` · 감사 스크립트 · 그 문서.

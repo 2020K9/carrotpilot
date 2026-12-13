@@ -892,6 +892,16 @@ struct ControlsState @0x97ff69c53601abf1 {
   lateralAngleErrorDeg @72 :Float32; # desired - measured steering angle
   lateralCurvatureError @73 :Float32; # desired - measured curvature (1/m)
 
+  # *********** Fork (K9 PIF shadow learning, stage 1) ***********
+  # What the lateral learner would ask of the P/I/F gains, computed beside the
+  # controller and never applied to it (docs/k9-pif-shadow-log.md). Written
+  # only while LateralPifMode >= 1; LateralTuning.appliedVersion = 2 marks the
+  # group's presence, because a log that predates it decodes as zeros.
+  lateralLearn @74 :LateralLearn;
+  # Sticky 5 s snapshot of the 1 s / 3 s windows before a steering fault, CAN
+  # drop, or sustained saturation (see the struct).
+  lateralEvent @75 :LateralEvent;
+
   lateralControlState :union {
     pidState @53 :LateralPIDState;
     angleState @58 :LateralAngleState;
@@ -981,6 +991,120 @@ struct ControlsState @0x97ff69c53601abf1 {
     # existed decodes with every value 0, so the audit must not read that as
     # "custom 0, laf 0.000": only version >= 1 means the values are real.
     appliedVersion @21 :Int32;
+  }
+
+  # Stage 1 (shadow) lateral learner. Nothing below is applied to the
+  # controller: mode 1 means the values were computed and logged only. Field
+  # numbers up to @39 follow the design in handoff-tmp/k9-pif-adaptive-
+  # learning-spec.md; @40+ are the stage-1 diagnostics this fork writes.
+  struct LateralLearn {
+    mode @0 :Int32;             # LateralPifMode: 0 off, 1 shadow (2/3 not implemented)
+    modeEpoch @1 :UInt32;       # increments on every mode change
+    holdReason @2 :UInt16;      # every gate bit that held learning off this frame
+    kpApplied @3 :Float32;      # mode 1: the shadow Kp the learner holds (NOT applied)
+    kiApplied @4 :Float32;
+    kfApplied @5 :Float32;      # band-interpolated value at this speed
+    kpTarget @6 :Float32;
+    kiTarget @7 :Float32;
+    kfL @8 :Float32;
+    kfM @9 :Float32;
+    kfH @10 :Float32;
+    gHatL @11 :Float32;         # closed-loop tool-variable gain per band
+    gHatM @12 :Float32;
+    gHatH @13 :Float32;
+    nEffL @14 :Float32;         # valid evidence per band (s)
+    nEffM @15 :Float32;
+    nEffH @16 :Float32;
+    confF @17 :Float32;         # evidence weight of the current band, 0..1
+    factorRef @18 :Float32;     # latAccelFactor the Kf estimate is referenced to
+    huntScore @19 :Float32;
+    underTrack @20 :Float32;
+    kpCap @21 :Float32;         # 0.75 * Kp_crit for this frame's speed band
+    biasE @22 :Float32;         # plateau regression intercept (Ki share)
+    carryOver @23 :Float32;
+    kiCap @24 :Float32;         # min(KI_MAX, 0.35 * Kp)
+    kfConflict @25 :Bool;       # plateau slope and IV disagree
+    kfAtBound @26 :Bool;
+    iHigh @27 :Bool;
+    authorityShort @28 :Bool;   # the card/limits were cutting the request
+    satFracL @29 :Float32;
+    satFracM @30 :Float32;
+    satFracH @31 :Float32;
+    classA @32 :UInt32;         # driver episodes this drive: gain short (A_under)
+    classB @33 :UInt32;         # counter-steering (B_over/B_hunt)
+    classC @34 :UInt32;         # authority limit (A_sat)
+    validationStage @35 :Int32;
+    validationMask @36 :UInt32;
+    cacheAccepted @37 :Bool;
+    cacheRejectReason @38 :UInt16;
+    droppedLearningFrames @39 :UInt32;
+
+    # ---- stage-1 diagnostics (@40+) ----
+    version @40 :Int32;         # 1 for this field set; 0 reads as "this log predates it"
+    aYaw @41 :Float32;          # v * yawRate, the independent lateral acceleration
+    aDes @42 :Float32;          # desired curvature * v^2
+    yawSign @43 :Float32;       # +1/-1 hypothesis applied to aYaw (0 = not settled)
+    yawAgree @44 :Float32;      # -1..1 agreement of aYaw with the angle-model accel
+    error @45 :Float32;         # the controller error this frame
+    errorLp @46 :Float32;       # 0.2 Hz low pass of it
+    uReq @47 :Float32;          # torque request handed to the card
+    uCan @48 :Float32;          # torque the card actually sent (previous frame)
+    pTerm @49 :Float32;
+    iTerm @50 :Float32;
+    fTerm @51 :Float32;
+    canRaw @52 :Float32;        # carOutput torqueOutputCan
+    episodes @53 :UInt32;       # driver episodes detected this drive
+    uncertain @54 :UInt32;      # episodes that could not be classified
+    kiPlateaus @55 :UInt32;     # plateau points in the Ki regression
+    kpWindows @56 :UInt32;      # closed 10 s hunt/tracking windows
+    yawRate @57 :Float32;       # carState.yawRate as decoded
+    envelopeAlpha @58 :Float32; # 1.0 until stage 2 (kept for the audit shape)
+  }
+
+  # Sticky snapshot of the windows before a steering error event. Each peak
+  # keeps its own time relative to the trigger; they do not coincide.
+  struct LateralEvent {
+    version @0 :Int32;
+    eventId @1 :UInt32;
+    triggerMask @2 :UInt32;     # see pif::events::TRIGGER_*
+    peakWindowMs @3 :UInt32;
+    peakTorqueReq @4 :Float32;
+    peakTorqueCan @5 :Float32;
+    peakCanRate @6 :Float32;
+    peakSteerAngle @7 :Float32;
+    peakSteerRate @8 :Float32;
+    peakAccel @9 :Float32;
+    peakCurvature @10 :Float32;
+    peakDriverTorque @11 :Float32;
+    peakSpeed @12 :Float32;
+    tBefore @13 :Float32;       # time of the 3 s window's strongest peak (= peakSteerRate)
+    stressScore @14 :Float32;
+    stressRef @15 :Float32;     # NaN until stage 2
+    envelopeAlpha @16 :Float32;
+    capKp @17 :Float32;         # NaN until stage 2
+    capKi @18 :Float32;
+    capKfL @19 :Float32;
+    capKfM @20 :Float32;
+    capKfH @21 :Float32;
+    fallback @22 :Bool;
+    fallbackReason @23 :UInt16;
+
+    # ---- stage-1 diagnostics (@24+) ----
+    aYawMax @24 :Float32;
+    aYawMin @25 :Float32;
+    errorMax @26 :Float32;
+    errorMin @27 :Float32;
+    uReqMax @28 :Float32;
+    uReqMin @29 :Float32;
+    tTorqueReq @30 :Float32;
+    tTorqueCan @31 :Float32;
+    tSteerRate @32 :Float32;
+    tAccel @33 :Float32;
+    tDriverTorque @34 :Float32;
+    tError @35 :Float32;
+    tAYaw @36 :Float32;
+    holdReason @37 :UInt16;
+    satFrac @38 :Float32;
   }
 
   # First check that held lateral control off, in controlsd's own order.

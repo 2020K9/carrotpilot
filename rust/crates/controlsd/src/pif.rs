@@ -1,0 +1,1081 @@
+//! Stage 1 of the K9 P/I/F online-learning design (`handoff-tmp/k9-pif-
+//! adaptive-learning-spec.md`): a shadow learner.
+//!
+//! What it does: every frame it watches the lateral loop and computes what the
+//! P/I/F gains *would* be asked to be, why, and with what evidence, and writes
+//! that into `ControlsState.lateralLearn`. On a steering fault, CAN drop or
+//! sustained saturation it keeps a 1 s / 3 s snapshot of the frames before the
+//! event in `ControlsState.lateralEvent`.
+//!
+//! What it never does: it has no write path to `Pid`, `Torque` or anything the
+//! card sees. `Sample` is plain data copied out of the controller, the learner
+//! owns every value it changes, and `Command` only carries the log snapshots.
+//! A drive's torque is therefore identical to the same code without this
+//! module (mode 1 = shadow; modes 2/3 do not exist yet and are clamped to 1).
+//!
+//! It also cannot fail the frame: no unwrap, no panicking indexing, every input
+//! is finite-checked before use, and `update` returns an error only for a
+//! params read, the same class of error the controller already returns.
+
+pub mod driver;
+pub mod estimate;
+pub mod filter;
+pub mod log;
+pub mod metrics;
+pub mod ring;
+
+use crate::{parameters::Parameters, Error};
+use estimate::{kf_at, Iv, KfBand, KF_MAX, KF_MIN};
+use filter::{LowPass, DT};
+use log::{EventLog, LearnLog};
+use metrics::Metrics;
+use ring::{Ring, RING};
+
+/// `LateralPifMode`: 0 off, 1 shadow. 2/3 are reserved by the design and are
+/// clamped to shadow here, so a stray value can never do more than log.
+pub const MODE_OFF: i32 = 0;
+pub const MODE_SHADOW: i32 = 1;
+pub const MODE_MAX: i32 = 1;
+
+/// `torqued`'s learning floor (10 km/h) and the bottom of band L.
+pub const V_MIN: f64 = 10. / 3.6;
+/// Kp/Ki are judged at 30 km/h and above (`step.freeze` keeps its own 18 km/h).
+pub const EVAL_MIN_SPEED: f64 = 8.33;
+/// Band edges: L [V_MIN, 8.33), M [8.33, 15), H [15, inf).
+pub const BAND_L_MAX: f64 = 8.33;
+pub const BAND_M_MAX: f64 = 15.;
+/// Sanity ceiling: no K9 lateral learning above 144 km/h.
+pub const V_MAX: f64 = 40.;
+
+pub const KP_MIN: f64 = 0.80;
+pub const KP_MAX: f64 = 1.50;
+pub const KP_STEP_UP: f64 = 0.01;
+/// Fraction of `Kp_crit` the learner allows itself.
+pub const KP_CEIL_COEF: f64 = 0.75;
+/// EPS first-order lag assumed until a step-steer log measures it (spec ⚠️).
+pub const KP_TAU_S: f64 = 0.25;
+pub const KI_MIN: f64 = 0.10;
+pub const KI_MAX: f64 = 0.40;
+/// Driver-episode gain budget: log increments per 10 minutes.
+pub const UP_BUDGET: f64 = 0.05;
+pub const DOWN_BUDGET: f64 = 0.08;
+/// A trigger freezes learning at least this long (then 30/60/180 by stress).
+pub const FREEZE_S: f64 = 5.;
+
+/// `LateralLearn.holdReason` bits: every gate that held the learner off this
+/// frame, so an audit can tell "no data" from "quiet road".
+pub mod hold {
+    pub const ACTIVE: u16 = 1 << 0;
+    pub const CUSTOM: u16 = 1 << 1;
+    pub const SPEED: u16 = 1 << 2;
+    pub const FAULT: u16 = 1 << 3;
+    pub const SENSORS: u16 = 1 << 4;
+    pub const MODEL: u16 = 1 << 5;
+    pub const PRESSED: u16 = 1 << 6;
+    pub const SATURATED: u16 = 1 << 7;
+    pub const NNFF: u16 = 1 << 8;
+    pub const RATE: u16 = 1 << 9;
+    pub const FROZEN: u16 = 1 << 10;
+    pub const VALUE: u16 = 1 << 11;
+    pub const YAW: u16 = 1 << 12;
+}
+
+/// `LateralEvent.triggerMask` bits.
+pub mod trigger {
+    pub const FAULT_TEMPORARY: u32 = 1 << 0;
+    pub const FAULT_PERMANENT: u32 = 1 << 1;
+    pub const CAN_INVALID: u32 = 1 << 2;
+    pub const CAN_TIMEOUT: u32 = 1 << 3;
+    pub const SATURATED: u32 = 1 << 4;
+    pub const SENSORS_INVALID: u32 = 1 << 5;
+    pub const INVALID_LKAS: u32 = 1 << 6;
+    pub const LOW_SPEED_ALERT: u32 = 1 << 7;
+}
+
+/// Every trigger bit, in the order `trigger_at` debounce slots are indexed.
+const TRIGGERS: [u32; 8] = [
+    trigger::FAULT_TEMPORARY,
+    trigger::FAULT_PERMANENT,
+    trigger::CAN_INVALID,
+    trigger::CAN_TIMEOUT,
+    trigger::SATURATED,
+    trigger::SENSORS_INVALID,
+    trigger::INVALID_LKAS,
+    trigger::LOW_SPEED_ALERT,
+];
+
+/// One frame, copied out of the controller. Nothing here is retained by
+/// reference: the learner cannot reach back into the controller.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sample {
+    pub speed: f64,
+    pub yaw_rate: f64,
+    pub steer_angle: f64,
+    pub steer_rate: f64,
+    pub steer_torque: f64,
+    pub steer_torque_eps: f64,
+    pub blinker: bool,
+    pub pressed: bool,
+    pub active: bool,
+    pub custom: i32,
+    pub model_checks: bool,
+    pub fault_temporary: bool,
+    pub fault_permanent: bool,
+    pub can_valid: bool,
+    pub can_timeout: bool,
+    pub sensors_invalid: bool,
+    pub invalid_lkas: bool,
+    pub low_speed_alert: bool,
+    pub saturated: bool,
+    pub limited: bool,
+    pub curvature_limited: bool,
+    pub safety_limited: bool,
+    pub factor: f64,
+    pub friction: f64,
+    pub gain_p: f64,
+    pub gain_i: f64,
+    pub gain_f: f64,
+    pub delay: f64,
+    pub nnff: bool,
+    pub error: f64,
+    pub p: f64,
+    pub i: f64,
+    pub f: f64,
+    pub u_req: f64,
+    pub u_can: f64,
+    pub can_raw: f64,
+    pub curvature: f64,
+    pub curvature_actual: f64,
+    pub actual_accel: f64,
+    pub steer_ratio: f64,
+    pub lateral_flags: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PifLog {
+    pub learn: Option<LearnLog>,
+    pub event: Option<EventLog>,
+}
+
+/// Band index for a speed: 0 = L, 1 = M, 2 = H.
+pub fn band(speed: f64) -> usize {
+    if speed < BAND_L_MAX {
+        0
+    } else if speed < BAND_M_MAX {
+        1
+    } else {
+        2
+    }
+}
+
+/// `Kp_crit = sqrt(1 + (w*tau)^2) / G` with `w*d + atan(w*tau) = PI`.
+/// `None` when the inputs cannot define a limit.
+pub fn kp_critical(delay: f64, tau: f64, gain: f64) -> Option<f64> {
+    if !(delay.is_finite() && tau.is_finite() && gain.is_finite()) || delay <= 0. || gain <= 0. {
+        return None;
+    }
+    let phi = |w: f64| w * delay + (w * tau).atan() - std::f64::consts::PI;
+    let (mut low, mut high) = (1e-6, std::f64::consts::PI / delay);
+    if phi(high) < 0. {
+        return None;
+    }
+    for _ in 0..60 {
+        let middle = 0.5 * (low + high);
+        if phi(middle) > 0. {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    let w = 0.5 * (low + high);
+    Some((1. + (w * tau).powi(2)).sqrt() / gain)
+}
+
+/// Log-space gain change, clamped to the user's range.
+fn bump(gain: f64, amount: f64, low: f64, high: f64) -> f64 {
+    if !amount.is_finite() {
+        return gain;
+    }
+    (gain * amount.exp()).clamp(low, high.max(low))
+}
+
+pub struct Pif {
+    frame: u64,
+    mode_read: i32,
+    mode: i32,
+    epoch: u32,
+    ring: Ring,
+    iv: [Iv; 3],
+    kf: [KfBand; 3],
+    kp: f64,
+    ki: f64,
+    kp_target: f64,
+    ki_target: f64,
+    metrics: Metrics,
+    driver: driver::Driver,
+    hold: u16,
+    trigger_mask: u32,
+    a_des_lp: LowPass,
+    a_des_rate: LowPass,
+    previous_a_des: f64,
+    previous_a_yaw: f64,
+    have_previous: bool,
+    pressed_until: f64,
+    pressed_before: f64,
+    was_pressed: bool,
+    was_custom: bool,
+    freeze_until: f64,
+    saturation_held: f64,
+    saturation_reported: bool,
+    trigger_at: [f64; 8],
+    event_id: u32,
+    sticky: Option<(EventLog, f64)>,
+    yaw_agree: f64,
+    kp_no_up_until: f64,
+    kp_up_streak: u32,
+    ki_up_until: f64,
+    ki_down_until: f64,
+    up_credit: f64,
+    down_credit: f64,
+    credit_epoch: f64,
+    band_frames: [u32; 3],
+    band_saturated: [u32; 3],
+    bias: f64,
+    kf_conflict: bool,
+    i_high: bool,
+    authority_short: bool,
+    class_a: u32,
+    class_b: u32,
+    class_c: u32,
+    episodes: u32,
+    uncertain: u32,
+    dropped: u32,
+    initialized: bool,
+}
+
+impl Default for Pif {
+    fn default() -> Self {
+        Self {
+            frame: 0,
+            mode_read: -1,
+            mode: MODE_SHADOW,
+            epoch: 0,
+            ring: Ring::default(),
+            iv: [Iv::default(), Iv::default(), Iv::default()],
+            kf: [
+                KfBand::new(1., 0.),
+                KfBand::new(1., 0.),
+                KfBand::new(1., 0.),
+            ],
+            kp: 1.,
+            ki: 0.1,
+            kp_target: 1.,
+            ki_target: 0.1,
+            metrics: Metrics::default(),
+            driver: driver::Driver::default(),
+            hold: 0,
+            trigger_mask: 0,
+            a_des_lp: LowPass::new(1.),
+            a_des_rate: LowPass::new(1.),
+            previous_a_des: 0.,
+            previous_a_yaw: 0.,
+            have_previous: false,
+            pressed_until: -1e9,
+            pressed_before: -1e9,
+            was_pressed: false,
+            was_custom: false,
+            freeze_until: -1e9,
+            saturation_held: 0.,
+            saturation_reported: false,
+            trigger_at: [-1e9; 8],
+            event_id: 0,
+            sticky: None,
+            yaw_agree: 0.,
+            kp_no_up_until: -1e9,
+            kp_up_streak: 0,
+            ki_up_until: -1e9,
+            ki_down_until: -1e9,
+            up_credit: 0.,
+            down_credit: 0.,
+            credit_epoch: 0.,
+            band_frames: [0; 3],
+            band_saturated: [0; 3],
+            bias: f64::NAN,
+            kf_conflict: false,
+            i_high: false,
+            authority_short: false,
+            class_a: 0,
+            class_b: 0,
+            class_c: 0,
+            episodes: 0,
+            uncertain: 0,
+            dropped: 0,
+            initialized: false,
+        }
+    }
+}
+
+impl Pif {
+    /// The shadow gains start from what the controller is actually running, so
+    /// a drive is not spent walking back from a default.
+    fn seed(&mut self, sample: &Sample) {
+        if self.initialized {
+            return;
+        }
+        self.initialized = true;
+        if sample.gain_p.is_finite() && sample.gain_p > 0. {
+            self.kp = sample.gain_p.clamp(KP_MIN, KP_MAX);
+        }
+        if sample.gain_i.is_finite() && sample.gain_i > 0. {
+            self.ki = sample.gain_i.clamp(KI_MIN, KI_MAX);
+        }
+        let kf = if sample.gain_f.is_finite() && sample.gain_f > 0. {
+            sample.gain_f.clamp(KF_MIN, KF_MAX)
+        } else {
+            1.
+        };
+        for entry in &mut self.kf {
+            *entry = KfBand::new(kf, sample.factor);
+        }
+        self.kp_target = self.kp;
+        self.ki_target = self.ki;
+    }
+    fn rearm(&mut self) {
+        // A mode change restarts the evidence: a sample that straddles it
+        // belongs to neither configuration.
+        for iv in &mut self.iv {
+            iv.reset();
+        }
+        self.metrics.reset();
+        self.driver.reset();
+        self.kp_up_streak = 0;
+        self.saturation_held = 0.;
+        self.trigger_mask = 0;
+    }
+    /// Every frame. `params` is read only for `LateralPifMode`, on the same
+    /// ten-frame cadence `lateral.rs` uses for its keys.
+    pub fn update(
+        &mut self,
+        sample: &Sample,
+        params: &mut impl Parameters,
+    ) -> Result<PifLog, Error> {
+        self.frame = self.frame.wrapping_add(1);
+        let t = self.frame as f64 * DT;
+        self.seed(sample);
+        if self.mode_read < 0 || self.frame.is_multiple_of(10) {
+            let mode = params
+                .integer_or("LateralPifMode", MODE_SHADOW)?
+                .clamp(0, MODE_MAX);
+            if mode != self.mode_read {
+                if self.mode_read >= 0 {
+                    self.epoch = self.epoch.wrapping_add(1);
+                    self.rearm();
+                }
+                self.mode_read = mode;
+            }
+        }
+        self.mode = self.mode_read.max(0);
+
+        let speed = sample.speed;
+        let a_yaw_raw = speed * sample.yaw_rate;
+        let a_des = sample.curvature * speed * speed;
+        let a_vm = sample.actual_accel;
+
+        // Sign hypothesis: v*yawRate must have the same sign as the angle-model
+        // acceleration (spec ⚠️ #6). A wrong hypothesis shows up here and the
+        // learner flips it; the raw agreement is logged either way.
+        if a_yaw_raw.is_finite()
+            && a_vm.is_finite()
+            && speed > V_MIN
+            && a_yaw_raw.abs() > 0.20
+            && a_vm.abs() > 0.20
+        {
+            let agree = if a_yaw_raw.signum() == a_vm.signum() {
+                1.
+            } else {
+                -1.
+            };
+            self.yaw_agree = (0.9995 * self.yaw_agree + 0.0005 * agree).clamp(-1., 1.);
+        }
+        let yaw_sign = if self.yaw_agree < -0.2 { -1. } else { 1. };
+        let a_yaw = yaw_sign * a_yaw_raw;
+
+        let demand_rate = if self.have_previous {
+            self.a_des_rate.update((a_des - self.previous_a_des) / DT)
+        } else {
+            0.
+        };
+        let accel_rate = if self.have_previous {
+            (a_yaw - self.previous_a_yaw) / DT
+        } else {
+            0.
+        };
+        self.previous_a_des = a_des;
+        self.previous_a_yaw = a_yaw;
+        self.have_previous = true;
+        let slow_demand = self.a_des_lp.update(a_des);
+
+        if sample.pressed {
+            self.pressed_until = t + 1.5;
+            self.pressed_before = t;
+            self.was_pressed = true;
+        }
+
+        // ---- gate (spec §2 G0) ----
+        let mut hold = 0u16;
+        if !sample.active {
+            hold |= hold::ACTIVE;
+        }
+        if sample.custom > 0 {
+            hold |= hold::CUSTOM;
+        }
+        if !(V_MIN..=V_MAX).contains(&speed) {
+            hold |= hold::SPEED;
+        }
+        if sample.fault_temporary
+            || sample.fault_permanent
+            || !sample.can_valid
+            || sample.can_timeout
+        {
+            hold |= hold::FAULT;
+        }
+        if sample.sensors_invalid || sample.invalid_lkas || sample.low_speed_alert {
+            hold |= hold::SENSORS;
+        }
+        if !sample.model_checks {
+            hold |= hold::MODEL;
+        }
+        if sample.nnff {
+            hold |= hold::NNFF;
+        }
+        if sample.saturated || sample.limited || sample.curvature_limited || sample.safety_limited {
+            hold |= hold::SATURATED;
+        }
+        if sample.steer_rate.abs() > 150. || demand_rate.abs() > 1.5 {
+            hold |= hold::RATE;
+        }
+        if t < self.freeze_until {
+            hold |= hold::FROZEN;
+        }
+        if sample.pressed || t - self.pressed_until < 0. {
+            hold |= hold::PRESSED;
+        }
+        if self.driver.sign_uncertain() {
+            hold |= hold::YAW;
+        }
+        if !(speed.is_finite()
+            && a_yaw.is_finite()
+            && a_des.is_finite()
+            && sample.error.is_finite()
+            && sample.u_req.is_finite()
+            && sample.factor.is_finite())
+        {
+            hold |= hold::VALUE;
+        }
+        if self.was_pressed && !sample.pressed && t - self.pressed_before > 1.5 {
+            // A grip just ended: the 3 s before it are not evidence, and the
+            // 10 s metric window that contains it must not decide either.
+            self.was_pressed = false;
+            for iv in &mut self.iv {
+                self.dropped = self.dropped.saturating_add(iv.drop_recent());
+            }
+            self.metrics.reset();
+        }
+        // Switching to the manual table must not let the last seconds of the
+        // learned configuration teach the shadow (spec §10.2: ON drops FIFO).
+        if self.was_custom != (sample.custom > 0) {
+            self.was_custom = sample.custom > 0;
+            for iv in &mut self.iv {
+                self.dropped = self.dropped.saturating_add(iv.drop_recent());
+            }
+            self.metrics.reset();
+        }
+        self.hold = hold;
+
+        // ---- ring + events (recorded in every mode) ----
+        self.ring.push(ring::Frame {
+            u_req: sample.u_req as f32,
+            u_can: sample.u_can as f32,
+            can_raw: sample.can_raw as f32,
+            angle: sample.steer_angle as f32,
+            rate: sample.steer_rate as f32,
+            a_yaw: a_yaw as f32,
+            a_vm: a_vm as f32,
+            curvature: sample.curvature as f32,
+            a_des: a_des as f32,
+            t_col: sample.steer_torque as f32,
+            t_eps: sample.steer_torque_eps as f32,
+            speed: speed as f32,
+            error: sample.error as f32,
+            p: sample.p as f32,
+            i: sample.i as f32,
+            f: sample.f as f32,
+            flags: sample.lateral_flags,
+            pressed: sample.pressed,
+            blinker: sample.blinker,
+            active: sample.active,
+            saturated: sample.saturated,
+        });
+        let triggers = self.rising(sample);
+        if triggers != 0 {
+            self.event(t, triggers);
+        }
+        if sample.saturated {
+            self.saturation_held += DT;
+            if self.saturation_held >= 1.5 && !self.saturation_reported {
+                self.saturation_reported = true;
+                self.event(t, trigger::SATURATED);
+            }
+        } else {
+            self.saturation_held = 0.;
+            self.saturation_reported = false;
+        }
+        let event = self.sticky_event(t);
+
+        if self.mode == MODE_OFF {
+            return Ok(PifLog { learn: None, event });
+        }
+
+        // Delay lines run every frame; only the gate decides what is a sample.
+        let mut delayed = [0.; 3];
+        for (index, iv) in self.iv.iter_mut().enumerate() {
+            delayed[index] = iv.delayed(sample.u_req);
+        }
+        // Quantise the delay to 5 frames (50 ms): rebuilding a delay line per
+        // frame would allocate in the control loop for a value that jitters.
+        let delay_frames = (((sample.delay.max(0.) / DT) / 5.).round() as usize) * 5;
+        for iv in &mut self.iv {
+            iv.set_delay_frames(delay_frames);
+        }
+        let index = band(speed);
+        if hold == 0 {
+            self.band_frames[index] = self.band_frames[index].saturating_add(1);
+            if sample.saturated {
+                self.band_saturated[index] = self.band_saturated[index].saturating_add(1);
+            }
+            self.iv[index].push(a_des, a_yaw, delayed[index]);
+            if speed >= EVAL_MIN_SPEED {
+                self.metrics.push(sample.error, slow_demand, sample.p);
+            }
+        }
+        let lambda = yaw_sign * sample.steer_torque / driver::T_PRESS;
+        if let Some(episode) = self.driver.frame(t, sample.pressed, lambda, accel_rate) {
+            self.episode(t, speed, &episode);
+        }
+
+        // ---- 1 Hz decisions ----
+        if self.frame.is_multiple_of(100) {
+            self.tick(t, sample, speed);
+        }
+        Ok(PifLog {
+            learn: Some(self.snapshot(sample, index, a_yaw, a_des, yaw_sign)),
+            event,
+        })
+    }
+
+    fn rising(&mut self, sample: &Sample) -> u32 {
+        let now = current_mask(sample);
+        let rising = now & !self.trigger_mask;
+        self.trigger_mask = now;
+        rising
+    }
+    fn event(&mut self, t: f64, triggers: u32) {
+        let mut triggers = triggers;
+        for (index, bit) in TRIGGERS.iter().enumerate() {
+            if triggers & bit != 0 && t - self.trigger_at[index] < 2. {
+                triggers &= !bit;
+            }
+        }
+        if triggers == 0 {
+            return;
+        }
+        for (index, bit) in TRIGGERS.iter().enumerate() {
+            if triggers & bit != 0 {
+                self.trigger_at[index] = t;
+            }
+        }
+        let peaks = ring::capture(&self.ring, RING);
+        let stress = [
+            f64::from(peaks.u_req.abs) / 0.90,
+            f64::from(peaks.rate.abs) / 200.,
+            f64::from(peaks.a_yaw.abs) / 3.0,
+        ]
+        .into_iter()
+        .filter(|value| value.is_finite())
+        .fold(0.0_f64, f64::max);
+        // Retroactive exclusion: the 3 s before the event do not teach, and the
+        // next 30/60/180 s (by stress) do not either.
+        for iv in &mut self.iv {
+            self.dropped = self.dropped.saturating_add(iv.drop_recent());
+        }
+        self.metrics.reset();
+        self.saturation_held = 0.;
+        let freeze: f64 = if stress >= 1.0 {
+            180.
+        } else if stress >= 0.6 {
+            60.
+        } else {
+            30.
+        };
+        self.freeze_until = t + freeze.max(FREEZE_S);
+        self.event_id = self.event_id.wrapping_add(1);
+        let event = EventLog {
+            id: self.event_id,
+            triggers,
+            window_ms: (peaks.frames as f64 * DT * 1000.).round() as u32,
+            u_req: peaks.u_req.abs,
+            u_can: peaks.u_can.abs,
+            can_rate: peaks.can_rate.abs,
+            angle: peaks.angle.abs,
+            rate: peaks.rate.abs,
+            accel: peaks.a_vm.abs,
+            curvature: peaks.curvature.abs,
+            driver_torque: peaks.t_col.abs,
+            speed: peaks.speed.max,
+            t_before: peaks.rate.t_abs,
+            stress: stress as f32,
+            a_yaw_max: peaks.a_yaw.max,
+            a_yaw_min: peaks.a_yaw.min,
+            error_max: peaks.error.max,
+            error_min: peaks.error.min,
+            u_req_max: peaks.u_req.max,
+            u_req_min: peaks.u_req.min,
+            t_u_req: peaks.u_req.t_abs,
+            t_u_can: peaks.u_can.t_abs,
+            t_rate: peaks.rate.t_abs,
+            t_accel: peaks.a_vm.t_abs,
+            t_driver: peaks.t_col.t_abs,
+            t_error: peaks.error.t_abs,
+            t_a_yaw: peaks.a_yaw.t_abs,
+            hold: self.hold,
+            sat_fraction: peaks.sat_fraction,
+        };
+        self.sticky = Some((event, t + 5.));
+    }
+    fn sticky_event(&self, t: f64) -> Option<EventLog> {
+        match &self.sticky {
+            Some((event, until)) if t <= *until && event.window_ms > 0 => Some(*event),
+            _ => None,
+        }
+    }
+    fn kf_gain(&self, index: usize) -> f64 {
+        let gain = self.kf.get(index).map(|band| band.g).unwrap_or(f64::NAN);
+        if gain.is_finite() && gain > 0. {
+            gain
+        } else {
+            // No estimate yet: the K9 vehicle model's own gain is ~2.3. It only
+            // shapes the logged cap until the IV has evidence.
+            2.3
+        }
+    }
+    fn tick(&mut self, t: f64, sample: &Sample, speed: f64) {
+        if (t / 600.).floor() != self.credit_epoch {
+            self.credit_epoch = (t / 600.).floor();
+            self.up_credit = 0.;
+            self.down_credit = 0.;
+        }
+        let estimates = [
+            self.iv[0].estimate(),
+            self.iv[1].estimate(),
+            self.iv[2].estimate(),
+        ];
+        for (entry, estimate) in self.kf.iter_mut().zip(estimates) {
+            entry.update(estimate, sample.factor, 1.);
+        }
+        self.i_high = sample.i.abs() > 0.35;
+        self.authority_short = sample.safety_limited || sample.saturated;
+        if speed < EVAL_MIN_SPEED {
+            return;
+        }
+        let critical = kp_critical(sample.delay, KP_TAU_S, self.kf_gain(2));
+        let cap = critical
+            .map(|value| (KP_CEIL_COEF * value).min(KP_MAX))
+            .unwrap_or(KP_MAX);
+        if let Some(report) = self.metrics.window() {
+            if report.hunt > 1.0 {
+                let cut = (0.05 * report.hunt.min(2.0)).min(0.05);
+                let step = cut.min(self.kp * 0.10);
+                self.kp = (self.kp - step).clamp(KP_MIN, KP_MAX);
+                self.kp_no_up_until = t + 60.;
+                self.kp_up_streak = 0;
+            } else if report.under > 0.10
+                && report.hunt < 0.5
+                && t >= self.kp_no_up_until
+                && self.kp < cap
+            {
+                self.kp_up_streak = self.kp_up_streak.saturating_add(1);
+                if self.kp_up_streak >= 3 {
+                    self.kp = (self.kp + KP_STEP_UP).clamp(KP_MIN, cap.min(KP_MAX));
+                    self.kp_up_streak = 0;
+                }
+            } else {
+                self.kp_up_streak = 0;
+            }
+        }
+        if let Some((beta, intercept)) = self.metrics.regression() {
+            self.bias = intercept;
+            self.kf_conflict = beta.abs() > 0.08;
+            let ready = self.metrics.bias_hits(12, 0.04) >= 8
+                && self.metrics.last_report.hunt < 0.5
+                && self.metrics.carry_over().abs() < 0.03
+                && sample.i.abs() < 0.35
+                && t >= self.ki_up_until;
+            if ready {
+                let ki_cap = KI_MAX.min(0.35 * self.kp);
+                self.ki = (self.ki + 0.01).clamp(KI_MIN, ki_cap);
+                self.ki_up_until = t + 120.;
+            }
+        }
+        if self.metrics.carry_over() > 0.08 && t >= self.ki_down_until {
+            self.ki = (self.ki * 0.95).clamp(KI_MIN, KI_MAX);
+            self.ki_down_until = t + 60.;
+        }
+        self.kp_target = self.kp;
+        self.ki_target = self.ki.min(0.35 * self.kp);
+    }
+    fn episode(&mut self, t: f64, speed: f64, episode: &driver::Episode) {
+        self.episodes = self.episodes.saturating_add(1);
+        let hunt = self.metrics.last_report.hunt;
+        let decision = driver::classify(episode, &self.ring, hunt, t);
+        let index = band(speed);
+        match decision.class {
+            driver::Class::Excluded => {}
+            driver::Class::Assist => {
+                self.class_a = self.class_a.saturating_add(1);
+                self.bump_up(0.010 * decision.weight, index);
+            }
+            driver::Class::Saturated => {
+                self.class_c = self.class_c.saturating_add(1);
+                self.authority_short = true;
+            }
+            driver::Class::Counter => {
+                self.class_b = self.class_b.saturating_add(1);
+                self.bump_down(0.025 * decision.weight * decision.phi[0], index, 0);
+                self.bump_down(0.040 * decision.weight * decision.phi[1], index, 1);
+                self.bump_down(0.010 * decision.weight * decision.phi[2], index, 2);
+            }
+            driver::Class::Hunt => {
+                self.class_b = self.class_b.saturating_add(1);
+                self.bump_down(0.040 * decision.weight, index, 0);
+                self.kp_no_up_until = t + 300.;
+            }
+            driver::Class::Uncertain => self.uncertain = self.uncertain.saturating_add(1),
+        }
+    }
+    fn bump_up(&mut self, amount: f64, index: usize) {
+        if !amount.is_finite() || self.up_credit + amount > UP_BUDGET {
+            return;
+        }
+        self.up_credit += amount;
+        self.kp = bump(self.kp, amount, KP_MIN, KP_MAX);
+        if let Some(entry) = self.kf.get_mut(index) {
+            entry.kf = bump(entry.kf, amount, KF_MIN, KF_MAX);
+        }
+    }
+    fn bump_down(&mut self, amount: f64, index: usize, gain: usize) {
+        if !amount.is_finite() || self.down_credit + amount > DOWN_BUDGET {
+            return;
+        }
+        self.down_credit += amount;
+        match gain {
+            0 => self.kp = bump(self.kp, -amount, KP_MIN, KP_MAX),
+            1 => self.ki = bump(self.ki, -amount, KI_MIN, KI_MAX),
+            _ => {
+                if let Some(entry) = self.kf.get_mut(index) {
+                    entry.kf = bump(entry.kf, -amount, KF_MIN, KF_MAX);
+                }
+            }
+        }
+    }
+    fn snapshot(
+        &self,
+        sample: &Sample,
+        index: usize,
+        a_yaw: f64,
+        a_des: f64,
+        yaw_sign: f64,
+    ) -> LearnLog {
+        let kf = kf_at(sample.speed, self.kf[0].kf, self.kf[1].kf, self.kf[2].kf);
+        let estimate = self.kf.get(index).copied().unwrap_or(self.kf[2]);
+        let sat = |i: usize| {
+            let frames = self.band_frames.get(i).copied().unwrap_or(0);
+            if frames == 0 {
+                f32::NAN
+            } else {
+                self.band_saturated.get(i).copied().unwrap_or(0) as f32 / frames as f32
+            }
+        };
+        LearnLog {
+            mode: self.mode,
+            epoch: self.epoch,
+            hold: self.hold,
+            kp: self.kp as f32,
+            ki: self.ki as f32,
+            kf: kf as f32,
+            kp_target: self.kp_target as f32,
+            ki_target: self.ki_target as f32,
+            kf_l: self.kf[0].kf as f32,
+            kf_m: self.kf[1].kf as f32,
+            kf_h: self.kf[2].kf as f32,
+            g_l: self.kf[0].g as f32,
+            g_m: self.kf[1].g as f32,
+            g_h: self.kf[2].g as f32,
+            n_l: self.kf[0].n_eff as f32,
+            n_m: self.kf[1].n_eff as f32,
+            n_h: self.kf[2].n_eff as f32,
+            confidence: estimate.confidence as f32,
+            factor: sample.factor as f32,
+            hunt: self.metrics.last_report.hunt as f32,
+            under: self.metrics.last_report.under as f32,
+            kp_cap: kp_critical(sample.delay, KP_TAU_S, self.kf_gain(2))
+                .map(|value| (KP_CEIL_COEF * value).min(KP_MAX) as f32)
+                .unwrap_or(f32::NAN),
+            bias: self.bias as f32,
+            carry: self.metrics.carry_over() as f32,
+            ki_cap: (KI_MAX.min(0.35 * self.kp)) as f32,
+            kf_conflict: self.kf_conflict,
+            kf_at_bound: self.kf.iter().any(|band| band.at_bound),
+            i_high: self.i_high,
+            authority_short: self.authority_short,
+            sat_l: sat(0),
+            sat_m: sat(1),
+            sat_h: sat(2),
+            class_a: self.class_a,
+            class_b: self.class_b,
+            class_c: self.class_c,
+            stage: 1,
+            mask: 1,
+            cache_accepted: false,
+            cache_reject: 0,
+            dropped: self.dropped,
+            a_yaw: a_yaw as f32,
+            a_des: a_des as f32,
+            yaw_sign: yaw_sign as f32,
+            yaw_agree: self.yaw_agree as f32,
+            error: sample.error as f32,
+            error_lp: self.metrics.slow_error() as f32,
+            u_req: sample.u_req as f32,
+            u_can: sample.u_can as f32,
+            p: sample.p as f32,
+            i: sample.i as f32,
+            f: sample.f as f32,
+            can_raw: sample.can_raw as f32,
+            episodes: self.episodes,
+            uncertain: self.uncertain,
+            plateaus: self.metrics.plateau_points() as u32,
+            windows: self.metrics.windows,
+            yaw_rate: sample.yaw_rate as f32,
+            alpha: 1.,
+        }
+    }
+}
+
+fn current_mask(sample: &Sample) -> u32 {
+    let mut mask = 0;
+    if sample.fault_temporary {
+        mask |= trigger::FAULT_TEMPORARY;
+    }
+    if sample.fault_permanent {
+        mask |= trigger::FAULT_PERMANENT;
+    }
+    if !sample.can_valid {
+        mask |= trigger::CAN_INVALID;
+    }
+    if sample.can_timeout {
+        mask |= trigger::CAN_TIMEOUT;
+    }
+    if sample.sensors_invalid {
+        mask |= trigger::SENSORS_INVALID;
+    }
+    if sample.invalid_lkas {
+        mask |= trigger::INVALID_LKAS;
+    }
+    if sample.low_speed_alert {
+        mask |= trigger::LOW_SPEED_ALERT;
+    }
+    mask
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A params store that answers nothing: the learner must then run in its
+    /// default (shadow) mode.
+    struct EmptyParams;
+    impl Parameters for EmptyParams {
+        fn integer(&mut self, _: &'static str) -> Result<i32, Error> {
+            Ok(0)
+        }
+        fn integer_or(&mut self, _: &'static str, default: i32) -> Result<i32, Error> {
+            Ok(default)
+        }
+        fn float(&mut self, _: &'static str) -> Result<f64, Error> {
+            Ok(0.)
+        }
+        fn boolean(&mut self, _: &'static str) -> Result<bool, Error> {
+            Ok(false)
+        }
+        fn string(&mut self, _: &'static str) -> Result<Option<String>, Error> {
+            Ok(None)
+        }
+        fn put_integer(&mut self, _: &'static str, _: i32) -> Result<(), Error> {
+            Ok(())
+        }
+        fn put_boolean(&mut self, _: &'static str, _: bool) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    fn sample(speed: f64, yaw: f64, curvature: f64, error: f64) -> Sample {
+        Sample {
+            speed,
+            yaw_rate: yaw,
+            curvature,
+            error,
+            actual_accel: -speed * yaw,
+            factor: 2.3,
+            gain_p: 1.0,
+            gain_i: 0.1,
+            gain_f: 1.0,
+            delay: 0.2,
+            active: true,
+            model_checks: true,
+            can_valid: true,
+            ..Sample::default()
+        }
+    }
+
+    #[test]
+    fn kp_critical_matches_the_design_table() {
+        // d = 0.20 s, tau = 0.25 s, G = 2.5 -> 1.06 (spec §4.2)
+        let critical = kp_critical(0.20, 0.25, 2.5).expect("a limit");
+        assert!((critical - 1.06).abs() < 0.03, "Kp_crit = {}", critical);
+        // Longer delay lowers it, a stronger plant lowers it further.
+        assert!(kp_critical(0.30, 0.25, 2.5).unwrap() < critical);
+        assert!(kp_critical(0.20, 0.25, 5.0).unwrap() < critical);
+        assert!(kp_critical(0., 0.25, 2.5).is_none());
+    }
+
+    #[test]
+    fn band_edges_follow_the_spec() {
+        assert_eq!(band(2.778), 0);
+        assert_eq!(band(8.32), 0);
+        assert_eq!(band(8.33), 1);
+        assert_eq!(band(14.99), 1);
+        assert_eq!(band(15.), 2);
+        assert_eq!(band(30.), 2);
+    }
+
+    #[test]
+    fn the_learner_runs_in_shadow_by_default_and_writes_a_log() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        let log = pif
+            .update(&sample(20., 0.02, 0.05, 0.1), &mut params)
+            .expect("no error")
+            .learn
+            .expect("shadow mode logs");
+        assert_eq!(log.mode, MODE_SHADOW);
+        assert_eq!(log.stage, 1);
+        assert!(log.kp.is_finite());
+        assert_eq!(log.kp, 1.0);
+    }
+
+    #[test]
+    fn a_custom_table_holds_learning_and_says_why() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        let mut input = sample(20., 0.02, 0.05, 0.1);
+        input.custom = 1;
+        let log = pif.update(&input, &mut params).unwrap().learn.unwrap();
+        assert_ne!(log.hold & hold::CUSTOM, 0);
+        assert_eq!(log.kf_h, 1.0);
+    }
+
+    #[test]
+    fn a_fault_keeps_the_pre_fault_window_in_the_event() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        for i in 0..400 {
+            let mut input = sample(20., 0.02, 0.05, 0.1);
+            input.steer_torque = 10. + (i % 7) as f64;
+            input.u_req = 0.3;
+            pif.update(&input, &mut params).unwrap();
+        }
+        let mut faulted = sample(20., 0.02, 0.05, 0.1);
+        faulted.fault_temporary = true;
+        let log = pif.update(&faulted, &mut params).unwrap();
+        let event = log.event.expect("an event");
+        assert_ne!(event.triggers & trigger::FAULT_TEMPORARY, 0);
+        assert_eq!(event.window_ms, 3000);
+        assert_eq!(event.u_req_max, 0.3);
+        assert!(event.stress.is_finite());
+        // Sticky for five seconds.
+        let mut after = sample(20., 0.02, 0.05, 0.1);
+        after.fault_temporary = true;
+        for _ in 0..400 {
+            assert!(pif.update(&after, &mut params).unwrap().event.is_some());
+        }
+        for _ in 0..200 {
+            after.fault_temporary = false;
+            pif.update(&after, &mut params).unwrap();
+        }
+        assert!(pif.sticky_event(1000.).is_none());
+    }
+
+    #[test]
+    fn a_grip_does_not_disturb_the_gains_it_is_there_to_measure() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        for _ in 0..200 {
+            pif.update(&sample(20., 0.02, 0.05, 0.1), &mut params)
+                .unwrap();
+        }
+        let before = pif.kp;
+        let mut pressed = sample(20., 0.02, 0.05, 0.1);
+        pressed.pressed = true;
+        pressed.steer_torque = 120.;
+        for _ in 0..100 {
+            let log = pif.update(&pressed, &mut params).unwrap().learn.unwrap();
+            assert_ne!(log.hold & hold::PRESSED, 0);
+        }
+        assert_eq!(pif.kp, before);
+    }
+
+    #[test]
+    fn hostile_inputs_do_not_panic_or_produce_a_gain_outside_the_range() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        let mut seed = 99u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for i in 0..5_000 {
+            let mut input = sample(
+                random() * 60.,
+                random() * 2. - 1.,
+                random() * 0.4 - 0.2,
+                random() * 4. - 2.,
+            );
+            if i % 97 == 0 {
+                input.yaw_rate = f64::NAN;
+            }
+            if i % 131 == 0 {
+                input.speed = f64::INFINITY;
+            }
+            if i % 53 == 0 {
+                input.saturated = true;
+            }
+            if i % 211 == 0 {
+                input.fault_temporary = true;
+            }
+            let log = pif.update(&input, &mut params).unwrap().learn.unwrap();
+            assert!((KP_MIN..=KP_MAX).contains(&pif.kp), "kp = {}", pif.kp);
+            assert!((KI_MIN..=KI_MAX).contains(&pif.ki), "ki = {}", pif.ki);
+            assert!((KF_MIN..=KF_MAX).contains(&pif.kf[0].kf));
+            assert!(log.kp.is_finite());
+        }
+    }
+}

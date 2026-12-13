@@ -43,6 +43,11 @@ pub struct Command {
     pub applied: AppliedTuning,
     /// Why lateral was on/off and what else was true, for the drive log.
     pub gate: Gate,
+    /// Stage 1 PIF shadow learning: what the learner would ask of the gains
+    /// (never applied) and, for 5 s after a steering error, the window before
+    /// it. Fields of the fork's drive log only.
+    pub learn: Option<crate::pif::log::LearnLog>,
+    pub event: Option<crate::pif::log::EventLog>,
     pub errors: Vec<String>,
 }
 pub struct Controls {
@@ -74,6 +79,8 @@ pub struct Controls {
     pub calibration: [f64; 3],
     pub pose: Option<Pose>,
     pub physical_hold: crate::physical_hold::HoldReader,
+    /// Stage 1 PIF shadow learner (see pif.rs): reads the loop, writes a log.
+    pub pif: crate::pif::Pif,
 }
 impl Controls {
     pub fn new(
@@ -134,6 +141,7 @@ impl Controls {
             calibration: [0.; 3],
             pose: None,
             physical_hold,
+            pif: crate::pif::Pif::default(),
         })
     }
     pub fn control(
@@ -530,6 +538,53 @@ impl Controls {
                 f32::NAN
             },
         };
+        // The shadow learner sees this frame's numbers and writes its own log.
+        // It has no handle on the PID, the torque table or `command`: the
+        // sample is a copy, and the two snapshots below are the only outputs.
+        let sample = crate::pif::Sample {
+            speed: cs.speed,
+            yaw_rate: cs.yaw_rate,
+            steer_angle: cs.steer_angle,
+            steer_rate: cs.steer_rate,
+            steer_torque: cs.steer_torque,
+            steer_torque_eps: cs.steer_torque_eps,
+            blinker: cs.blinker,
+            pressed: cs.steering_pressed,
+            active: lateral,
+            custom: held.custom,
+            model_checks: input.model_checks,
+            fault_temporary: cs.fault_temporary,
+            fault_permanent: cs.fault_permanent,
+            can_valid: cs.can_valid,
+            can_timeout: cs.can_timeout,
+            sensors_invalid: cs.sensors_invalid,
+            invalid_lkas: cs.invalid_lkas,
+            low_speed_alert: cs.low_speed_alert,
+            saturated: log.saturated,
+            limited: self.safety_limited,
+            curvature_limited,
+            safety_limited: self.safety_limited,
+            factor: f64::from(held.factor),
+            friction: f64::from(held.friction),
+            gain_p: f64::from(held.p),
+            gain_i: f64::from(held.i),
+            gain_f: f64::from(held.f),
+            delay,
+            nnff: self.interface.use_nnff || self.interface.use_nnff_lite,
+            error: log.error,
+            p: log.p,
+            i: log.i,
+            f: log.f,
+            u_req: log.output,
+            u_can: input.output_torque,
+            can_raw: input.output_can,
+            curvature: desired,
+            curvature_actual: self.curvature,
+            actual_accel: log.actual_accel,
+            steer_ratio: self.vm.steer_ratio,
+            lateral_flags: gate_flags,
+        };
+        let pif = self.pif.update(&sample, params)?;
         let route = input.model.assistant_route.as_str();
         let native_voice = route == "native" && !input.model.assistant_id.is_empty() && lateral;
         let lane_lamps = input.selfdrive.current
@@ -557,6 +612,8 @@ impl Controls {
             log,
             applied,
             gate,
+            learn: pif.learn,
+            event: pif.event,
             errors: Vec::new(),
         };
         crate::sanitize::apply(&mut command, self.longitudinal.state)?;

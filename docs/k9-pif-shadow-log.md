@@ -1,0 +1,179 @@
+# K9 P·I·F 그림자 학습 로그 — `lateralLearn` / `lateralEvent` (1단계)
+
+controlsd 가 **실제 제어에는 절대 쓰지 않고**, P/I/F 게인을 온라인으로 학습한다면 무엇을 왜 바꾸려
+하는지 매 프레임 계산해 주행 로그(`rlog`)에 남기는 포크 필드다. 1단계는 **그림자(shadow)** 다:
+계산·기록만 하고 `Pid`, `Torque`, 카드로 가는 값은 하나도 바뀌지 않는다.
+
+- 설계: `handoff-tmp/k9-pif-adaptive-learning-spec.md` (2026-12-13)
+- 코드: `rust/crates/controlsd/src/pif.rs`, `pif/{ring,filter,estimate,metrics,driver,log}.rs`,
+  `input_decode.rs`(`yawRate` 등), `controller.rs`(샘플 구성), `publication.rs`(발행)
+- 스키마: `openpilot/cereal/log.capnp` `ControlsState.lateralLearn @74`, `lateralEvent @75`
+- 읽는 쪽: `device-automation/payloads/comma-k9-tuning-audit-*.py` (`appliedVersion >= 2` 게이트)
+
+## 왜 필요한가
+
+`lateralTuning`(69~73)은 "이번 프레임에 실제로 돌린 값"을 남긴다. 그 값이 왜 그런지, 게인이
+모자란지 넘치는지, 개입이 게인 부족 때문인지 권한 한계 때문인지는 로그만으로는 알 수 없다.
+P·I·F 학습을 실차에 붙이기 전에 **로그만으로 판단 근거를 검증**하기 위한 그룹이 이것이다.
+
+## 모드
+
+`LateralPifMode` (Params, int, 없으면 **1**):
+
+| 값 | 의미 | 1단계 구현 |
+|---|---|---|
+| 0 | 끔 (링·이벤트 기록도 안 함) | ✅ |
+| 1 | 그림자: 계산·기록만 | ✅ |
+| 2 | 제한 적용 | ✗ (2·3은 1로 클램프) |
+| 3 | 전체 적용 | ✗ |
+
+`modeEpoch` 는 모드가 바뀔 때마다 +1. 모드가 바뀌면 증거(IV·지표·에피소드)를 전부 버린다 —
+모드를 가로지르는 표본은 어느 쪽 설정의 것도 아니기 때문이다.
+
+## 게이트 — `holdReason` 비트
+
+`holdReason` 은 **그 프레임에 학습 표본을 막은 모든 이유**다(0이면 표본으로 씀).
+
+| 비트 | 이름 | 조건 |
+|---|---|---|
+| 0 | `active` 아님 | 횡제어 비활성 |
+| 1 | `custom` | `LateralTorqueCustom > 0` (수동 표) |
+| 2 | `speed` | `v < 2.778 m/s` 또는 `v > 40 m/s` |
+| 3 | `fault` | `steerFaultTemporary`·`steerFaultPermanent`·`!canValid`·`canTimeout` |
+| 4 | `sensors` | `vehicleSensorsInvalid`·`invalidLkasSetting`·`lowSpeedAlert` |
+| 5 | `model` | `modelV2` 검사 불통과 |
+| 6 | `pressed` | `steeringPressed` 및 그 앞뒤 1.5 s |
+| 7 | `saturated` | `saturated`·`limited`·`curvatureLimited`·`safetyLimited` |
+| 8 | `nnff` | NNFF/NNFF-Lite 사용 (Kf 학습 정의가 깨짐) |
+| 9 | `rate` | `|steerRate| > 150°/s` 또는 `|ȧ_des| > 1.5 m/s³` |
+| 10 | `frozen` | 이벤트 후 동결 구간 |
+| 11 | `value` | 비유한 값 |
+| 12 | `yaw` | 열 토크 부호 자기검증 불일치 |
+
+개입(6) 처리: 잡은 구간은 표본이 아니고, **놓은 뒤 3초 전까지의 IV 블록을 소급 폐기**하며
+10초 지표 창도 버린다(개입 앞뒤 오염 차단, 설계 §8.4).
+
+## `lateralLearn` 필드
+
+`@0~@39` 는 설계안의 스키마를 그대로 쓴다. 1단계에서 `kpApplied/kiApplied/kfApplied` 는
+**적용값이 아니라 그림자 값**이다(`mode == 1` 이면 항상).
+
+| 필드 | 의미 |
+|---|---|
+| `mode` / `modeEpoch` | 위 표 |
+| `holdReason` | 위 비트 |
+| `kpApplied` / `kiApplied` / `kfApplied` | 그림자가 들고 있는 게인(현재 속도 대역 보간) — **적용 안 됨** |
+| `kpTarget` / `kiTarget` | 학습기가 향하는 목표 |
+| `kfL` / `kfM` / `kfH` | 대역별 `Kf` (L [2.778, 8.33) / M [8.33, 15) / H [15, ∞) m/s) |
+| `gHatL` / `gHatM` / `gHatH` | 폐루프 도구변수(IV)로 추정한 제어기 좌표계 이득 `Ĝ_b` |
+| `nEffL/M/H` | 대역별 유효 증거(초). 60초 미만이면 `gHat` 는 NaN |
+| `confF` | `c_f = 1 - exp(-n_eff/240)` |
+| `factorRef` | `Kf` 기준이 된 `latAccelFactor` |
+| `huntScore` / `underTrack` | 10초 창의 헌팅 점수 / 추종 부족비 |
+| `kpCap` | `0.75·Kp_crit(d̂, τ=0.25, Ĝ_H)`. 0.80 미만이면 사용자 하한이 우선 |
+| `biasE` | 플래토 회귀 절편(Ki 몫) |
+| `carryOver` | 곡선→직선 진입 3초 평균 적분 오버슛 |
+| `kiCap` | `min(0.40, 0.35·Kp)` |
+| `kfConflict` | 플래토 기울기(>0.08)와 IV 불일치 |
+| `kfAtBound` | 어떤 `Kf` 가 0.50/1.30 경계 |
+| `iHigh` | `|I| > 0.35` |
+| `authorityShort` | 카드/한계가 요청을 깎는 중 |
+| `satFracL/M/H` | 대역별 포화 프레임 비율 |
+| `classA` / `classB` / `classC` | 드라이브 누적 개입 분류: 게인부족 / 되감음·헌팅 / 권한한계 |
+| `validationStage` / `validationMask` | 1 / 1 (1단계) |
+| `cacheAccepted` / `cacheRejectReason` | 1단계 미구현(항상 false / 0) |
+| `droppedLearningFrames` | 소급 폐기한 1초 블록 수 |
+| `version` @40 | 1. 0이면 이 그룹이 없는 옛 로그 |
+| `aYaw` @41 | `yawSign·v·yawRate` — 독립 횡가속 |
+| `aDes` @42 | 목표 곡률·v² |
+| `yawSign` @43 | 요레이트 부호 가설(+1/-1) |
+| `yawAgree` @44 | 그 가설의 누적 동의도(-1..1) |
+| `error` / `errorLp` @45/@46 | 제어 오차, 0.2 Hz 저역통과 값 |
+| `uReq` / `uCan` @47/@48 | 요청 토크, 지난 프레임에 카드가 실제 보낸 토크 |
+| `pTerm` / `iTerm` / `fTerm` @49~@51 | PID 항 |
+| `canRaw` @52 | `carOutput.torqueOutputCan` |
+| `episodes` / `uncertain` @53/@54 | 검출/미분류 개입 |
+| `kiPlateaus` / `kpWindows` @55/@56 | 회귀 점 수 / 닫힌 10초 창 수 |
+| `yawRate` @57 | `carState.yawRate` 원값 |
+| `envelopeAlpha` @58 | 1.0 (2단계까지) |
+
+## `lateralEvent` — 오류 이벤트의 직전 창
+
+트리거(`triggerMask`):
+
+| 비트 | 이름 | 조건 |
+|---|---|---|
+| 0 | `faultTemporary` | `steerFaultTemporary` 상승 |
+| 1 | `faultPermanent` | `steerFaultPermanent` 상승 (현대 레거시는 항상 false) |
+| 2 | `canInvalid` | `!canValid` 상승 |
+| 3 | `canTimeout` | `canTimeout` 상승 |
+| 4 | `saturated` | 포화 1.5초 지속 (에피소드당 1회) |
+| 5 | `sensorsInvalid` | `vehicleSensorsInvalid` 상승 |
+| 6 | `invalidLkas` | `invalidLkasSetting` 상승 |
+| 7 | `lowSpeedAlert` | `lowSpeedAlert` 상승 |
+
+- 같은 비트는 2초 디바운스, 다른 비트는 동시에 설 수 있다.
+- 트리거 시 **직전 3초(300프레임) 창**을 뜨고(1초 창은 3초에 포함), 그 3초 IV 블록을 소급
+  폐기하고, 스트레스 `S` 에 따라 30/60/180초 학습을 동결한다.
+  `S = max(|u|pk/0.90, |steerRate|pk/200, |aYaw|pk/3.0)` (카드 한계 정규화·canRate는 2단계).
+- 이벤트는 **5초 스티키**: 같은 스냅샷을 5초 동안 매 프레임 다시 써서 qlog 10:1 데시메이션에
+  잘리지 않게 한다. `eventId` 로 묶어 읽는다.
+
+| 필드 | 의미 |
+|---|---|
+| `peakTorqueReq` / `peakTorqueCan` / `peakCanRate` | 창 안 절대 최대 |
+| `peakSteerAngle` / `peakSteerRate` / `peakAccel` / `peakCurvature` | 절대 최대 |
+| `peakDriverTorque` / `peakSpeed` | 절대 최대 / 최고 속도 |
+| `tBefore` | `peakSteerRate` 의 트리거 대비 시각(초, 음수=이전) |
+| `stressScore` | 위 `S` |
+| `stressRef` / `capKp`·`capKi`·`capKf*` | 2단계 전까지 NaN |
+| `aYawMax` / `aYawMin` / `errorMax` / `errorMin` / `uReqMax` / `uReqMin` | 부호 보존 극값 |
+| `tTorqueReq` / `tTorqueCan` / `tSteerRate` / `tAccel` / `tDriverTorque` / `tError` / `tAYaw` | 각 극값의 시각 — **모두 같은 프레임이 아니다** |
+| `holdReason` | 트리거 프레임의 게이트 |
+| `satFrac` | 창 안 포화 비율 |
+
+## 계산 요약
+
+```text
+Ĝ_b   = Cov_w(z, ã) / Cov_w(z, ũ)          z = LP0.3(a_des), ã = LP0.3(v·yawRate),
+                                            ũ = LP0.3(u(t - d̂))
+조건  : n_eff ≥ 60 s, Var(z) ≥ 0.05, |Cov(z,ũ)| ≥ 1e-3, 0.05 ≤ |Ĝ| ≤ 20
+c_f   = 1 - exp(-n_eff/240)
+Kf_tgt= clip( (factor/Ĝ)^c_f , 0.50, 1.30 )        # 증거 0 → 1.0 (물리 권위)
+슬루  : ln Kf += clip((1/30)(ln tgt - ln Kf), -0.05/60, +0.03/60) per 1 s
+Kp    : H = max(H_rev/8, r_bp/0.6);  H>1 → Kp×(1-0.05·min(H,2)) (10초 창, ≤0.05/창)
+        U = median(max(0, s·ē)/|a_des|);  U>0.10 ∧ H<0.5 ∧ 3창 연속 → +0.01
+        상한 = 0.75·Kp_crit,  Kp_crit = √(1+(ω₁₈₀τ)²)/Ĝ,  ω₁₈₀d + atan(ω₁₈₀τ) = π
+Ki    : 플래토(|ȧ_des|<0.15, |ė|<0.15, ≥4 s, 앞 2.5 s 제외) 회귀 ē = β·ā_des + b
+        β>0.08 → kfConflict,  |b|>0.04 인 플래토가 최근 12개 중 8개 → 2분에 +0.01
+        carry-over>0.08 → ×0.95 (≤60초 간격),  Ki ≤ 0.35·Kp
+개입  : 잡은 구간 앞 1.5 s 통계로 A_under / A_sat / B_over / B_hunt / 제외 / 미분류
+        상향 ΣΔln ≤ 0.05/10분, 하향 ≤ 0.08/10분
+```
+
+## 1단계에서 **하지 않는** 것 (정직하게)
+
+- 게인 적용·영속화·LKG·캐시(`LateralPifState`/`Lkg`/`Env`) — 2~3단계
+- 카드 CAN 정수 대조(`steerMax` 미확보), `controlsMismatch` 입력, LKAS/MDPS 원시 비트
+- `Kf` 대역 병합·저속 버킷 재정의(`torqued`) — `torqued` 는 10 km/h 하한만 이미 반영
+- `τ`(EPS 1차 지연) 실측: 0.25초 가정. `kpCap` 은 그 가정 위의 값이다
+
+## 감사에서 읽는 법
+
+- `lateralTuning.appliedVersion >= 2` 일 때만 `lateralLearn`·`lateralEvent` 를 읽는다.
+  0/1 이면 "not collected" (옛 로그를 0으로 읽지 않는다).
+- `mode == 1` 이면 `kpApplied` 등은 **그림자 값**이다. 실제 적용값은 `lateralTuning.kp/ki/kf`.
+- `holdReason` 분포로 "자료가 없는 이유"를 본다. `pressed`·`saturated` 가 대부분이면 그 주행은
+  학습 근거가 거의 없다는 뜻이다.
+- `gHat`/`nEff` 가 비어 있으면(60초 미만) `kfL/M/H` 는 아직 1.0 에 머문다 — 정상이다.
+- `yawAgree` 가 음수로 누적되면 요레이트 부호 가설(`yawSign`)이 뒤집힌다. `yawSign` 이 -1 인
+  주행은 부호 규약 확인이 필요한 로그다.
+
+## 유지 규칙
+
+필드 번호·비트는 wire 계약이다. 한쪽을 고치면 **함께** 고친다.
+
+1. `openpilot/cereal/log.capnp` (`LateralLearn` / `LateralEvent`)
+2. `rust/crates/controlsd/src/pif/log.rs` + `publication.rs`
+3. `device-automation/payloads/comma-k9-tuning-audit-*.py`
+4. 이 문서
