@@ -26,6 +26,7 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 
 from openpilot.common.params import Params
+from openpilot.common.runtime_diagnostics import PhaseTiming
 
 # EPS faults if you apply torque while the steering angle is above 90 degrees for more than 1 second
 # All slightly below EPS thresholds to avoid fault
@@ -203,6 +204,7 @@ class CarController(CarControllerBase):
     super().__init__(dbc_names, CP)
     self.CAN = CanBus(CP)
     self.params = CarControllerParams(CP)
+    self.runtime_timing = PhaseTiming()
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.angle_limit_counter = 0
 
@@ -364,6 +366,7 @@ class CarController(CarControllerBase):
     return ret
 
   def update(self, CC, CS, now_nanos):
+    self.runtime_timing.reset()
 
     if not self.steering_template_ready and self.CP.flags & HyundaiFlags.CANFD and self.CP.flags & HyundaiFlags.CAMERA_SCC:
       template = CS.lfa_alt if self.CP.flags & HyundaiFlags.ANGLE_CONTROL else CS.lfa
@@ -376,6 +379,7 @@ class CarController(CarControllerBase):
         CC.latActive = False
         CC = CC.as_reader()
 
+    self.runtime_timing.mark('hyundai_template')
     if self.frame % 50 == 0:
       params = Params()
       self.max_angle_frames = params.get_int("MaxAngleFrames")
@@ -434,6 +438,7 @@ class CarController(CarControllerBase):
         if mode != self.k9_creep_mode:  # any change starts fresh
           self.k9_creep_mode = mode
           self.k9_creep = K9Creep(K9_CREEP_MENU[mode]) if mode in K9_CREEP_MENU else None
+    self.runtime_timing.mark('hyundai_params')
 
     actuators = CC.actuators
     hud_control = CC.hudControl
@@ -627,6 +632,7 @@ class CarController(CarControllerBase):
 
     self.apply_torque_last = apply_torque
 
+    self.runtime_timing.mark('hyundai_steering')
     # accel + longitudinal
     accel = clip_float(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX)
     stopping = actuators.longControlState == LongCtrlState.stopping
@@ -679,6 +685,7 @@ class CarController(CarControllerBase):
 
 
 
+    self.runtime_timing.mark('hyundai_hud')
     can_sends = []
 
     # *** common hyundai stuff ***
@@ -734,10 +741,12 @@ class CarController(CarControllerBase):
 
       if self.camera_scc_params in [2, 3]:
         self.canfd_toggle_adas(CC, CS)
+      self.runtime_timing.mark('hyundai_canfd_lateral')
       if self.CP.openpilotLongitudinalControl:
         hud_lateral = self.display_lead_lateral.update(getattr(CS, "radarState", None), getattr(CS, "modelV2", None))
         self.hyundai_jerk.make_jerk(self.CP, CS, accel, actuators, hud_control)
         self.hyundai_jerk.check_carrot_cruise(CC, CS, hud_control, stopping, accel, actuators.aTarget)
+        self.runtime_timing.mark('hyundai_jerk')
 
         if True: #not camera_scc:
           can_sends.extend(hyundaicanfd.create_ccnc_messages(
@@ -840,6 +849,7 @@ class CarController(CarControllerBase):
       if pedal_message is not None:
         can_sends.append(pedal_message)
 
+    self.runtime_timing.mark('hyundai_can_remaining')
     new_actuators = actuators.as_builder()
     new_actuators.torque = apply_torque / self.params.STEER_MAX
     # torqueOutputCan reflects the steering authority value actually sent over CAN.
@@ -851,6 +861,7 @@ class CarController(CarControllerBase):
     new_actuators.stopObjectActive = bool(self.canfd_stopping is not None and self.canfd_stopping.stop_object_active)
 
     self.frame += 1
+    self.runtime_timing.mark('hyundai_output')
     return new_actuators, can_sends
 
 
