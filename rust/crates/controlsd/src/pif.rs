@@ -63,7 +63,7 @@ pub const DOWN_BUDGET: f64 = 0.08;
 pub const FREEZE_S: f64 = 5.;
 /// How many triggered windows can be held for the log at once (a second
 /// trigger 50 ms after the first must not erase the first one).
-const STICKY_QUEUE: usize = 4;
+const STICKY_QUEUE: usize = 8;
 /// Gates that mean "this frame does not teach": the whole learner state is
 /// held (init, estimates, gains, episodes). Speed/rate/saturation/active are
 /// sample-level gates and do not stop the 1 Hz decisions.
@@ -269,6 +269,7 @@ pub struct Pif {
     episodes: u32,
     uncertain: u32,
     dropped: u32,
+    events_dropped: u32,
     initialized: bool,
 }
 
@@ -333,6 +334,7 @@ impl Default for Pif {
             episodes: 0,
             uncertain: 0,
             dropped: 0,
+            events_dropped: 0,
             initialized: false,
         }
     }
@@ -430,6 +432,7 @@ impl Pif {
             // The angle convention just changed: every statistic collected in
             // the old one (committed or still pending) is in the wrong sign.
             self.yaw_sign = yaw_sign;
+            self.epoch = self.epoch.wrapping_add(1);
             for iv in &mut self.iv {
                 iv.reset();
             }
@@ -437,6 +440,12 @@ impl Pif {
                 band.reset_estimate();
             }
             self.metrics.reset();
+            // An episode in progress, or an acceleration difference taken
+            // across the flip, would mix the two torque signs into one piece of
+            // evidence.
+            self.driver.reset();
+            self.have_previous = false;
+            self.kp_cap = f64::NAN;
         }
         let a_yaw = yaw_sign * a_yaw_raw;
 
@@ -577,8 +586,12 @@ impl Pif {
             self.saturation_reported = false;
         }
         // An event raised on this frame freezes from this frame on, not from
-        // the next one: the gate is re-read after `event()` moved the freeze.
-        self.paused |= t < self.freeze_until;
+        // the next one: the gate is re-read after `event()` moved the freeze,
+        // and the log says so too (holdReason carries the bit that held it).
+        if t < self.freeze_until {
+            self.paused = true;
+            self.hold |= hold::FROZEN;
+        }
         let event = self.sticky_event(t);
 
         if self.mode == MODE_OFF {
@@ -663,14 +676,21 @@ impl Pif {
             }
         }
         let peaks = ring::capture(&self.ring, RING);
+        let mut usable = 0;
         let stress = [
             f64::from(peaks.u_req.abs) / 0.90,
             f64::from(peaks.rate.abs) / 200.,
             f64::from(peaks.a_yaw.abs) / 3.0,
         ]
         .into_iter()
-        .filter(|value| value.is_finite())
+        .filter(|value| {
+            usable += u32::from(value.is_finite());
+            value.is_finite()
+        })
         .fold(0.0_f64, f64::max);
+        // No usable signal at all is not a quiet event: hold learning for the
+        // longest period we have instead of the shortest.
+        let stress = if usable == 0 { 1.0 } else { stress };
         // Retroactive exclusion: the 3 s before the event do not teach, and the
         // next 30/60/180 s (by stress) do not either.
         for iv in &mut self.iv {
@@ -750,6 +770,12 @@ impl Pif {
         // Events are published one after another, each for its own five
         // seconds: a second trigger 50 ms later waits its turn instead of
         // shortening the first one's window or being erased by it.
+        // Space is made only by what has already expired, so an event that
+        // lands exactly when an older one finishes still gets its turn.
+        if !self.sticky.is_empty() && t >= self.sticky_until {
+            self.sticky.pop_front();
+            self.sticky_until = t + 5.;
+        }
         if self.sticky.is_empty() {
             // An empty queue starts its window on the next frame, not from a
             // clock that kept running while nothing was happening.
@@ -757,6 +783,10 @@ impl Pif {
         }
         if self.sticky.len() < STICKY_QUEUE {
             self.sticky.push_back(event);
+        } else {
+            // The log must not lose an event silently: the counter is the only
+            // way an audit can tell the shown windows from the real count.
+            self.events_dropped = self.events_dropped.saturating_add(1);
         }
     }
     /// The event that has the log right now. Its five seconds start when it
@@ -799,6 +829,13 @@ impl Pif {
         if self.paused {
             return;
         }
+        // The ten-minute budget rolls over even when no judgement runs (low
+        // speed), so an old window cannot be spent later by an episode.
+        if (t / 600.).floor() != self.credit_epoch {
+            self.credit_epoch = (t / 600.).floor();
+            self.up_credit = 0.;
+            self.down_credit = 0.;
+        }
         let estimates = [
             self.iv[0].estimate(),
             self.iv[1].estimate(),
@@ -814,11 +851,6 @@ impl Pif {
         // Kp/Ki judgement needs the faster road.
         if speed < EVAL_MIN_SPEED {
             return;
-        }
-        if (t / 600.).floor() != self.credit_epoch {
-            self.credit_epoch = (t / 600.).floor();
-            self.up_credit = 0.;
-            self.down_credit = 0.;
         }
         let cap = self.kp_cap;
         if let Some(report) = self.metrics.window() {
@@ -1022,6 +1054,7 @@ impl Pif {
             cache_accepted: false,
             cache_reject: 0,
             dropped: self.dropped,
+            events_dropped: self.events_dropped,
             a_yaw: a_yaw as f32,
             a_des: a_des as f32,
             yaw_sign: yaw_sign as f32,
@@ -1248,6 +1281,20 @@ mod tests {
             .event
             .expect("a later event");
         assert!(later.id > first.id);
+    }
+
+    #[test]
+    fn the_frame_that_starts_a_freeze_says_so_in_the_log() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        for _ in 0..400 {
+            pif.update(&sample(20., 0.02, 0.05, 0.1), &mut params);
+        }
+        let mut faulted = sample(20., 0.02, 0.05, 0.1);
+        faulted.fault_temporary = true;
+        let log = pif.update(&faulted, &mut params).learn.expect("shadow");
+        assert_ne!(log.hold & hold::FAULT, 0);
+        assert_ne!(log.hold & hold::FROZEN, 0);
     }
 
     #[test]

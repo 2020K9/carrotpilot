@@ -236,6 +236,7 @@ fn learn_log(
     out.set_cache_accepted(learn.cache_accepted);
     out.set_cache_reject_reason(learn.cache_reject);
     out.set_dropped_learning_frames(learn.dropped);
+    out.set_events_dropped(learn.events_dropped);
     out.set_version(crate::pif::log::VERSION);
     out.set_a_yaw(learn.a_yaw);
     out.set_a_des(learn.a_des);
