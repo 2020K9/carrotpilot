@@ -267,6 +267,17 @@ impl KfBand {
         self.kf = (from + step).exp().clamp(KF_MIN, KF_MAX);
         self.at_bound = self.bound();
     }
+    /// Drop the evidence, keep the value: a yaw-sign or mode change means the
+    /// estimate was made in another convention, and until 60 s of new evidence
+    /// arrive there is none.
+    pub fn reset_estimate(&mut self) {
+        self.g = f64::NAN;
+        self.n_eff = 0.;
+        self.confidence = 0.;
+        self.target = self.kf;
+        self.conflict = false;
+        self.at_bound = self.bound();
+    }
     fn bound(&self) -> bool {
         self.kf <= KF_MIN + 1e-3 || self.kf >= KF_MAX - 1e-3
     }
