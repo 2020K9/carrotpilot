@@ -820,7 +820,7 @@ def camera_view_takes_the_road(state) -> bool:
       return False
   try:
     return int(mode) in ROAD_CAMERA_VIEW_MODES
-  except (TypeError, ValueError):
+  except (TypeError, ValueError, OverflowError):
     return False
 
 
@@ -842,7 +842,8 @@ def attach(renderer_cls, x0: float = 392.0, x1: float = 1552.0, height: float = 
       # 카메라 모드(2/3/4)에서는 3D 앱 영상이 도로를 가로채면 안 된다. 원래 렌더러의
       # 카메라 배경에 넘기고, 카메라 프레임이 없으면 그쪽이 3D 도로를 그린다
       # (offroad·주차·스트림 미연결·stale 포함). 이 경로의 예외는 cv3d 오류가 아니므로
-      # 따로 남기고 3D 영상으로 물러난다(HUD 는 멈추지 않는다).
+      # 따로 남기고 3D 영상으로 물러난다(HUD 는 멈추지 않는다). 원래 렌더러는 두 번
+      # 부르지 않는다(같은 예외가 또 난다).
       try:
         return orig_draw(self, state)
       except Exception as exc:
@@ -850,10 +851,26 @@ def attach(renderer_cls, x0: float = 392.0, x1: float = 1552.0, height: float = 
         if now - cam_error_at[0] >= 5.0:
           cam_error_at[0] = now
           print(f"cv3d: camera view draw failed ({type(exc).__name__}): {exc}", flush=True)
+        try:
+          if tex.draw(float(x0), 0.0, width, h):
+            self._k9_cam_proj = None
+        except Exception as tex_exc:
+          try:
+            tex.record_failure(tex_exc)
+          except Exception:
+            pass
+        return
     try:
       if tex.draw(float(x0), 0.0, width, h):
         # 도로를 3D 영상으로 대체했으니 앞 프레임의 카메라 투영은 남기지 않는다.
         self._k9_cam_proj = None
+        # 카메라 모드에서 돌아왔을 때 남은 라이브 카메라 뷰를 닫는다(텍스처 하나).
+        close_cam = getattr(self, "_close_live_road_camera", None)
+        if close_cam is not None and getattr(self, "_live_road_camera", None) is not None:
+          try:
+            close_cam()
+          except Exception:
+            pass
         return
     except Exception as exc:
       try:
