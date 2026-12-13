@@ -793,6 +793,37 @@ if __name__ == "__main__":
   main()
 
 
+# 클러스터 렌더러와 같은 카메라 모드 판정을 쓴다 (cluster_config: 2 = 일반 카메라,
+# 3 = 광각, 4 = 속도 자동). 클러스터 모듈 없이 이 파일만 시험하는 환경에서는 숫자로 본다.
+try:
+  from cluster_config import cluster_camera_view_is_road_camera as _cluster_road_camera
+except Exception:                                    # 젯슨 HUD 는 클러스터 모듈과 함께 뜬다
+  _cluster_road_camera = None
+
+ROAD_CAMERA_VIEW_MODES = (2, 3, 4)
+
+
+def camera_view_takes_the_road(state) -> bool:
+  """ClusterHudCameraViewMode 가 2/3/4(일반·광각·자동 카메라)면 참.
+
+  대감님 2026-12-13 "일반카메라 안 뜨는 것": 이 모드에서 렌더러는 도로 영역에
+  카메라 화면을 그린다(_k9_cam_background). 카메라 프레임이 없거나 offroad 면 그쪽이
+  스스로 3D 도로로 돌아가므로, 3D 앱 영상보다 카메라가 먼저다.
+  """
+  mode = getattr(state, "camera_view_mode", None)
+  if mode is None:
+    return False
+  if _cluster_road_camera is not None:
+    try:
+      return bool(_cluster_road_camera(mode))
+    except Exception:
+      return False
+  try:
+    return int(mode) in ROAD_CAMERA_VIEW_MODES
+  except (TypeError, ValueError):
+    return False
+
+
 def attach(renderer_cls, x0: float = 392.0, x1: float = 1552.0, height: float = 480.0):
   """HealthRenderer._k9l_draw_road 를 turzx 3D 가운데 영상으로 안전하게 감싼다."""
   if getattr(renderer_cls, "_cv3d_attached", False):
@@ -804,8 +835,21 @@ def attach(renderer_cls, x0: float = 392.0, x1: float = 1552.0, height: float = 
   tex = CenterTexture(stream)
   width = float(x1 - x0)
   h = float(height)
+  cam_error_at = [0.0]
 
   def _wrapped_draw_road(self, state):
+    if camera_view_takes_the_road(state):
+      # 카메라 모드(2/3/4)에서는 3D 앱 영상이 도로를 가로채면 안 된다. 원래 렌더러의
+      # 카메라 배경에 넘기고, 카메라 프레임이 없으면 그쪽이 3D 도로를 그린다
+      # (offroad·주차·스트림 미연결·stale 포함). 이 경로의 예외는 cv3d 오류가 아니므로
+      # 따로 남기고 3D 영상으로 물러난다(HUD 는 멈추지 않는다).
+      try:
+        return orig_draw(self, state)
+      except Exception as exc:
+        now = time.monotonic()
+        if now - cam_error_at[0] >= 5.0:
+          cam_error_at[0] = now
+          print(f"cv3d: camera view draw failed ({type(exc).__name__}): {exc}", flush=True)
     try:
       if tex.draw(float(x0), 0.0, width, h):
         # 도로를 3D 영상으로 대체했으니 앞 프레임의 카메라 투영은 남기지 않는다.

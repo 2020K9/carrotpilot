@@ -1,8 +1,9 @@
-"""Texture path of the centre 3D picture, against a fake raylib binding.
+"""Texture path of the centre 3D picture, against a fake pyray binding.
 
-The Jetson's raylib is not installed in CI, so the exact calls the HUD makes are exercised
-here: the decoded frame is RGB24, the texture is RGBA8, and the upload must therefore go
-through an opaque RGBA staging buffer of width*height*4 bytes.
+The HUD uses `pyray` (the cluster renderer's binding), which is not installed
+here, so the calls the HUD makes are exercised here: the decoded frame is RGB24,
+the texture is RGBA8, and the upload must therefore go through an opaque RGBA
+staging buffer of width*height*4 bytes.
 """
 import sys
 from pathlib import Path
@@ -72,7 +73,7 @@ class Stream:
 def test_upload_is_opaque_rgba_of_the_right_size(monkeypatch, tmp_path):
   np = pytest.importorskip("numpy")
   fake = fake_raylib()
-  monkeypatch.setitem(sys.modules, "raylib", fake)
+  monkeypatch.setitem(sys.modules, "pyray", fake)
   monkeypatch.setenv("CV3D_DUMP_PATH", str(tmp_path / "first.png"))
   rgb = bytes([10, 20, 30, 40, 50, 60])          # 2x1 RGB24
   frame = c.Frame(rgb, 2, 1, 1, c.time.monotonic(), 10)
@@ -88,7 +89,7 @@ def test_upload_is_opaque_rgba_of_the_right_size(monkeypatch, tmp_path):
 def test_a_new_sequence_uploads_once_and_the_same_one_is_skipped(monkeypatch):
   pytest.importorskip("numpy")
   fake = fake_raylib()
-  monkeypatch.setitem(sys.modules, "raylib", fake)
+  monkeypatch.setitem(sys.modules, "pyray", fake)
   monkeypatch.setenv("CV3D_DUMP", "0")
   frame = c.Frame(bytes(6), 2, 1, 1, c.time.monotonic(), 10)
   tex = c.CenterTexture(Stream(frame))
@@ -100,7 +101,7 @@ def test_a_new_sequence_uploads_once_and_the_same_one_is_skipped(monkeypatch):
 def test_bad_frame_size_is_refused_without_uploading(monkeypatch):
   pytest.importorskip("numpy")
   fake = fake_raylib()
-  monkeypatch.setitem(sys.modules, "raylib", fake)
+  monkeypatch.setitem(sys.modules, "pyray", fake)
   frame = c.Frame(b"\x00" * 5, 2, 1, 1, c.time.monotonic(), 10)   # 5 bytes for 2x1x3
   tex = c.CenterTexture(Stream(frame))
   with pytest.raises(ValueError):
@@ -112,7 +113,7 @@ def test_first_picture_is_saved_for_remote_inspection(monkeypatch, tmp_path):
   pytest.importorskip("numpy")
   pytest.importorskip("PIL")
   fake = fake_raylib()
-  monkeypatch.setitem(sys.modules, "raylib", fake)
+  monkeypatch.setitem(sys.modules, "pyray", fake)
   target = tmp_path / "first.png"
   monkeypatch.setenv("CV3D_DUMP_PATH", str(target))
   frame = c.Frame(bytes(6), 2, 1, 1, c.time.monotonic(), 10)
