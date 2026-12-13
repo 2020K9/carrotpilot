@@ -8400,13 +8400,10 @@ class ClusterUiRenderer:
             self._k9_turzx_draw_ego()
 
     def _k9l_perc_texts(self, state: ClusterUiState) -> tuple[str | None, str | None]:
-        lane = None
-        if self._lane_confidence_label_visible(state):
-            lc = self._lane_confidence_text(getattr(state, "left_lane_line_confidence", None))
-            rc = self._lane_confidence_text(getattr(state, "right_lane_line_confidence", None))
-            lane = f"차선 {lc} · {rc}"
-        lead = self.k9_turzx_lead(state)
-        return lane, (None if lead is None else f"앞차 {lead[0]:.0f}m · {lead[1]:+.1f}°")
+        # 2026-12-13 준이님 "[#21269] 차선 확률퍼센트랑 앞차5m+각도 없애": the '차선 1% · 2%' line and the '앞차 5m · +8.4°'
+        # line are no longer drawn (the lead car keeps its own '5 m' tag and carrot-vision3d its pill;
+        # the lane % / lead layout stays, so nothing else on the HUD moves).
+        return None, None
 
     def _k9l_perc_rects(self, state: ClusterUiState) -> list[tuple[float, float, float, float]]:
         """screen boxes of the lane % / lead line (kept free by the lead distance tag)"""
