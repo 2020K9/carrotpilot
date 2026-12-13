@@ -7,11 +7,11 @@
 //! this is the same scaling one speed band up. It is opt-in (100 = off): the K9
 //! audits so far followed high-speed curves closely and the driver-held turns
 //! were the slow ones, and scaling curvature at speed is felt in the wheel. Its
-//! speed band only just meets `turn_gain`'s (a few percent of either gain in
-//! 30..32 km/h), so the two never add up to a step.
+//! speed band starts exactly where `turn_gain` ends (32 km/h), so the two
+//! never overlap.
 //!
 //! The gain applies only in laneless driving, to the curvature `turn_gain`
-//! leaves: nothing at or below `V_ON` (30 km/h), fully from `V_FULL`
+//! leaves: nothing at or below `V_ON` (32 km/h), fully from `V_FULL`
 //! (45 km/h), and only once the request is past `K_ON` (radius 1.7 km),
 //! reaching full strength at `K_FULL` (radius 560 m), so a straight road and a
 //! slight bend are untouched. Any of those gates, the driver taking the wheel,
@@ -23,7 +23,7 @@
 //! `clip_curvature` and the car's steering limits still apply after.
 
 const DT: f64 = 0.01;
-const V_ON: f64 = 30. / 3.6;
+const V_ON: f64 = 32. / 3.6;
 const V_FULL: f64 = 45. / 3.6;
 const K_ON: f64 = 0.0006;
 const K_FULL: f64 = 0.0018;
@@ -150,8 +150,10 @@ mod tests {
 
     #[test]
     fn untouched_slow_and_straight() {
-        assert_eq!(target(&sample(1.5, 22. / 3.6, 0.002)), 0., "below 30 km/h");
+        assert_eq!(target(&sample(1.5, 22. / 3.6, 0.002)), 0., "below 32 km/h");
         assert_eq!(target(&sample(1.5, 30. / 3.6, 0.002)), 0., "at 30 km/h");
+        assert_eq!(target(&sample(1.5, 32. / 3.6, 0.002)), 0., "at 32 km/h");
+        assert!(target(&sample(1.5, 33. / 3.6, 0.002)) > 0.);
         assert_eq!(target(&sample(1.5, 25., 0.0005)), 0., "a 2 km radius");
         assert_eq!(target(&sample(1.5, 25., 0.)), 0., "straight");
         assert_eq!(target(&sample(1.5, 0., 0.002)), 0., "standing");
@@ -165,7 +167,7 @@ mod tests {
 
     #[test]
     fn fades_with_speed_and_curvature() {
-        let mid_speed = target(&sample(1.2, (30. + 45.) / 2. / 3.6, 0.002));
+        let mid_speed = target(&sample(1.2, (32. + 45.) / 2. / 3.6, 0.002));
         assert!((mid_speed - 0.5 * 0.2 * 0.002).abs() < 1e-9, "{mid_speed}");
         let mid_curvature = target(&sample(1.2, 25., (0.0006 + 0.0018) / 2.));
         assert!(

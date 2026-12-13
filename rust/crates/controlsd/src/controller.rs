@@ -417,7 +417,7 @@ impl Controls {
                 f64::from(params.integer("TurnCurvGain")?) * 0.01,
             );
             // One speed band up from the turn gain: the same model request,
-            // scaled once the car is above 30 km/h and the bend is real.
+            // scaled once the car is above 32 km/h and the bend is real.
             let curved = self.curve_gain.apply(&crate::curve_gain::Sample {
                 // A key table that does not know the setting yet must read as its
                 // registry default (100, off) instead of failing the frame.
