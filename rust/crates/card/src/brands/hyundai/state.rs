@@ -86,6 +86,8 @@ pub struct State {
     pub pedal_cruise_blocked: bool,
     pub gear_values: BTreeMap<i64, String>,
     pub capabilities: Capabilities,
+    /// K9 `carState.fuelGauge` from raw CLU13 frames (`k9_fuel.py`).
+    pub k9_fuel: super::k9_fuel::K9Fuel,
     pub time_zone: Option<&'static str>,
     pub zone: Option<super::local_time::Zone>,
 }
@@ -138,6 +140,7 @@ impl State {
             local_time: contains(fingerprints, config.bus.ecan, 1264),
         };
         let limits = TorqueLimits::new(&config.candidate, config.flags);
+        let k9_fuel = super::k9_fuel::K9Fuel::new(&config.candidate);
         let mut out = Builder::new_default();
         out.init_root::<car_state::Builder>();
         let navigation_config =
@@ -195,6 +198,7 @@ impl State {
             pedal_cruise_blocked: true,
             gear_values,
             capabilities,
+            k9_fuel,
             time_zone: None,
             zone: None,
         })
@@ -211,6 +215,7 @@ impl State {
         now: u64,
     ) -> Result<Builder<HeapAllocator>, Error> {
         self.inputs.update(packets)?;
+        self.k9_fuel.observe(packets);
         self.monitor
             .update(&mut self.inputs, &self.config, &self.settings, now)?;
         let mut message = Builder::new_default();
@@ -219,6 +224,10 @@ impl State {
             super::state_canfd::update(self, ret.reborrow(), now)?;
         } else {
             super::state_legacy::update(self, ret.reborrow(), now)?;
+        }
+        // K9 only: CLU13 DTE is the only fuel source this car has (`CF_Clu_FuelDispLvl` stays 0).
+        if let Some(gauge) = self.k9_fuel.gauge() {
+            ret.set_fuel_gauge(gauge);
         }
         let [valid, timeout] = self.inputs.validity();
         ret.set_can_valid(valid);
