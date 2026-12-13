@@ -10,6 +10,7 @@ pub mod input_decode;
 pub mod inputs;
 pub mod interface;
 pub mod lane_change_boost;
+pub mod lat_limit;
 pub mod lateral;
 mod lateral_torque;
 pub mod longitudinal;

@@ -77,6 +77,8 @@ pub struct Controls {
     pub curve_gain: crate::curve_gain::CurveGain,
     /// PocketLaneHold's state (see `pocket_hold.rs`).
     pub pocket_hold: crate::pocket_hold::PocketHold,
+    /// K9LatLimitUp's state (see `lat_limit.rs`): which curvature limits apply.
+    pub lat_limit: crate::lat_limit::LatLimitUp,
     pub turn_speed: i32,
     pub calibration: [f64; 3],
     pub pose: Option<Pose>,
@@ -140,6 +142,7 @@ impl Controls {
             lane_change_boost: crate::lane_change_boost::LaneChangeBoost::default(),
             curve_gain: crate::curve_gain::CurveGain::default(),
             pocket_hold: crate::pocket_hold::PocketHold::default(),
+            lat_limit: crate::lat_limit::LatLimitUp::new(params),
             turn_speed,
             calibration: [0.; 3],
             pose: None,
@@ -448,8 +451,11 @@ impl Controls {
             self.curve_gain = crate::curve_gain::CurveGain::default();
             self.pocket_hold = crate::pocket_hold::PocketHold::default();
         }
+        let lat_limit_up = self
+            .lat_limit
+            .step(params, cs.speed, self.desired, live.roll)?;
         let (desired, curvature_limited) =
-            drive::clip_curvature(cs.speed, self.desired, new, live.roll)?;
+            drive::clip_curvature(cs.speed, self.desired, new, live.roll, lat_limit_up)?;
         self.desired = desired;
         let mut curvature = desired;
         if let Some(pid) = &mut self.meb {

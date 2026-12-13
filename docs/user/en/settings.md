@@ -121,7 +121,7 @@ The current `carrot_settings.json` contains **217 parameters**. The driver-monit
 
 | Category | Count | Groups |
 |---|---:|---|
-| Driving control | 142 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap |
+| Driving control | 142 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap, experimental |
 | Vehicle and hardware | 32 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
 | Display | 34 | Information, path, brightness/on-road view, external HUD |
 | System | 9 | Recording/power, network/map, sound, software |
@@ -295,6 +295,15 @@ Deceleration preview operates independently of the response level. During active
 `VEgoStopping` has a range of `10–100` and a default of `50`; `10` means `0.10 m/s`. Previously stored values below `10` are automatically raised to `10`, and control enforces the same minimum during driving.
 
 For Hyundai/Kia CANFD openpilot longitudinal control, aReqRaw and aReqValue become zero in the first StopReq frame, so this setting does not change transmitted acceleration while StopReq remains active. Automatic release/retry is removed.
+
+<a id="experimental"></a>
+### Experimental — 1 setting
+
+| Section | Parameters | Purpose |
+|---|---|---|
+| Experimental | `K9LatLimitUp` | Steering limit up (off by default): raises the curvature limits to the carrot-dev values |
+
+`K9LatLimitUp` (steering limit up) defaults to `0` (off). At `0` nothing changes (lateral accel 4.5/3.0 m/s², lateral jerk 5.0 m/s³, curvature ±0.2); at `1` the final curvature clamp uses the carrot-dev values: lateral jerk 7.0 m/s³, lateral accel easing from 6.5 m/s² at or below 80 km/h to 4.5 m/s² from 120 km/h, and a maximum curvature of ±0.4. It steers further into sharp bends and, if a road impact kicks the car, the wheel moves further too. A change applies within 1 s while driving; turning it off waits until the current steering command is inside the normal limits, so the limit cannot drop under the wheel and jerk it. Car torque limits, steering limits and panda safety limits are unchanged, and at the default `0` behavior is exactly what it was before the key was read. Not vehicle-validated.
 
 ## Vehicle and hardware
 

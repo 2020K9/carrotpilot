@@ -387,6 +387,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"PocketLaneHold", {PERSISTENT, INT, "0"}},
     {"TurnCurvGain", {PERSISTENT, INT, "100"}},
     {"CurveCurvGain", {PERSISTENT, INT, "100"}},
+    // K9LatLimitUp (실험중 맨 위): 1 = carrot-dev curvature limits (control-policy
+    // drive.rs). 0 / unreadable = the normal limits.
+    {"K9LatLimitUp", {PERSISTENT, INT, "0"}},
 
     {"AdjustLaneOffset", {PERSISTENT, INT, "0"}},
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "0"}},

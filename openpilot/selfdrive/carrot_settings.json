@@ -436,6 +436,15 @@
               ]
             }
           ]
+        },
+        {
+          "id": "EXPERIMENTAL",
+          "ko": "실험중",
+          "en": "Experimental",
+          "zh": "试验中",
+          "params": [
+            "K9LatLimitUp"
+          ]
         }
       ]
     },
@@ -3195,6 +3204,38 @@
       "default": 100,
       "unit": 10,
       "display_unit": "percent"
+    },
+    {
+      "group": "조향튜닝",
+      "name": "K9LatLimitUp",
+      "title": "조향 한도 올림 (실험)",
+      "descr": "0 끔(기본): 지금 한도 그대로(횡가속 4.5/3.0, 횡저크 5.0, 곡률 0.2)\n1 켬: 조향 한도를 올립니다. 급커브에서 더 꺾고, 튀면 핸들도 더 크게 움직입니다. carrot-dev 값(횡가속 6.5(80km/h 이하)/4.5(120km/h 이상), 횡저크 7.0, 곡률 0.4). 주행 중에 바꿔도 1초 안에 적용되고, 끌 때는 지금 조향이 기본 한도 안에 들어온 뒤 풀립니다. 차량 토크 한도와 판다 안전 제한은 그대로입니다. 실차 미확인.",
+      "egroup": "LAT",
+      "etitle": "Steering limit up (experimental)",
+      "edescr": "0 Off (default): current limits (lateral accel 4.5/3.0, lateral jerk 5.0, curvature 0.2)\n1 On: raises the limits. Steers more in sharp curves and, if it kicks, the wheel moves more too. carrot-dev values (lateral accel 6.5 at or below 80 km/h / 4.5 from 120 km/h, lateral jerk 7.0, curvature 0.4). Applies within 1 s of changing it while driving; turning off waits until the current steering is inside the normal limits. Car torque limits and panda safety limits unchanged. Not vehicle-validated.",
+      "cgroup": "转向",
+      "ctitle": "转向限制提高（试验）",
+      "cdescr": "0 关闭（默认）：保持现有限制（横向加速度4.5/3.0、横向急动度5.0、曲率0.2）\n1 开启：提高转向限制。急弯中转得更多，异常时方向盘也转得更大。carrot-dev数值（横向加速度6.5（80km/h以下）/4.5（120km/h以上）、横向急动度7.0、曲率0.4）。行驶中切换1秒内生效（关闭时等当前转向回到默认限制内）。车辆扭矩限制和panda安全限制不变。未实车验证。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "0 끔(기존 그대로)",
+          "1 켬(한도 올림)"
+        ],
+        "en": [
+          "0 Off (existing)",
+          "1 On (limit up)"
+        ],
+        "zh": [
+          "0 关闭（现有）",
+          "1 开启（提高限制）"
+        ]
+      },
+      "risk": "high"
     },
     {
       "group": "조향일반",
