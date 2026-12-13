@@ -126,6 +126,7 @@ def test_camera_view_helper_reads_numbers_and_digits():
   assert not c.camera_view_takes_the_road(types.SimpleNamespace(camera_view_mode="default"))
   assert not c.camera_view_takes_the_road(types.SimpleNamespace())
   assert not c.camera_view_takes_the_road(None)
+  assert not c.camera_view_takes_the_road(types.SimpleNamespace(camera_view_mode=float("inf")))
 
 
 class RecordingTexture:
@@ -173,8 +174,11 @@ def test_every_other_view_keeps_the_3d_picture(monkeypatch):
 
 
 def test_a_camera_view_that_raises_falls_back_to_the_3d_picture(monkeypatch):
+  calls = []
+
   class Boom(Renderer):
     def _k9l_draw_road(self, state):
+      calls.append(state)
       raise RuntimeError("renderer broke")
 
   frame = c.Frame(bytes(4 * 2 * 3), 4, 2, 1, 0.0, 10)
@@ -185,6 +189,29 @@ def test_a_camera_view_that_raises_falls_back_to_the_3d_picture(monkeypatch):
   inst = renderer()
   inst._k9l_draw_road(types.SimpleNamespace(camera_view_mode=2))
   assert tex.draws == 1        # 카메라 경로가 터지면 3D 영상으로 화면을 지킨다
+  assert len(calls) == 1       # 원래 렌더러를 두 번 부르지 않는다(같은 예외가 또 난다)
+
+
+def test_a_camera_view_that_raises_without_a_3d_frame_does_not_raise(monkeypatch):
+  calls = []
+
+  class Boom(Renderer):
+    def _k9l_draw_road(self, state):
+      calls.append(state)
+      raise RuntimeError("renderer broke")
+
+  class BadTexture(RecordingTexture):
+    def draw(self, *a, **k):
+      raise RuntimeError("texture upload failed")
+
+  frame = c.Frame(bytes(4 * 2 * 3), 4, 2, 1, 0.0, 10)
+  monkeypatch.setattr(c, "CenterStream", lambda *a, **k: StubStream([frame]))
+  monkeypatch.setattr(c, "CenterTexture", BadTexture)
+  renderer = type("C", (Boom,), {})
+  tex = c.attach(renderer, 392.0, 1552.0, 480.0)
+  renderer()._k9l_draw_road(types.SimpleNamespace(camera_view_mode=3))   # must not raise
+  assert len(calls) == 1
+  assert tex.failures == 1
 
 
 def test_attach_is_idempotent(monkeypatch):
