@@ -30,6 +30,45 @@ pub const BLOCK: u32 = 100;
 /// Blocks held back before committing (3 s).
 pub const HOLD_BLOCKS: usize = 3;
 
+/// Why `estimate()` refused the current statistics: one bit per failed check,
+/// in the order `estimate()` evaluates them. `0` means the estimate is valid.
+/// The log carries this per band so a drive with `n_eff = 0` can be read as
+/// "not enough evidence yet" instead of "the learner never saw a sample".
+pub mod reject {
+    /// Fewer than two committed rows: nothing to regress at all.
+    pub const ROWS: u16 = 1 << 0;
+    /// Committed evidence below `N_EFF_MIN`.
+    pub const SHORT: u16 = 1 << 1;
+    /// `Var(z)` below `VAR_Z_MIN`: the demand did not move enough.
+    pub const VAR: u16 = 1 << 2;
+    /// `|Cov(z,u)|` below 1e-3: the torque did not follow the demand.
+    pub const COV: u16 = 1 << 3;
+    /// `|Ĝ|` outside 0.05..20.
+    pub const GAIN: u16 = 1 << 4;
+    /// A statistic was not finite.
+    pub const NONFINITE: u16 = 1 << 5;
+}
+
+/// What a band's IV holds, whether or not it can be used yet. The logged
+/// `n_eff` only moves when a whole estimate is valid, so without this an
+/// audit cannot tell "no evidence" from "evidence short of 60 s", "no
+/// demand", "statistics rejected" or "a sign flip wiped it".
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Diagnostics {
+    /// Committed evidence (s): what `n_eff` would be if it were published.
+    pub committed_s: f64,
+    /// Closed 1 s blocks still waiting for the 3-block hold.
+    pub pending_blocks: u32,
+    /// Gated frames whose filtered `|z|` stayed below `Z_MIN`.
+    pub demand_rejected: u32,
+    /// Gated frames dropped because a value was not finite.
+    pub nonfinite_rejected: u32,
+    pub var_z: f64,
+    pub cov_zu: f64,
+    pub gain: f64,
+    pub reject: u16,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Sums {
     n: f64,
@@ -96,6 +135,10 @@ pub struct Iv {
     lp_a: LowPass,
     lp_u: LowPass,
     delay: Delay,
+    /// Gated frames whose filtered demand had no leverage (`|z| < Z_MIN`).
+    demand_rejected: u32,
+    /// Gated frames dropped for a non-finite value.
+    nonfinite_rejected: u32,
 }
 
 impl Default for Iv {
@@ -109,6 +152,8 @@ impl Default for Iv {
             lp_a: LowPass::new(0.3),
             lp_u: LowPass::new(0.3),
             delay: Delay::new(0),
+            demand_rejected: 0,
+            nonfinite_rejected: 0,
         }
     }
 }
@@ -133,11 +178,14 @@ impl Iv {
         let z = self.lp_z.update(z);
         let a = self.lp_a.update(a);
         if !(z.is_finite() && a.is_finite() && u_delayed.is_finite()) {
+            self.nonfinite_rejected = self.nonfinite_rejected.saturating_add(1);
             return;
         }
         self.block_frames += 1;
         if z.abs() >= Z_MIN {
             self.block.add(z, a, u_delayed);
+        } else {
+            self.demand_rejected = self.demand_rejected.saturating_add(1);
         }
         if self.block_frames >= BLOCK {
             self.close_block();
@@ -176,6 +224,52 @@ impl Iv {
     }
     pub fn seconds(&self) -> f64 {
         self.committed.n / (1. / DT)
+    }
+    /// Why the band cannot produce an estimate right now, and what it has
+    /// collected so far. `estimate()` keeps its own logic; this only reports
+    /// the same checks as bits so the drive log can explain `n_eff = 0`.
+    pub fn diagnostics(&self) -> Diagnostics {
+        let committed_s = self.seconds();
+        let mut reject = 0u16;
+        let mut out = Diagnostics {
+            committed_s,
+            pending_blocks: self.pending.len() as u32,
+            demand_rejected: self.demand_rejected,
+            nonfinite_rejected: self.nonfinite_rejected,
+            var_z: f64::NAN,
+            cov_zu: f64::NAN,
+            gain: f64::NAN,
+            reject: 0,
+        };
+        if committed_s < N_EFF_MIN {
+            reject |= reject::SHORT;
+        }
+        let Some((var_z, cov_za, cov_zu)) = self.committed.covariance() else {
+            out.reject = reject | reject::ROWS;
+            return out;
+        };
+        out.var_z = var_z;
+        out.cov_zu = cov_zu;
+        if !(var_z.is_finite() && cov_za.is_finite() && cov_zu.is_finite()) {
+            out.reject = reject | reject::NONFINITE;
+            return out;
+        }
+        if var_z < VAR_Z_MIN {
+            reject |= reject::VAR;
+        }
+        if cov_zu.abs() < 1e-3 {
+            reject |= reject::COV;
+        } else {
+            let g = cov_za / cov_zu;
+            out.gain = g;
+            if !g.is_finite() {
+                reject |= reject::NONFINITE;
+            } else if g.abs() > 20. || g.abs() < 0.05 {
+                reject |= reject::GAIN;
+            }
+        }
+        out.reject = reject;
+        out
     }
     pub fn estimate(&self) -> Option<Estimate> {
         let (var_z, cov_za, cov_zu) = self.committed.covariance()?;
@@ -414,5 +508,54 @@ mod tests {
         assert_eq!(kf_at(22., 0.8, 1.0, 1.2), 1.2);
         assert!((kf_at(11.2, 0.8, 1.0, 1.2) - 1.0).abs() < 1e-9);
         assert!(kf_at(8., 0.8, 1.0, 1.2) > 0.8 && kf_at(8., 0.8, 1.0, 1.2) < 1.0);
+    }
+
+    #[test]
+    fn diagnostics_before_the_minimum_say_the_evidence_is_short() {
+        let mut iv = Iv::default();
+        feed(&mut iv, 2.6, 2_000, 0.02);
+        assert!(iv.estimate().is_none());
+        let report = iv.diagnostics();
+        assert_ne!(
+            report.reject & reject::SHORT,
+            0,
+            "reject = {}",
+            report.reject
+        );
+        assert!(report.committed_s > 0. && report.committed_s < N_EFF_MIN);
+        assert!(report.pending_blocks <= HOLD_BLOCKS as u32);
+    }
+
+    #[test]
+    fn diagnostics_count_the_frames_without_demand() {
+        let mut iv = Iv::default();
+        for _ in 0..10 {
+            let delayed = iv.delayed(0.1);
+            iv.push(0.01, 0.02, delayed);
+        }
+        let report = iv.diagnostics();
+        assert_eq!(report.demand_rejected, 10);
+        assert_eq!(report.pending_blocks, 0);
+        assert_ne!(report.reject & reject::ROWS, 0);
+    }
+
+    #[test]
+    fn diagnostics_count_the_frames_dropped_for_a_bad_value() {
+        let mut iv = Iv::default();
+        iv.push(1., 0.2, f64::NAN);
+        assert_eq!(iv.diagnostics().nonfinite_rejected, 1);
+    }
+
+    #[test]
+    fn reset_clears_the_diagnostics_with_the_evidence() {
+        let mut iv = Iv::default();
+        feed(&mut iv, 2.6, 500, 0.02);
+        assert!(iv.diagnostics().committed_s > 0.);
+        iv.reset();
+        let report = iv.diagnostics();
+        assert_eq!(report.committed_s, 0.);
+        assert_eq!(report.demand_rejected, 0);
+        assert_eq!(report.nonfinite_rejected, 0);
+        assert_eq!(report.pending_blocks, 0);
     }
 }

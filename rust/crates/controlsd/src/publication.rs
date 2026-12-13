@@ -135,7 +135,11 @@ pub fn publish(
         cs.set_uf_accel_cmd(controls.longitudinal.pid.f as f32);
         write_monitoring_decel(input, cs.reborrow());
         cs.set_active_lane_line(controls.lane_lines);
-        lateral(controls, &command.log, cs.reborrow().init_lateral_control_state());
+        lateral(
+            controls,
+            &command.log,
+            cs.reborrow().init_lateral_control_state(),
+        );
         // The tuning this frame ran with, and why lateral was off (or what was
         // overriding it). Appended fork fields: an older reader ignores them.
         let applied = command.applied;
@@ -257,6 +261,22 @@ fn learn_log(
     out.set_kp_windows(learn.windows);
     out.set_yaw_rate(learn.yaw_rate);
     out.set_envelope_alpha(learn.alpha);
+    out.set_iv_committed_l(learn.iv_committed[0]);
+    out.set_iv_committed_m(learn.iv_committed[1]);
+    out.set_iv_committed_h(learn.iv_committed[2]);
+    out.set_iv_pending_l(learn.iv_pending[0]);
+    out.set_iv_pending_m(learn.iv_pending[1]);
+    out.set_iv_pending_h(learn.iv_pending[2]);
+    out.set_iv_demand_rejected_l(learn.iv_demand[0]);
+    out.set_iv_demand_rejected_m(learn.iv_demand[1]);
+    out.set_iv_demand_rejected_h(learn.iv_demand[2]);
+    out.set_iv_nonfinite_rejected_l(learn.iv_nonfinite[0]);
+    out.set_iv_nonfinite_rejected_m(learn.iv_nonfinite[1]);
+    out.set_iv_nonfinite_rejected_h(learn.iv_nonfinite[2]);
+    out.set_iv_reject_mask_l(learn.iv_reject[0]);
+    out.set_iv_reject_mask_m(learn.iv_reject[1]);
+    out.set_iv_reject_mask_h(learn.iv_reject[2]);
+    out.set_yaw_sign_switch_count(learn.yaw_switches);
 }
 
 /// `ControlsState.lateralEvent`: the sticky pre-event window (mirrors
@@ -265,7 +285,7 @@ fn event_log(
     event: &crate::pif::log::EventLog,
     mut out: controls_state::lateral_event::Builder<'_>,
 ) {
-    out.set_version(crate::pif::log::VERSION);
+    out.set_version(crate::pif::log::EVENT_VERSION);
     out.set_event_id(event.id);
     out.set_trigger_mask(event.triggers);
     out.set_peak_window_ms(event.window_ms);

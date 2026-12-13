@@ -1061,6 +1061,27 @@ struct ControlsState @0x97ff69c53601abf1 {
     envelopeAlpha @58 :Float32; # 1.0 until stage 2 (kept for the audit shape)
     eventsDropped @59 :UInt32;  # trigger windows the 5 s queue could not hold
     runId @60 :UInt32;          # differs per controlsd run (0 = unknown)
+
+    # ---- stage-1 IV diagnostics (@61+, version 2) ----
+    # `nEffL/M/H` only moves when a whole estimate is valid, so a drive whose
+    # learner never produced one reads nEff 0 with no explanation. These carry
+    # what the band actually holds and which check refused it.
+    ivCommittedL @61 :Float32;  # committed IV evidence (s), before the 60 s gate
+    ivCommittedM @62 :Float32;
+    ivCommittedH @63 :Float32;
+    ivPendingL @64 :UInt32;     # closed 1 s blocks still on the 3-block hold
+    ivPendingM @65 :UInt32;
+    ivPendingH @66 :UInt32;
+    ivDemandRejectedL @67 :UInt32; # gated frames whose |z| stayed under Z_MIN
+    ivDemandRejectedM @68 :UInt32;
+    ivDemandRejectedH @69 :UInt32;
+    ivNonfiniteRejectedL @70 :UInt32; # gated frames dropped for a bad value
+    ivNonfiniteRejectedM @71 :UInt32;
+    ivNonfiniteRejectedH @72 :UInt32;
+    ivRejectMaskL @73 :UInt16;  # pif::estimate::reject bits, 0 = estimate valid
+    ivRejectMaskM @74 :UInt16;
+    ivRejectMaskH @75 :UInt16;
+    yawSignSwitchCount @76 :UInt32; # sign-hypothesis flips since this run began
   }
 
   # Sticky snapshot of the windows before a steering error event. Each peak

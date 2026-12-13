@@ -5,8 +5,14 @@
 //! field in `publication.rs` and documented in docs/k9-pif-shadow-log.md, the
 //! same way applied.rs mirrors `lateralTuning`.
 
-/// `LateralLearn.version`. A log that predates the group reads as zero.
-pub const VERSION: i32 = 1;
+/// `LateralLearn.version`. A log that predates the group reads as zero, and a
+/// log that predates the IV-diagnostics fields (version 1) reads those as
+/// zeros, which is why the audit only trusts them from version 2 on.
+pub const VERSION: i32 = 2;
+
+/// `LateralEvent.version`: its own field set did not change with the IV
+/// diagnostics, so it keeps saying 1.
+pub const EVENT_VERSION: i32 = 1;
 
 #[derive(Clone, Copy, Debug)]
 pub struct LearnLog {
@@ -70,6 +76,16 @@ pub struct LearnLog {
     pub windows: u32,
     pub yaw_rate: f32,
     pub alpha: f32,
+    /// Per band L/M/H: committed IV evidence (s), the blocks still on hold, the
+    /// gated frames that had no demand, the frames dropped for a bad value, and
+    /// the bit mask of the checks that keep `estimate()` from returning one.
+    pub iv_committed: [f32; 3],
+    pub iv_pending: [u32; 3],
+    pub iv_demand: [u32; 3],
+    pub iv_nonfinite: [u32; 3],
+    pub iv_reject: [u16; 3],
+    /// Sign-hypothesis flips since this controlsd started.
+    pub yaw_switches: u32,
 }
 
 impl Default for LearnLog {
@@ -135,6 +151,12 @@ impl Default for LearnLog {
             windows: 0,
             yaw_rate: f32::NAN,
             alpha: 1.,
+            iv_committed: [f32::NAN; 3],
+            iv_pending: [0; 3],
+            iv_demand: [0; 3],
+            iv_nonfinite: [0; 3],
+            iv_reject: [0; 3],
+            yaw_switches: 0,
         }
     }
 }

@@ -92,7 +92,7 @@ P·I·F 학습을 실차에 붙이기 전에 **로그만으로 판단 근거를 
 | `validationStage` / `validationMask` | 1 / 1 (1단계) |
 | `cacheAccepted` / `cacheRejectReason` | 1단계 미구현(항상 false / 0) |
 | `droppedLearningFrames` | 소급 폐기한 1초 블록 수 |
-| `version` @40 | 1. 0이면 이 그룹이 없는 옛 로그 |
+| `version` @40 | 2 — 이 필드 집합의 판. 1 은 IV 진단(@61~) 이전, 0 은 그룹 자체가 없는 옛 로그 |
 | `aYaw` @41 | `yawSign·v·yawRate` — 독립 횡가속 |
 | `aDes` @42 | 목표 곡률·v² |
 | `yawSign` @43 | 요레이트 부호 가설(+1/-1) |
@@ -107,6 +107,38 @@ P·I·F 학습을 실차에 붙이기 전에 **로그만으로 판단 근거를 
 | `envelopeAlpha` @58 | 1.0 (2단계까지) |
 | `eventsDropped` @59 | 5초 큐(8칸)가 담지 못해 기록하지 못한 이벤트 창 수. 모드 0은 `lateralLearn` 자체를 쓰지 않으므로 이 값도 보이지 않는다(이벤트 창은 `lateralEvent`로 계속 남는다) |
 | `runId` @60 | controlsd 실행마다 다른 값(프로세스 시작 시각의 ms, 하위 32비트). 감사기는 `runId`별로 `eventsDropped` 최댓값을 구해 합산하므로, 재시작이 카운터를 같은 값으로 되돌려도 유실 총계가 맞는다. 0이면 옛 로그(실행 구분 불가). 32비트 ms라 49.7일마다 순환하지만 한 부팅 안에서는 충돌하지 않는다 |
+
+### IV 진단 — `@61~@76` (`version >= 2`)
+
+`nEffL/M/H` 는 **유효 추정이 나온 뒤에만** 갱신된다. 그래서 학습이 한 번도 성립하지 않은
+주행은 `nEff 0` 만 남고, 그것이 "증거가 없다"인지 "60초가 안 됐다"인지 "요구량이 모자랐다"인지
+"통계가 거부됐다"인지 "부호 전환으로 지워졌다"인지 로그로는 알 수 없었다. 세 대역 각각에
+그 내부 상태를 그대로 싣는다.
+
+| 필드 | 의미 |
+|---|---|
+| `ivCommittedL/M/H` | 확정(committed) 증거 초. `nEff` 가 유효 추정 뒤에만 움직이는 것과 달리 이 값은 항상 쌓인 양이다 |
+| `ivPendingL/M/H` | 3블록 보류에 걸려 아직 확정되지 않은 1초 블록 수 |
+| `ivDemandRejectedL/M/H` | 게이트를 통과했지만 필터된 `|z|` 가 `Z_MIN`(0.30 m/s²) 미만이라 표본이 되지 않은 프레임 |
+| `ivNonfiniteRejectedL/M/H` | 게이트를 통과했지만 값이 유한하지 않아 버린 프레임 |
+| `ivRejectMaskL/M/H` | 지금 `estimate()` 를 막는 조건 비트(아래). 0 이면 유효 추정 |
+| `yawSignSwitchCount` | 이번 controlsd 실행에서 부호 가설이 뒤집힌 횟수 |
+
+`ivRejectMask` 비트(`pif::estimate::reject`):
+
+| 비트 | 이름 | 조건 |
+|---|---|---|
+| 0 | `ROWS` | 확정된 행이 2개 미만 |
+| 1 | `SHORT` | `ivCommitted` < 60초 |
+| 2 | `VAR` | `Var(z)` < 0.05 |
+| 3 | `COV` | `|Cov(z,u)|` < 0.001 |
+| 4 | `GAIN` | `|Ĝ|` 가 0.05~20 밖 |
+| 5 | `NONFINITE` | 통계 값이 유한하지 않음 |
+
+- 카운터는 epoch 가 바뀌면(`yawSign` 전환·모드 변경·`reinit`) 증거와 함께 0 으로 돌아간다.
+- 부호 가설은 `yawAgree < -0.2` 에서 -1 로, **`yawAgree > +0.1` 일 때만** +1 로 돌아온다.
+  경계 하나만 쓰면 -0.21 근처에서 매 프레임 다시 결정되어 IV 증거·`Kf` 추정·지표·개입 분석이
+  반복해서 지워진다(d7 평균 -0.21). 밴드 안에서는 지금 가설을 유지한다.
 
 ## `lateralEvent` — 오류 이벤트의 직전 창
 
@@ -190,13 +222,18 @@ Ki    : 플래토(|ȧ_des|<0.15, |ė|<0.15, ≥4 s, 앞 2.5 s 제외) 회귀 ē 
 
 - `lateralTuning.appliedVersion >= 2` 일 때만 `lateralLearn`·`lateralEvent` 를 읽고, 각
   그룹도 `version >= 1` 을 확인한다. 0/1 이면 "not collected" (옛 로그를 0으로 읽지 않는다).
+  IV 진단 필드(`@61~`)는 `lateralLearn.version >= 2` 일 때만 유효하다.
+- `nEff == 0` 은 "표본이 없었다"가 아니다. `ivCommitted`·`ivDemandRejected`·`ivRejectMask` 를
+  같이 본다: 확정 증거가 쌓이는 중인지(committed > 0, SHORT), 요구량이 모자랐는지
+  (demandRejected 큼), 통계가 거부됐는지(VAR/COV/GAIN).
 - 이벤트는 `Event.valid=false` 프레임에서도 읽는다 — CAN 고장이 바로 그 이벤트의 원인이다.
 - `mode == 1` 이면 `kpApplied` 등은 **그림자 값**이다. 실제 적용값은 `lateralTuning.kp/ki/kf`.
 - `holdReason` 분포로 "자료가 없는 이유"를 본다. `pressed`·`saturated` 가 대부분이면 그 주행은
   학습 근거가 거의 없다는 뜻이다.
 - `gHat`/`nEff` 가 비어 있으면(60초 미만) `kfL/M/H` 는 아직 1.0 에 머문다 — 정상이다.
 - `yawAgree` 가 음수로 누적되면 요레이트 부호 가설(`yawSign`)이 뒤집힌다. `yawSign` 이 -1 인
-  주행은 부호 규약 확인이 필요한 로그다.
+  주행은 부호 규약 확인이 필요한 로그다. `yawSignSwitchCount` 가 크면 가설이 흔들린 것이고,
+  그 주행의 IV 증거는 여러 번 지워졌다는 뜻이다.
 
 ## 유지 규칙
 

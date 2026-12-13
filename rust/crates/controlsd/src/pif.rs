@@ -56,6 +56,15 @@ pub const KP_CEIL_COEF: f64 = 0.75;
 pub const KP_TAU_S: f64 = 0.25;
 pub const KI_MIN: f64 = 0.10;
 pub const KI_MAX: f64 = 0.40;
+/// The sign hypothesis flips to -1 below this agreement with the angle-model
+/// acceleration (spec ⚠️ #6), and only comes back to +1 above [`YAW_BACK`].
+pub const YAW_FLIP: f64 = -0.2;
+/// Hysteresis: with one threshold at -0.2 a hypothesis whose agreement hovers
+/// at the edge flips back and forth, and every flip throws away the IV
+/// evidence, the Kf estimates, the metrics and the driver episodes collected so
+/// far. d7 averaged -0.21, a thousandth of a point from that edge, so the drive
+/// could have lost its evidence every few seconds without ever being wrong.
+pub const YAW_BACK: f64 = 0.1;
 /// Driver-episode gain budget: log increments per 10 minutes.
 pub const UP_BUDGET: f64 = 0.05;
 pub const DOWN_BUDGET: f64 = 0.08;
@@ -253,6 +262,10 @@ pub struct Pif {
     sticky: std::collections::VecDeque<EventLog>,
     sticky_until: f64,
     yaw_agree: f64,
+    /// How many times the sign hypothesis has flipped in this run (logged: a
+    /// flapping hypothesis and a settled one cannot be told apart by
+    /// `yawAgree` alone).
+    yaw_switches: u32,
     kp_no_up_until: f64,
     kp_up_streak: u32,
     ki_up_until: f64,
@@ -319,6 +332,7 @@ impl Default for Pif {
             sticky: std::collections::VecDeque::with_capacity(STICKY_QUEUE),
             sticky_until: -1e9,
             yaw_agree: 0.,
+            yaw_switches: 0,
             kp_no_up_until: -1e9,
             kp_up_streak: 0,
             ki_up_until: -1e9,
@@ -447,8 +461,17 @@ impl Pif {
             };
             self.yaw_agree = (0.9995 * self.yaw_agree + 0.0005 * agree).clamp(-1., 1.);
         }
-        let yaw_sign = if self.yaw_agree < -0.2 { -1. } else { 1. };
+        let yaw_sign = if self.yaw_agree < YAW_FLIP {
+            -1.
+        } else if self.yaw_agree > YAW_BACK {
+            1.
+        } else {
+            // Inside the band the hypothesis that is already running holds:
+            // re-deciding on every frame in here is what loses the evidence.
+            self.yaw_sign
+        };
         if yaw_sign != self.yaw_sign {
+            self.yaw_switches = self.yaw_switches.saturating_add(1);
             // The angle convention just changed: every statistic collected in
             // the old one (committed or still pending) is in the wrong sign.
             self.yaw_sign = yaw_sign;
@@ -1025,6 +1048,11 @@ impl Pif {
     ) -> LearnLog {
         let kf = kf_at(sample.speed, self.kf[0].kf, self.kf[1].kf, self.kf[2].kf);
         let estimate = self.kf.get(index).copied().unwrap_or(self.kf[2]);
+        let reports = [
+            self.iv[0].diagnostics(),
+            self.iv[1].diagnostics(),
+            self.iv[2].diagnostics(),
+        ];
         let sat = |i: usize| {
             let frames = self.band_frames.get(i).copied().unwrap_or(0);
             if frames == 0 {
@@ -1098,6 +1126,28 @@ impl Pif {
             windows: self.metrics.windows,
             yaw_rate: sample.yaw_rate as f32,
             alpha: 1.,
+            iv_committed: [
+                reports[0].committed_s as f32,
+                reports[1].committed_s as f32,
+                reports[2].committed_s as f32,
+            ],
+            iv_pending: [
+                reports[0].pending_blocks,
+                reports[1].pending_blocks,
+                reports[2].pending_blocks,
+            ],
+            iv_demand: [
+                reports[0].demand_rejected,
+                reports[1].demand_rejected,
+                reports[2].demand_rejected,
+            ],
+            iv_nonfinite: [
+                reports[0].nonfinite_rejected,
+                reports[1].nonfinite_rejected,
+                reports[2].nonfinite_rejected,
+            ],
+            iv_reject: [reports[0].reject, reports[1].reject, reports[2].reject],
+            yaw_switches: self.yaw_switches,
         }
     }
 }
@@ -1212,6 +1262,59 @@ mod tests {
         assert_eq!(log.stage, 1);
         assert!(log.kp.is_finite());
         assert_eq!(log.kp, 1.0);
+    }
+
+    #[test]
+    fn the_sign_hypothesis_holds_inside_the_hysteresis_band() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        // A sample whose angle-model acceleration is too small to vote leaves
+        // `yawAgree` where it is, so each step below is exactly one decision.
+        let quiet = || {
+            let mut input = sample(20., 0.02, 0.05, 0.1);
+            input.actual_accel = 0.;
+            input
+        };
+        assert_eq!(pif.yaw_sign, 1.);
+        // Below the flip threshold: -1.
+        pif.yaw_agree = YAW_FLIP - 0.005;
+        let log = pif.update(&quiet(), &mut params).learn.unwrap();
+        assert_eq!(log.yaw_sign, -1.);
+        assert_eq!(pif.yaw_switches, 1);
+        // Just inside the band: the running hypothesis holds instead of
+        // flipping back on the frame after it went below the threshold.
+        pif.yaw_agree = YAW_FLIP + 0.001;
+        let log = pif.update(&quiet(), &mut params).learn.unwrap();
+        assert_eq!(log.yaw_sign, -1.);
+        assert_eq!(pif.yaw_switches, 1);
+        // Above the far edge: it comes back, and the count says so.
+        pif.yaw_agree = YAW_BACK + 0.05;
+        let log = pif.update(&quiet(), &mut params).learn.unwrap();
+        assert_eq!(log.yaw_sign, 1.);
+        assert_eq!(pif.yaw_switches, 2);
+        assert_eq!(log.yaw_switches, 2);
+    }
+
+    #[test]
+    fn the_iv_diagnostics_reach_the_log() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        // Steady 72 km/h: band H is the only one that can collect samples, and
+        // its demand (|z|) is below Z_MIN, so nothing is committed.
+        let mut log = None;
+        for _ in 0..200 {
+            log = pif
+                .update(&sample(20., 0.001, 0.0005, 0.1), &mut params)
+                .learn;
+        }
+        let log = log.expect("shadow mode logs");
+        assert!(
+            log.iv_demand[2] > 0,
+            "band H demand rejections = {}",
+            log.iv_demand[2]
+        );
+        assert_ne!(log.iv_reject[2] & estimate::reject::ROWS, 0);
+        assert_eq!(log.iv_committed[2], 0.);
     }
 
     #[test]
