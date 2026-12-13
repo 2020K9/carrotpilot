@@ -73,6 +73,8 @@ pub struct Controls {
     pub centering: Centering,
     /// JetlinkLaneChangeBoost's state (see `lane_change_boost.rs`).
     pub lane_change_boost: crate::lane_change_boost::LaneChangeBoost,
+    /// CurveCurvGain's state (see `curve_gain.rs`).
+    pub curve_gain: crate::curve_gain::CurveGain,
     /// PocketLaneHold's state (see `pocket_hold.rs`).
     pub pocket_hold: crate::pocket_hold::PocketHold,
     pub turn_speed: i32,
@@ -136,6 +138,7 @@ impl Controls {
             lat_err_frames: 0,
             centering: Centering::default(),
             lane_change_boost: crate::lane_change_boost::LaneChangeBoost::default(),
+            curve_gain: crate::curve_gain::CurveGain::default(),
             pocket_hold: crate::pocket_hold::PocketHold::default(),
             turn_speed,
             calibration: [0.; 3],
@@ -408,14 +411,29 @@ impl Controls {
                 path_x: &model.path_x,
                 path_y: &model.path_y,
             });
+            let turned = crate::turn_gain::apply(
+                model.desired_curvature,
+                cs.speed,
+                f64::from(params.integer("TurnCurvGain")?) * 0.01,
+            );
+            // One speed band up from the turn gain: the same model request,
+            // scaled once the car is above 30 km/h and the bend is real.
+            let curved = self.curve_gain.apply(&crate::curve_gain::Sample {
+                // A key table that does not know the setting yet must read as its
+                // registry default (100, off) instead of failing the frame.
+                gain: f64::from(params.integer_or("CurveCurvGain", 100).unwrap_or(100)) * 0.01,
+                speed: cs.speed,
+                curvature: turned,
+                turn: !atc_idle,
+                // JetlinkLaneChangeBoost fades on its own after a change; the
+                // curve gain waits for it so the two never add up.
+                handover: cs.steering_pressed
+                    || model.lane_change
+                    || model.lane_change_starting
+                    || boost != 0.,
+            });
             (
-                crate::turn_gain::apply(
-                    model.desired_curvature,
-                    cs.speed,
-                    f64::from(params.integer("TurnCurvGain")?) * 0.01,
-                ) + correction
-                    + boost
-                    + pocket,
+                curved + correction + boost + pocket,
                 Some(LANELESS_SMOOTH_S),
             )
         };
@@ -427,6 +445,7 @@ impl Controls {
         if !lateral || self.lane_lines || self.config.meb() {
             self.centering = Centering::default();
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
+            self.curve_gain = crate::curve_gain::CurveGain::default();
             self.pocket_hold = crate::pocket_hold::PocketHold::default();
         }
         let (desired, curvature_limited) =

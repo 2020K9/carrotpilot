@@ -2,6 +2,7 @@ pub mod applied;
 pub mod centering;
 pub mod config;
 pub mod controller;
+pub mod curve_gain;
 mod feedback;
 pub mod fingerprints;
 mod hud;

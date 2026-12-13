@@ -172,7 +172,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 |---|---|---|
 | ONNX 차선·BSD | `ShareData`, `OnnxBsdEnabled`, `OnnxLaneThreshold`, `OnnxLaneIntervalMs`, `OnnxBsdThreshold`, `OnnxBsdSmoothingMs`, `OnnxBsdIntervalMs` | 차선 종류 인식과 별도 카메라 BSD 실행 및 세부 조정 |
 | 중앙 보정 | `PathOffset`, `CameraYawTrimDeg` | 레인모드 경로의 좌우 위치와 카메라 YAW 미세 보정 |
-| 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate`, `TurnCurvGain` | 조향 시점, 평활화, 일시중지 각도, 조향비와 저속 회전 보강 |
+| 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate`, `TurnCurvGain`, `CurveCurvGain` | 조향 시점, 평활화, 일시중지 각도, 조향비, 저속 회전 보강과 중고속 커브 보강 |
 | [Jetlink 폰 모델](jetlink.md) | `JetlinkJoinDriving` | 준비된 폰 모델이 주행 중 직진에서도 넘어갈지 (기본 1) |
 | [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneChangeNoBsd`, `AtcLaneCount`, `AtcTurnPointShift`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `MapCarHeading`, `NavModelCommand` | 차로 변경 진입 조건, ATC 동작과 내비 모델 지도 기준 |
 | 레인리스/레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset`, `LanelessCentering`, `JetlinkLaneChangeBoost`, `PocketLaneHold` | 레인모드 MPC 가중치와 차선 사용 조건, 레인리스 차선중앙 보정 |
@@ -213,6 +213,8 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 이전에 ID.4에서 무시되던 저장값도 이제 적용됩니다. 예를 들어 `CustomSR=0`에서 저장된 비율이 `30%`이면 학습값의 `0.3배`가 사용되므로, 학습값 그대로 사용하려면 비율을 `100%`로 설정하세요.
 
 `TurnCurvGain`(저속 회전 조향 보강)은 기본값 `100`(사용 안 함)입니다. 교차로 좌우회전에서 운전자가 모델보다 더 돌리는 기록(제어로 진입한 회전의 47%, 핸들 40~66°)을 보고, 레인리스 주행에서 모델이 요청하는 곡률을 `설정 ÷ 100`배로 키웁니다. `120`이면 1.2배(기록에서 운전자가 더해 준 양의 중앙값)입니다. 22km/h 이하에서 전부, 32km/h에서 꺼지고, 반경 100m보다 급한 곡률에서 서서히 켜져 반경 50m에서 최대가 됩니다. 차선중앙 보정·차선변경 보강·포켓차로 보정은 이 값이 더해진 뒤에 그대로 얹히고, 레인 모드와 VW MEB 경로는 건드리지 않으며, 더해진 뒤에도 차량 조향 한계와 곡률 제한이 그대로 적용됩니다. 판단이 서지 않으면 `100`으로 두세요.
+
+`CurveCurvGain`(중고속 커브 조향 보강)은 기본값 `100`(사용 안 함)입니다. 저속 회전 보강이 32km/h에서 꺼지는 위 구간을 메우는 선택 항목으로, 레인리스 주행에서 모델이 요청하는 곡률을 `설정 ÷ 100`배로 키웁니다. `110`이면 1.1배, 최대 `150`입니다. 30km/h 이하에서는 꺼지고 45km/h부터 전부 적용되며, 반경 1.7km보다 급한 곡률에서 서서히 켜져 반경 560m에서 최대가 됩니다. 핸들 조작이나 차로변경(시작 단계 포함), ATC 회전이 들어오면 바로 0이 되고, 더해지는 횡가속은 현재 속도에서 최대 0.5m/s²로 제한됩니다. 커브 방향이 반대로 바뀌면 이전 보강을 남기지 않고 즉시 버립니다. 레인 모드와 VW MEB 경로는 건드리지 않고, 더해진 뒤에도 차량 조향 한계와 곡률 제한이 그대로 적용됩니다. 기록된 감사에서 고속 추종은 이미 허용 범위였으므로 기본값은 `100`이며, 롱커브에서 모델 요청이 모자라 차가 바깥으로 벌어지고 직접 보태게 되는 경우에만 조금씩 올려 보세요.
 
 `LateralTorqueCustom`과 `CustomSteer*` 계열은 차량의 기본 조향 튜닝과 안전 제한에 영향을 줄 수 있는 고급 항목입니다. 차종별 검증값과 복구 방법이 없으면 변경하지 마세요.
 
