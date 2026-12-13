@@ -559,7 +559,10 @@ impl Pif {
             }
         }
         let lambda = yaw_sign * sample.steer_torque / driver::T_PRESS;
-        if let Some(episode) = self.driver.frame(t, sample.pressed, lambda, accel_rate) {
+        if let Some(episode) = self
+            .driver
+            .frame(t, sample.pressed, lambda, accel_rate, &self.ring)
+        {
             self.episode(t, speed, &episode);
         }
 
@@ -736,7 +739,7 @@ impl Pif {
     fn episode(&mut self, t: f64, speed: f64, episode: &driver::Episode) {
         self.episodes = self.episodes.saturating_add(1);
         let hunt = self.metrics.last_report.hunt;
-        let decision = driver::classify(episode, &self.ring, hunt, t);
+        let decision = driver::classify(episode, hunt);
         let index = band(speed);
         match decision.class {
             driver::Class::Excluded => {}

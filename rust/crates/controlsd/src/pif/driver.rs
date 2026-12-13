@@ -34,13 +34,17 @@ pub enum Class {
     Uncertain,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Episode {
     pub start: f64,
     pub end: f64,
     pub peak_lambda: f64,
     pub lambda_sum: f64,
     pub frames: u32,
+    /// The 1.5 s before the grip (plus 0.5 s more for the indicator guard),
+    /// copied when the grip starts: the episode can outlast the 3 s ring, and
+    /// its cause is always in the seconds *before* it.
+    pub pre: Vec<super::ring::Frame>,
 }
 
 impl Episode {
@@ -87,6 +91,7 @@ pub struct Driver {
     peak_lambda: f64,
     lambda_sum: f64,
     frames: u32,
+    pre: Vec<super::ring::Frame>,
     /// Consensus of the torque sign with the measured acceleration change, so a
     /// harness whose column torque is inverted shows up instead of teaching.
     pub sign_agreement: f64,
@@ -109,6 +114,7 @@ impl Default for Driver {
             peak_lambda: 0.,
             lambda_sum: 0.,
             frames: 0,
+            pre: Vec::new(),
             sign_agreement: 0.,
         }
     }
@@ -123,6 +129,7 @@ impl Driver {
         pressed: bool,
         lambda: f64,
         accel_rate: f64,
+        ring: &Ring,
     ) -> Option<Episode> {
         if pressed {
             let restart = !self.pressed || t - self.end > MERGE;
@@ -131,6 +138,8 @@ impl Driver {
                 self.peak_lambda = 0.;
                 self.lambda_sum = 0.;
                 self.frames = 0;
+                // Frames 1..=200: the grip's own frame is 0 and is not a cause.
+                self.pre = (1..=PRE + 50).filter_map(|back| ring.get(back)).collect();
             }
             self.pressed = true;
             self.end = t;
@@ -164,6 +173,7 @@ impl Driver {
             peak_lambda: self.peak_lambda,
             lambda_sum: self.lambda_sum,
             frames: self.frames,
+            pre: std::mem::take(&mut self.pre),
         }
     }
     pub fn reset(&mut self) {
@@ -171,19 +181,14 @@ impl Driver {
     }
 }
 
-/// Classify a finished episode against the ring (pre-window statistics).
-pub fn classify(episode: &Episode, ring: &Ring, hunt: f64, now: f64) -> Decision {
+/// Classify a finished episode from the window captured before it started.
+pub fn classify(episode: &Episode, hunt: f64) -> Decision {
     let mut decision = Decision::default();
     let duration = episode.duration();
-    let start_back = ((now - episode.start) * 100.).round().max(0.) as usize;
-    // 1.5 s before the grip (spec DRIVER_W_PRE), and 2 s before it for the
-    // indicator / steer-rate exclusion.
-    let pre: Vec<super::ring::Frame> = (start_back..start_back + PRE)
-        .filter_map(|back| ring.get(back))
-        .collect();
-    let guard: Vec<super::ring::Frame> = (start_back..start_back + 200)
-        .filter_map(|back| ring.get(back))
-        .collect();
+    // 1.5 s before the grip (spec DRIVER_W_PRE) for the statistics, and the
+    // extra 0.5 s kept beside it for the indicator / steer-rate exclusion.
+    let pre: Vec<super::ring::Frame> = episode.pre.iter().take(PRE).copied().collect();
+    let guard: Vec<super::ring::Frame> = episode.pre.clone();
     if pre.len() < 20 {
         decision.class = Class::Uncertain;
         return decision;
@@ -306,10 +311,11 @@ mod tests {
     #[test]
     fn episodes_need_a_release_gap_to_finish() {
         let mut driver = Driver::default();
-        assert!(driver.frame(1.0, true, 1.0, 0.1).is_none());
-        assert!(driver.frame(1.1, true, 1.0, 0.1).is_none());
-        assert!(driver.frame(1.2, false, 0., 0.).is_none());
-        let episode = driver.frame(1.6, false, 0., 0.).expect("finished");
+        let ring = Ring::default();
+        assert!(driver.frame(1.0, true, 1.0, 0.1, &ring).is_none());
+        assert!(driver.frame(1.1, true, 1.0, 0.1, &ring).is_none());
+        assert!(driver.frame(1.2, false, 0., 0., &ring).is_none());
+        let episode = driver.frame(1.6, false, 0., 0., &ring).expect("finished");
         assert!((episode.duration() - 0.1).abs() < 1e-9);
         assert!(episode.frames >= 2);
     }
@@ -318,6 +324,10 @@ mod tests {
         for i in 0..frames {
             ring.push(f(i));
         }
+    }
+
+    fn pre_of(ring: &Ring) -> Vec<Frame> {
+        (1..=PRE + 50).filter_map(|back| ring.get(back)).collect()
     }
 
     #[test]
@@ -339,10 +349,51 @@ mod tests {
             peak_lambda: 1.5,
             lambda_sum: 0.,
             frames: 50,
+            pre: pre_of(&ring),
         };
-        let decision = classify(&episode, &ring, 0.2, 4.0);
+        let decision = classify(&episode, 0.2);
         assert_eq!(decision.class, Class::Assist);
         assert!(decision.weight > 0.3);
+    }
+
+    #[test]
+    fn an_episode_longer_than_the_ring_is_still_classified() {
+        // 5 s grip: its start is long gone from the 3 s ring, but the pre-window
+        // was copied when the grip began, so the cause is still there.
+        let mut ring = Ring::default();
+        fill(&mut ring, 400, |_| Frame {
+            a_des: 1.5,
+            error: 0.4,
+            u_req: 0.4,
+            speed: 15.,
+            t_col: 100.,
+            rate: 20.,
+            ..Frame::default()
+        });
+        let mut driver = Driver::default();
+        let ring_at_grip = ring.clone();
+        ring.push(Frame {
+            a_des: 1.5,
+            error: 0.4,
+            u_req: 0.4,
+            speed: 15.,
+            t_col: 140.,
+            rate: 20.,
+            ..Frame::default()
+        });
+        assert!(driver.frame(4.0, true, 0.9, 0.2, &ring).is_none());
+        driver.pre = (1..=PRE + 50)
+            .filter_map(|back| ring_at_grip.get(back))
+            .collect();
+        let episode = Episode {
+            start: 4.0,
+            end: 9.0,
+            peak_lambda: 1.4,
+            lambda_sum: 0.,
+            frames: 500,
+            pre: std::mem::take(&mut driver.pre),
+        };
+        assert_eq!(classify(&episode, 0.2).class, Class::Assist);
     }
 
     #[test]
@@ -364,8 +415,9 @@ mod tests {
             peak_lambda: 1.5,
             lambda_sum: 0.,
             frames: 50,
+            pre: pre_of(&ring),
         };
-        let decision = classify(&episode, &ring, 0.2, 4.0);
+        let decision = classify(&episode, 0.2);
         assert_eq!(decision.class, Class::Saturated);
     }
 
@@ -388,8 +440,9 @@ mod tests {
             peak_lambda: 1.5,
             lambda_sum: 0.,
             frames: 50,
+            pre: pre_of(&ring),
         };
-        let decision = classify(&episode, &ring, 0.2, 4.0);
+        let decision = classify(&episode, 0.2);
         assert_eq!(decision.class, Class::Excluded);
     }
 }
