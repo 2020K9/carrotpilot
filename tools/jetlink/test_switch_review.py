@@ -319,7 +319,10 @@ def test_next_boot_downloads_verifies_unpacks_activates(old_root, tmp_path, corr
   print('MEASURE next boot', json.dumps(out))
   assert out['gate'] is True
   if corrupt:
-    assert out['state'] == 'failed' and 'checksum' in out['error'] and not out['done']
+    # 2026-12-02 (5567f3e58): a rejected update keeps the previous release and writes READY for it so the
+    # vehicle starts this boot with model output; state/error stay 'failed' for the comma and the next boot
+    # retries the download. So done is True even though the install failed.
+    assert out['state'] == 'failed' and 'checksum' in out['error'] and out['done']
     assert os.readlink(rt / 'current') == before
     assert not (rt / 'releases' / commit).exists()
     return
