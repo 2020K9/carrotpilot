@@ -531,10 +531,6 @@ pub fn run(
                     car: sources.car,
                     navigation,
                     lane: bus::nav_lane(&subscribers.state).unwrap_or(None),
-                    // 12-09 drive (00000d14): the aux head's stop line jumped 8-24 m and
-                    // held left turns past TMAP's point, and its lines held right turns
-                    // to the end; turn timing is the recognizer's line and TMAP again.
-                    stop_line: bus::stop_line(&subscribers.state, rpy, v_ego, desire_now),
                     radar: sources.radar,
                     noo_line_block,
                     // Off since the 12-09 drive (00000d14): the aux head's lines held
