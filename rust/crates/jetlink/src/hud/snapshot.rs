@@ -638,7 +638,7 @@ mod tests {
         target.set_log_mono_time(7);
         let mut delay = target.init_live_delay();
         delay.set_lateral_delay(0.1);
-        delay.set_cal_perc(42.);
+        delay.set_cal_perc(42);
         let bytes = capnp::serialize::write_message_to_words(&out);
         let shown = capnp_fields(&bytes).expect("a liveDelay event is rebuilt");
         let message =
