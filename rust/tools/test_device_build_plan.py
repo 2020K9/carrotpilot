@@ -1,4 +1,5 @@
 """Offline planner and device shell tests. No device, network or Rust SDK needed."""
+import copy
 import hashlib
 import json
 import os
@@ -17,6 +18,17 @@ import device_build_plan as plan
 SOURCE = TOOLS.parent.parent
 CONFIG = json.loads((SOURCE / plan.CONFIG).read_text())
 
+EXPECTED = [
+  ("driving", 17, 23), ("pose", 3, 3), ("estimators", 3, 3),
+  ("guidance", 5, 6), ("support", 13, 15), ("radar", 2, 2),
+  ("xiaoge", 1, 2), ("recording", 4, 4), ("offline", 5, 9),
+  ("connectivity", 5, 7), ("services", 8, 14),
+]
+FULL = [f"{name} 6 {count}" for name, _, count in EXPECTED]
+CORE = set(("manager process-supervision runtime-launcher startup-ui ui-application carrot-man "
+            "carrot-recovery pandad card controlsd plannerd selfdrived jetlink model-runtime "
+            "driving-modeld dmonitoringd dmonitoringmodeld").split())
+
 
 def metadata(root):
   # A shared library, a renamed dependency and an indirect dependent.
@@ -25,6 +37,12 @@ def metadata(root):
     packages = plan.values(stage["args"], "-p")
     for binary in plan.values(stage["args"], "--bin"):
       name = binary if binary in packages else packages[0]
+      if binary == plan.HELPER:
+        name = plan.INSTALLER
+      elif name == "openpilot-carrot-server" and binary not in {
+        "openpilot-carrot-server", "openpilot-carrot-command", "openpilot-vision-test"
+      }:
+        name = "openpilot-control-tools"
       owners.setdefault(name, []).append(binary)
     for name in packages:
       owners.setdefault(name, [])
@@ -68,12 +86,53 @@ class Planner(unittest.TestCase):
     mode, stages, bins = plan.plan(CONFIG, None, None, None)
     self.assertEqual((mode, len(bins), len(set(bins))), ("full", 88, 88))
     self.assertNotIn(plan.HELPER, bins)
-    self.assertEqual([s[0] for s in stages], ["driving", "services"])
+    self.assertEqual([(name, len(plan.values(args, "-p")), len(targets))
+                      for name, args, targets in stages], EXPECTED)
+    self.assertEqual(set(plan.values(stages[0][1], "-p")), {"openpilot-" + n for n in CORE})
+    packages = [p for _, args, _ in stages for p in plan.values(args, "-p")]
+    self.assertEqual((len(packages), len(set(packages))), (66, 66))
+    self.assertEqual([b for _, _, targets in stages for b in targets], bins)
     for _, args, _ in stages:
       packages = plan.values(args, "-p")
       self.assertNotIn(plan.INSTALLER, packages)
       for group in plan.values(args, "--features"):
         self.assertTrue(all(f.split("/")[0] in packages for f in group.split(",")))
+
+
+  def test_invalid_configs(self):
+    def reject(data):
+      with patch.object(plan, "CONFIG") as file:
+        file.read_text.return_value = json.dumps(data)
+        with self.assertRaises(ValueError):
+          plan.config()
+
+    for bad in ["", "../x", "a.b", "A", "a" * 17, "driving", "all", "count", "stages"]:
+      data = copy.deepcopy(CONFIG)
+      data["stages"][1]["name"] = bad
+      reject(data)
+    reject({"stages": CONFIG["stages"][:1]})
+    for key in ("-p", "--bin"):
+      data = copy.deepcopy(CONFIG)
+      args = data["stages"][1]["args"]
+      args[args.index(key) + 1] = plan.values(data["stages"][0]["args"], key)[0]
+      reject(data)
+    for item in (plan.HELPER, plan.INSTALLER):
+      data = copy.deepcopy(CONFIG)
+      args = data["stages"][-1]["args"]
+      args[args.index(item)] = "unexpected"
+      reject(data)
+
+  def test_selected_commands(self):
+    with patch.object(plan, "metadata", return_value=metadata(Path("/repo"))), \
+         patch.object(plan, "ready", return_value=True):
+      mode, stages, all_bins = plan.plan(CONFIG, ["rust/crates/card/src/main.rs"], None, None)
+    self.assertEqual((mode, len(all_bins)), ("partial", 88))
+    self.assertEqual([(name, plan.values(args, "-p")) for name, args, _ in stages],
+                     [("driving", ["openpilot-card"]), ("services", ["openpilot-carrot-server"])])
+    self.assertEqual(plan.values(stages[0][1], "--features"), ["openpilot-card/native"])
+    self.assertEqual(plan.values(stages[1][1], "--features"), [])
+    self.assertEqual(set(stages[1][2]), {"openpilot-carrot-server", "openpilot-carrot-command",
+                                        "openpilot-vision-test"})
 
 
 FAKE = r"""#!/usr/bin/env python3
@@ -86,7 +145,11 @@ if "metadata" in args:
 assert "--offline" in args and "--locked" in args and "--release" in args
 bins = [args[i+1] for i,a in enumerate(args) if a=="--bin"]
 assert "openpilot-runtime-install" not in bins
-stage = "driving" if "openpilot-card" in bins else "services"
+config = json.loads(Path("rust/ci/runtime/build-args.json").read_text())
+packages = [args[i+1] for i,a in enumerate(args) if a=="-p"]
+stage, = [s["name"] for s in config["stages"] if bins and packages and
+          set(bins + packages).issubset(s["args"])]
+assert "openpilot-runtime-installer" not in packages
 with open("calls", "a") as out:
   print(stage, args[args.index("-j")+1], len(bins), file=out)
 if os.getenv("FAIL")==stage:
@@ -100,7 +163,7 @@ for name in bins:
     continue
   target.write_text("#!/bin/sh\nexit 0\n")
   target.chmod(0o755)
-if os.getenv("DROP") and len(bins)==1:
+if os.getenv("DROP") and packages == ["openpilot-carrot-server"]:
   (folder / "openpilot-manager").unlink(missing_ok=True)
 print(json.dumps({"stage":stage}))
 """
@@ -161,33 +224,39 @@ class Device(unittest.TestCase):
     return self.calls.read_text().splitlines()
 
   def test_cycle(self):
-    self.assertEqual(self.build(), ["driving 6 48", "services 6 40"])
-    self.assertEqual(len((self.store / "artifacts.jsonl").read_text().splitlines()), 2)
+    self.assertEqual(self.build(), FULL)
+    messages = (self.store / "artifacts.jsonl").read_text().splitlines()
+    self.assertEqual([json.loads(line)["stage"] for line in messages], [n for n, _, _ in EXPECTED])
+    log = (self.store / "build.log").read_text()
+    for i, (name, _, _) in enumerate(EXPECTED, 1):
+      self.assertIn(f"[{i}/{len(EXPECTED)}] {name} complete", log)
     self.assertEqual(self.build(), [])
     self.commit("docs/test.md")
     self.assertEqual(self.build(), [])
     self.commit("rust/crates/common-test/src/lib.rs")
-    self.assertEqual(self.build(), ["driving 6 1", "services 6 1"])
+    self.assertEqual(self.build(), ["driving 6 1", "services 6 3"])
     self.assertFalse((self.store / "artifacts.jsonl").exists())
     self.commit("rust/crates/carrot-server/src/lib.rs")
-    self.assertEqual(self.build(DROP="1"), ["services 6 1", "driving 6 48", "services 6 40"])
+    self.assertEqual(self.build(DROP="1"), ["services 6 3"] + FULL)
     (self.root / "rust/bin/openpilot-manager").write_bytes(b"")
-    self.assertEqual(self.build(), ["driving 6 48", "services 6 40"])
+    self.assertEqual(self.build(), FULL)
 
   def test_missing_cache_and_unknown_revision(self):
-    both = ["driving 6 48", "services 6 40"]
-    self.assertEqual(self.build(), both)
+    self.assertEqual(self.build(), FULL)
     (self.store / "target/aarch64-unknown-linux-gnu/release/openpilot-card").unlink()
     self.commit("rust/crates/carrot-server/src/lib.rs")
-    self.assertEqual(self.build(), both)
+    self.assertEqual(self.build(), FULL)
     self.stamp.write_text("a" * 40)
-    self.assertEqual(self.build(), both)
+    self.assertEqual(self.build(), FULL)
 
   def test_stop_and_retry(self):
     self.assertEqual(self.build(False, FAIL="driving"),
-                     ["driving %s 48" % j for j in (6, 4, 3, 2)])
+                     ["driving %s 23" % j for j in (6, 4, 3, 2)])
     self.assertFalse((self.root / "rust/bin/openpilot-card").exists())
-    self.assertEqual(len(self.build(False, FAIL="services")), 5)
+    self.assertEqual(self.build(False, FAIL="radar"),
+                     FULL[:5] + ["radar %s 2" % j for j in (6, 4, 3, 2)])
+    self.assertEqual(self.build(False, FAIL="services"),
+                     FULL[:-1] + ["services %s 14" % j for j in (6, 4, 3, 2)])
     self.assertFalse((self.root / "rust/bin/openpilot-card").exists())
     self.build(False, OMIT="openpilot-manager")
     self.assertFalse((self.root / "rust/bin/openpilot-card").exists())

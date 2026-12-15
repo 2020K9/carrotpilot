@@ -296,8 +296,12 @@ prepare() {
   mapfile -t stages < "$plan/stages" || fail 'Missing build stages'
   mapfile -t binaries < "$plan/install" || fail 'Missing install list'
   mapfile -t required < "$plan/all" || fail 'Missing runtime list'
-  (( ${#required[@]} )) || fail 'Empty runtime list'
-  [[ $mode == partial || ( $mode == full && ${#stages[@]} == 2 ) ]] ||
+  local count
+  read -r count < "$plan/count" || fail 'Missing stage count'
+  [[ $count =~ ^[0-9]+$ ]] && (( count >= 2 && ${#required[@]} == 88 )) ||
+    fail 'Invalid runtime inventory'
+  [[ $mode == partial || ( $mode == full && ${#stages[@]} == "$count" &&
+       ${#binaries[@]} == ${#required[@]} ) ]] ||
     fail 'Invalid device build plan'
   status "Build plan: $mode, ${#binaries[@]}/${#required[@]} binaries"
 }
@@ -369,7 +373,7 @@ prepare auto
 run_stages
 if [[ $mode == partial ]] && { ! complete_set "$output" "${required[@]}" ||
     ! complete_set rust/bin "${required[@]}" openpilot-runtime-install; }; then
-  status 'Incomplete runtime, rebuilding both stages'
+  status 'Incomplete runtime, rebuilding all stages'
   prepare full
   run_stages
 fi

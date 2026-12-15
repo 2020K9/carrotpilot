@@ -20,13 +20,30 @@ def values(args, key):
 def config():
   data = json.loads(CONFIG.read_text())
   stages = data["stages"]
-  if [s["name"] for s in stages] != ["driving", "services"]:
-    raise ValueError("unexpected device stages")
+  if not isinstance(stages, list) or len(stages) < 2:
+    raise ValueError("expected at least two device stages")
+  # Stage arguments share a directory with these plan files.
+  names = {"common", "all", "install", "stages", "count"}
   seen = set()
   for stage in stages:
+    name = stage["name"]
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9_-]{1,16}", name) or name in names:
+      raise ValueError("invalid or duplicate stage name")
+    names.add(name)
     args = stage["args"]
-    if len(args) % 2 or set(args[::2]) != {"-p", "--bin", "--features"}:
+    if len(args) % 2 or not {"-p", "--bin"} <= set(args[::2]) <= {"-p", "--bin", "--features"}:
       raise ValueError("invalid build options")
+    packages = set(values(args, "-p"))
+    binaries = set(values(args, "--bin"))
+    if not packages - {INSTALLER} or not binaries - {HELPER}:
+      raise ValueError("stage has no device targets")
+    if (INSTALLER in packages) != (HELPER in binaries):
+      raise ValueError("installer and helper must share a stage")
+    for group in values(args, "--features"):
+      for feature in group.split(","):
+        owner, _, flag = feature.partition("/")
+        if owner not in packages or not flag:
+          raise ValueError("feature outside its stage: " + feature)
     for key in ("-p", "--bin"):
       for name in values(args, key):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", name) or (key, name) in seen:
@@ -34,6 +51,8 @@ def config():
         seen.add((key, name))
   if ("--bin", HELPER) not in seen or ("-p", INSTALLER) not in seen:
     raise ValueError("missing installer entry")
+  if sum(key == "-p" for key, _ in seen) != 67 or sum(key == "--bin" for key, _ in seen) != 89:
+    raise ValueError("expected 66 packages and 88 binaries plus the installer pair")
   return data
 
 
@@ -120,8 +139,6 @@ def plan(data, paths, output, installed):
   bins = [b for s in stages for b in values(s["args"], "--bin") if b != HELPER]
   selected = None
   owners = {}
-  # Only -p roots can own a requested --bin. Other members may share the name.
-  roots = {n for stage in stages for n in values(stage["args"], "-p")}
   if paths is not None and ready(installed, bins + [HELPER]) and ready(output, bins):
     try:
       selected, owners = select(paths, metadata(), stages) if paths else (set(), {})
@@ -164,6 +181,7 @@ def main():
   common = data["common"]
   if common[:2] != ["cargo", "build"] or "--locked" not in common:
     raise ValueError("invalid common command")
+  lines(directory / "count", [str(len(data["stages"]))])
   lines(directory / "common", common[2:])
   lines(directory / "all", bins)
   lines(directory / "install", [name for _, _, targets in stages for name in targets])
