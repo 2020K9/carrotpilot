@@ -480,7 +480,9 @@ pub fn run(
             let mut noo_line_block = [false; 2];
             if let Some(aux) = prediction.noo_aux.as_ref() {
                 let aux_now = process::monotonic();
-                let out = noo_aux_filter.update(aux, f64::from(sources.car.get_v_ego()), aux_now);
+                let mut next = noo_aux_filter.clone();
+                next.set_vision(noo_aux::read_vision(&subscribers.state, aux_now));
+                let out = next.update(aux, v_ego, aux_now);
                 noo_line_block = out.line_block;
                 publishers.send(
                     "nooAux",
