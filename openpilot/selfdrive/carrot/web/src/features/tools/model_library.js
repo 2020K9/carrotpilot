@@ -22,6 +22,7 @@ const ORIN_CHOICES = [
   ["default", null],
   ["n16", "N16 Nav", "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a"],
   ["n16-kr-v8", "N16 KR v8", "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e"],
+  ["n16-kr-t6w5", "N16 KR T6w5 (carrot)", "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a"],
 ];
 const CINQUE_V2 = "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec";
 
@@ -181,7 +182,7 @@ export function renderLibrary(library, force = false, host = null) {
     const orinLabel = text("label", t("orin_label"));
     const orin = document.createElement("select");
     for (const [id, name] of ORIN_CHOICES) {
-      const option = text("option", id === "default" ? t("orin_default") : id === "n16-kr-v8" ? `${name} (${t("orin_trial")})` : name);
+      const option = text("option", id === "default" ? t("orin_default") : id === "n16-kr-t6w5" ? `${name} (시뮬레이션 기준 미달 · 테스트용)` : id === "n16-kr-v8" ? `${name} (${t("orin_trial")})` : name);
       option.value = id;
       orin.append(option);
     }
