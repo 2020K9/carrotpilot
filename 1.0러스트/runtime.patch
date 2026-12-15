@@ -1,0 +1,265 @@
+--- a/launch_env.sh
++++ b/launch_env.sh
+@@ -16,7 +16,7 @@
+ export QCOM_PRIORITY=12
+ 
+ if [ -z "$AGNOS_VERSION" ]; then
+-  export AGNOS_VERSION="19.8-carrot-bt1"
++  export AGNOS_VERSION="20.8-carrot-k9"
+ fi
+ 
+ export STAGING_ROOT="/data/safe_staging"
+--- a/launch_chffrplus.sh
++++ b/launch_chffrplus.sh
+@@ -199,6 +199,10 @@
+ }
+ 
+ function agnos_init {
++  if [[ $(< /VERSION) != 20.8-carrot-k9 ]]; then
++    echo 'K9 trial requires 20.8-carrot-k9. OS update disabled.' >&2
++    return 1
++  fi
+   # TODO: move this to agnos
+   sudo rm -f /data/etc/NetworkManager/system-connections/*.nmmeta
+   rm -f /data/scons_cache/config.lock
+@@ -210,58 +214,7 @@
+   sudo chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
+   sudo chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
+ 
+-  export AGNOS_UPDATE_CONFIRMATION_FILE="${AGNOS_UPDATE_CONFIRMATION_FILE:-/data/agnos-update-confirmed}"
+-
+-  # Check if AGNOS update is required
+-  if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
+-    AGNOS_PY="$DIR/openpilot/system/hardware/tici/agnos.py"
+-    MANIFEST="$DIR/openpilot/system/hardware/tici/agnos.json"
+-    MODEL="$(tr -d '\000\r\n' 2>/dev/null < /sys/firmware/devicetree/base/model | tr '[:upper:]' '[:lower:]')"
+-    MODEL="${MODEL#comma }"
+-    if [ "$MODEL" = "c3" ] || [ "$MODEL" = "tici" ]; then
+-      MANIFEST="$DIR/openpilot/system/hardware/tici/agnos-tici.json"
+-    fi
+-    echo "AGNOS_PY=${AGNOS_PY}"
+-    echo "MANIFEST=${MANIFEST}"
+-    echo "MODEL=${MODEL}"
+-
+-    # A completed inactive slot only needs activation and a reboot. Check this
+-    # before any network or standalone-UI dependency work.
+-    if python3 "$AGNOS_PY" --verify "$MANIFEST"; then
+-      echo "Verified AGNOS update activated; rebooting."
+-      if sudo reboot; then
+-        while true; do sleep 1; done
+-      fi
+-      show_agnos_update_failure "The updated slot is ready, but the reboot command failed."
+-      return 1
+-    fi
+-
+-    if python3 -c "import jeepney" > /dev/null 2>&1; then
+-      echo "jeepney already installed."
+-    else
+-      echo "Installing the AGNOS updater UI dependency."
+-      if ! python3 -m pip install --target "$PYDEPS" --upgrade --timeout 15 --retries 2 jeepney; then
+-        show_agnos_update_failure "The updater UI dependency could not be installed. Check the network, then retry."
+-        return 1
+-      fi
+-    fi
+-
+-    local AGNOS_UI_LOG="/data/agnos-updater-ui.log"
+-    local ui_result
+-    : > "$AGNOS_UI_LOG"
+-    for attempt in 1 2 3; do
+-      echo "Starting AGNOS updater UI (${attempt}/3)." | tee -a "$AGNOS_UI_LOG"
+-      python3 "$DIR/openpilot/system/ui/updater.py" "$AGNOS_PY" "$MANIFEST" 2>&1 | tee -a "$AGNOS_UI_LOG"
+-      ui_result=${PIPESTATUS[0]}
+-      echo "AGNOS updater UI exited with status ${ui_result}." | tee -a "$AGNOS_UI_LOG"
+-      sleep 2
+-    done
+-
+-    show_agnos_update_failure "The automatic updater stopped three times. Check the updater log for the failure."
+-    return 1
+-  else
+-    rm -f "$AGNOS_UPDATE_CONFIRMATION_FILE"
+-  fi
++  return 0
+ }
+ 
+ function start_carrot_recovery {
+--- a/rust/crates/runtime-launcher/src/bootstrap/system.rs
++++ b/rust/crates/runtime-launcher/src/bootstrap/system.rs
+@@ -1,11 +1,10 @@
+-use super::{pause, wait, Paths};
+-use crate::{watchdog::Server, Error};
++use super::Paths;
++use crate::Error;
+ use std::{
+     env, fs,
+     os::unix::fs::PermissionsExt,
+     process::Command,
+-    sync::atomic::{AtomicBool, Ordering},
+-    time::Duration,
++    sync::atomic::AtomicBool,
+ };
+ 
+ fn available(name: &str) -> bool {
+@@ -57,9 +56,17 @@
+     Ok(())
+ }
+ 
+-pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
++pub(super) fn agnos(paths: &Paths, _stopped: &AtomicBool) -> Result<(), Error> {
+     if !paths.system.join("AGNOS").is_file() {
+         return Ok(());
++    }
++    // Never mark an unexpected slot successful or invoke the legacy manifest.
++    let version = fs::read_to_string(paths.system.join("VERSION"))?;
++    if version.trim() != "20.8-carrot-k9" {
++        return Err(Error::Configuration(format!(
++            "K9 trial requires 20.8-carrot-k9, found {}. OS update disabled.",
++            version.trim()
++        )));
+     }
+     if let Ok(entries) = fs::read_dir(paths.data.join("etc/NetworkManager/system-connections")) {
+         for entry in entries.flatten() {
+@@ -85,69 +92,5 @@
+         .args(["chmod", "660"])
+         .args(&devices)
+         .status();
+-    let confirmation = env::var_os("AGNOS_UPDATE_CONFIRMATION_FILE")
+-        .map_or_else(|| paths.data.join("agnos-update-confirmed"), Into::into);
+-    if fs::read_to_string(paths.system.join("VERSION"))
+-        .unwrap_or_default()
+-        .trim_end_matches('\n')
+-        == "19.8-carrot-bt1"
+-    {
+-        let _ = fs::remove_file(confirmation);
+-        return Ok(());
+-    }
+-    let model =
+-        fs::read(paths.system.join("sys/firmware/devicetree/base/model")).unwrap_or_default();
+-    let model = String::from_utf8_lossy(&model)
+-        .replace(['\0', '\r', '\n'], "")
+-        .to_lowercase();
+-    let model = model.strip_prefix("comma ").unwrap_or(&model);
+-    let filename = if matches!(model, "c3" | "tici") {
+-        "agnos-tici.json"
+-    } else {
+-        "agnos.json"
+-    };
+-    let manifest = paths
+-        .repository
+-        .join("openpilot/system/hardware/tici")
+-        .join(filename);
+-    let updater = paths.binary("openpilot-agnos");
+-    let verify = Command::new(&updater)
+-        .arg("--verify")
+-        .arg(&manifest)
+-        .spawn()?;
+-    if Server(verify).finish(stopped)?.success() {
+-        if stopped.load(Ordering::Relaxed) {
+-            return Ok(());
+-        }
+-        if Command::new("sudo").arg("reboot").status()?.success() {
+-            wait(stopped);
+-            return Ok(());
+-        }
+-        return Err(Error::Configuration(
+-            "verified AGNOS update is ready, but reboot failed".into(),
+-        ));
+-    }
+-    let log = paths.data.join("agnos-updater-ui.log");
+-    fs::write(&log, "")?;
+-    for attempt in 1..=3 {
+-        if stopped.load(Ordering::Relaxed) {
+-            return Ok(());
+-        }
+-        println!(
+-            "Starting AGNOS updater UI ({attempt}/3); log {}",
+-            log.display()
+-        );
+-        let output = fs::OpenOptions::new().append(true).open(&log)?;
+-        let child = Command::new(paths.binary("openpilot-agnos-updater"))
+-            .arg(&updater)
+-            .arg(&manifest)
+-            .current_dir(&paths.repository)
+-            .stdout(output.try_clone()?)
+-            .stderr(output)
+-            .spawn()?;
+-        let status = Server(child).finish(stopped)?;
+-        println!("AGNOS updater UI exited: {status}");
+-        pause(Duration::from_secs(2), stopped);
+-    }
+-    Err(Error::Configuration("AGNOS automatic updater stopped three times; inspect agnos-updater-ui.log and use recovery port 6999".into()))
++    Ok(())
+ }
+--- a/rust/crates/updated/src/overlay.rs
++++ b/rust/crates/updated/src/overlay.rs
+@@ -252,38 +252,10 @@
+                 current.as_deref().unwrap_or("None")
+             ),
+         )?;
+-        if current.as_deref() == Some(&updated) {
+-            return Ok(());
+-        }
+-        common::set_consistent_flag(paths, &paths.finalized(), false)?;
+-        report::info(
+-            self.context.logger,
+-            &format!("Beginning background installation for AGNOS {updated}"),
+-        )?;
+-        self.params.alert("Offroad_NeosUpdate", true, None)?;
+-        let mut manifest = paths
+-            .merged()
+-            .join("openpilot/system/hardware/tici/agnos.json");
+-        match fs::read_to_string(paths.system("/sys/firmware/devicetree/base/model")) {
+-            Ok(model) => {
+-                let model = model.replace('\0', "").trim().to_lowercase();
+-                let model = model.strip_prefix("comma ").unwrap_or(&model);
+-                println!("[agnos] device model: {model}");
+-                if matches!(model, "c3" | "tici") {
+-                    manifest = paths
+-                        .merged()
+-                        .join("openpilot/system/hardware/tici/agnos-tici.json");
+-                    println!("[agnos] manifest_path: {}", manifest.display());
+-                }
+-            }
+-            Err(error) if error.kind() != std::io::ErrorKind::InvalidData => {
+-                println!("[agnos] model read failed: {error}")
+-            }
+-            Err(error) => return Err(error.into()),
+-        }
+-        let slot = self.context.agnos.get_target_slot_number()?;
+-        self.context.agnos.flash_agnos_update(&manifest, slot)?;
+-        self.params.alert("Offroad_NeosUpdate", false, None)?;
++        // The trial has no published flash manifest. Reject cross-OS updates.
++        if current.as_deref() != Some("20.8-carrot-k9") || updated != "20.8-carrot-k9" {
++            return Err(Error::Contract("K9 trial cannot change AGNOS slots"));
++        }
+         Ok(())
+     }
+ }
+--- a/rust/tools/device_build.sh
++++ b/rust/tools/device_build.sh
+@@ -7,7 +7,7 @@
+ root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+ cd "$root" || exit 1
+ head=$(git rev-parse HEAD) || exit 1
+-stamp=rust/.device-built
++stamp=rust/.device-built-k9-20.8
+ planner=rust/tools/device_build_plan.py
+ previous=
+ if [[ -f $stamp && -x rust/bin/openpilot-runtime-install && -s rust/bin/openpilot-runtime-install ]]; then
+@@ -34,7 +34,7 @@
+   git update-index -q --refresh || true
+ fi
+ 
+-store=${OPENPILOT_BUILD_STORE:-/data/openpilot-build}
++store=${OPENPILOT_BUILD_STORE:-/data/openpilot-build-k9-20.8}
+ mkdir -p "$store" || exit 1
+ log=$store/build.log
+ : > "$log"
+@@ -264,7 +264,7 @@
+ export CXXFLAGS='--param ggc-min-expand=20 --param ggc-min-heapsize=32768'
+ export HOST_CC=$CC HOST_CXX=$CXX HOST_AR=$AR HOST_RANLIB=$RANLIB
+ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/aarch64-linux-gnu-gcc-13
+-export LIBCLANG_PATH=/usr/lib/llvm-18/lib OPENPILOT_CAPNP=$sdk/capnp/usr/bin/capnp
++export LIBCLANG_PATH=/usr/lib/llvm-20/lib OPENPILOT_CAPNP=$sdk/capnp/usr/bin/capnp
+ export FFMPEG_DIR=$sdk/ffmpeg STARTUP_UI_RAYLIB_ROOT=$sdk/raylib OPENPILOT_ORT_ROOT=$sdk/ort
+ export ENCODER_LIBYUV_LIB=$sdk/libyuv/lib LOCATIOND_EIGEN_INCLUDE=$sdk/eigen PARAMSD_EIGEN_INCLUDE=$sdk/eigen
+ export OPENPILOT_OPENCV_ROOT=$sdk/opencv OPENPILOT_WEBCAM_OPENCV_ROOT=$sdk/opencv
