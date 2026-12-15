@@ -8,7 +8,20 @@ root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$root" || exit 1
 head=$(git rev-parse HEAD) || exit 1
 stamp=rust/.device-built
-if [[ -x rust/bin/openpilot-launch && -f $stamp && $(<"$stamp") == "$head" ]]; then
+planner=rust/tools/device_build_plan.py
+previous=
+if [[ -f $stamp && -x rust/bin/openpilot-runtime-install && -s rust/bin/openpilot-runtime-install ]]; then
+  previous=$(<"$stamp")
+fi
+save_head() {
+  [[ $(git rev-parse HEAD) == "$head" ]] &&
+    printf '%s\n' "$head" > "$stamp.tmp" && mv -f "$stamp.tmp" "$stamp"
+}
+if [[ -n $previous && ! -L rust/bin ]] &&
+   python3 -I "$planner" skip "$previous" "$head"; then
+  if [[ $previous != "$head" ]]; then
+    save_head || exit 1
+  fi
   exit 0
 fi
 
@@ -109,6 +122,9 @@ install_update_helper() {
   [[ -d rust/bin && ! -L rust/bin ]] || return 0
   install -m 755 rust/tools/device_stage_update.sh rust/bin/openpilot-runtime-install
 }
+# Invalidate before any in-place writes. A reboot during installation must
+# never accept a mixed runtime, even if the checkout is rolled back.
+rm -f "$stamp" || fail 'Could not invalidate build stamp'
 install_update_helper
 start_ui
 for core in 4 5 6 7; do
@@ -152,6 +168,7 @@ bundle_id() { grep " $1\.tar\.zst\." device-inputs/MANIFEST | sha256sum | cut -d
 sdk=$store/sdk
 sdk_id=$(bundle_id sdk)
 if [[ ! -f $sdk/.id || $(<"$sdk/.id") != "$sdk_id" ]]; then
+  previous=
   status 'Preparing build tools'
   rm -rf "$sdk"
   unpack sdk "$sdk" || fail 'Could not unpack build tools'
@@ -160,6 +177,7 @@ fi
 assets_id=$(bundle_id assets)
 assets_stamp=rust/bin/.assets
 if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]]; then
+  previous=
   status 'Preparing runtime files'
   if [[ -L rust/bin ]]; then
     rm rust/bin || fail 'Could not replace the packaged runtime link'
@@ -258,6 +276,7 @@ export RUSTFLAGS
 deps=$store/target/aarch64-unknown-linux-gnu/release/deps
 if [[ -d $deps ]]; then
   while IFS= read -r -d '' broken; do
+    previous=
     unit=$(basename "$broken"); unit=${unit#lib}; unit=${unit%.*}
     hash=${unit##*-}
     [[ -n $hash && $hash != "$unit" ]] || continue
@@ -267,24 +286,25 @@ if [[ -d $deps ]]; then
   done < <(find "$deps" -maxdepth 1 -type f -size 0 ! -name '*.d' -print0)
 fi
 
-mapfile -t arguments < <(python3 -I -c '
-import json
-args = json.load(open("rust/ci/runtime/build-args.json"))
-for i, value in enumerate(args):
-  if value in ("--bin", "-p"):
-    if args[i + 1] not in ("openpilot-runtime-install", "openpilot-runtime-installer"):
-      print(value); print(args[i + 1])
-  elif value == "--features":
-    print(value); print(args[i + 1])
-')
-binaries=()
-for ((i = 0; i < ${#arguments[@]}; i++)); do
-  [[ ${arguments[i]} == --bin ]] && binaries+=("${arguments[i + 1]}")
-done
+output=$store/target/aarch64-unknown-linux-gnu/release
+plan=$(mktemp -d "$store/plan.XXXXXXXX") || fail 'Could not create build plan'
+trap 'rm -rf -- "$plan"; set_cpu_limit 1689600; stop_ui' EXIT
+prepare() {
+  mode=$(python3 -I "$planner" "$1" "$previous" "$head" "$plan" "$output" 2>> "$log") ||
+    fail 'Could not plan device build'
+  mapfile -t common < "$plan/common" || fail 'Missing build options'
+  mapfile -t stages < "$plan/stages" || fail 'Missing build stages'
+  mapfile -t binaries < "$plan/install" || fail 'Missing install list'
+  mapfile -t required < "$plan/all" || fail 'Missing runtime list'
+  (( ${#required[@]} )) || fail 'Empty runtime list'
+  [[ $mode == partial || ( $mode == full && ${#stages[@]} == 2 ) ]] ||
+    fail 'Invalid device build plan'
+  status "Build plan: $mode, ${#binaries[@]}/${#required[@]} binaries"
+}
 
 compile() {
   local jobs=$1 done=0 line
-  status "Compiling with $jobs jobs"
+  status "$progress: compiling with $jobs jobs"
   # The compiler, not the display or recovery server, is what the kernel should
   # stop when memory runs out; a smaller job count then continues its results.
   # Progress and diagnostics stay on stderr; the JSON list of every unit this
@@ -294,16 +314,16 @@ compile() {
     case $line in
       *Compiling*)
         done=$((done + 1))
-        [[ -n $ui ]] && echo "Compiling ${line##*Compiling } · $done" >> "$status_file"
+        [[ -n $ui ]] && echo "$progress: ${line##*Compiling } · $done" >> "$status_file"
         ;;
     esac
   done < <(
     echo 1000 > /proc/self/oom_score_adj
     exec taskset -c 0-7 cargo --config 'source.crates-io.replace-with="device-vendor"' \
       --config "source.device-vendor.directory=\"$sdk/vendor\"" \
-      build --manifest-path rust/Cargo.toml --locked --offline --release \
+      build "${common[@]}" --offline \
       --message-format=json-render-diagnostics \
-      --target aarch64-unknown-linux-gnu -j "$jobs" "${arguments[@]}" 2>&1 > "$store/artifacts.jsonl"
+      -j "$jobs" "${arguments[@]}" 2>&1 > "$plan/current.jsonl"
     )
   wait $!
   local result=$?
@@ -311,19 +331,58 @@ compile() {
   return $result
 }
 
-built=
+run_stages() {
+  local stage jobs built index=0 progress
+  : > "$plan/artifacts.jsonl" || fail 'Could not open artifact list'
+  for stage in "${stages[@]}"; do
+    index=$((index + 1))
+    progress="[$index/${#stages[@]}] $stage"
+    mapfile -t arguments < "$plan/$stage" || fail "Missing arguments for $stage"
+    (( ${#arguments[@]} )) || fail "Empty stage: $stage"
+    built=
+    for jobs in 6 4 3 2; do
+      if compile "$jobs"; then
+        built=1
+        break
+      fi
+      status "$progress stopped with $jobs jobs"
+    done
+    [[ -n $built ]] || fail "Compilation failed: $stage"
+    cat "$plan/current.jsonl" >> "$plan/artifacts.jsonl" || fail 'Could not record artifacts'
+    status "$progress complete"
+  done
+}
+
+complete_set() {
+  local folder=$1 name
+  shift
+  for name in "$@"; do
+    if [[ ! -f $folder/$name || ! -s $folder/$name || ! -x $folder/$name ]]; then
+      status "Missing or invalid: $folder/$name"
+      return 1
+    fi
+  done
+}
+
 compiled=0
-for jobs in 6 4 3 2; do
-  if compile "$jobs"; then
-    built=1
-    break
-  fi
-  status "Compile stopped with $jobs jobs"
-done
-[[ -n $built ]] || fail 'Compilation failed'
+prepare auto
+run_stages
+if [[ $mode == partial ]] && { ! complete_set "$output" "${required[@]}" ||
+    ! complete_set rust/bin "${required[@]}" openpilot-runtime-install; }; then
+  status 'Incomplete runtime, rebuilding both stages'
+  prepare full
+  run_stages
+fi
+complete_set "$output" "${required[@]}" || fail 'Incomplete build output'
+[[ $(git rev-parse HEAD) == "$head" ]] || fail 'Checkout changed during build'
+# Cleanup must never sweep other stages using a partial artifact list.
+if [[ $mode == full ]]; then
+  mv -f "$plan/artifacts.jsonl" "$store/artifacts.jsonl" || fail 'Could not publish artifact list'
+else
+  rm -f "$store/artifacts.jsonl" || fail 'Could not disable partial artifact sweep'
+fi
 
 status 'Installing'
-output=$store/target/aarch64-unknown-linux-gnu/release
 for binary in "${binaries[@]}"; do
   cp "$output/$binary" "rust/bin/.$binary.tmp" && mv "rust/bin/.$binary.tmp" "rust/bin/$binary" ||
     fail "Could not install $binary"
@@ -342,10 +401,12 @@ if [[ -d rust/bin/radarcan-dbc ]]; then
   done
 fi
 
+complete_set rust/bin "${required[@]}" openpilot-runtime-install ||
+  fail 'Installed runtime is incomplete'
 # A previous packaged runtime is no longer referenced by anything after this point.
 rm -rf rust/.runtime-packages rust/.runtime-active rust/.runtime-bootstrap \
   rust/.runtime-install-rollback rust/.runtime-install-journal.json rust/runtime-manifest.json
-echo "$head" > "$stamp"
+save_head || fail 'Could not commit build stamp'
 # One line the startup report carries (carrot_man appends this log's status
 # lines): an update that kept its build cache compiles only what changed.
 status "Build complete in $(($(uptime_s) - started))s: $compiled crates compiled for ${head:0:9}"

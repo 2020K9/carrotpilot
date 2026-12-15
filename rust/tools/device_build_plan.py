@@ -1,0 +1,177 @@
+"""Plan offline builds. Run from the checkout root with the device Python."""
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+CONFIG = Path("rust/ci/runtime/build-args.json")
+HELPER = "openpilot-runtime-install"
+INSTALLER = "openpilot-runtime-installer"
+BIN = Path("rust/bin")
+
+
+def values(args, key):
+  return [args[i + 1] for i in range(0, len(args), 2) if args[i] == key]
+
+
+def config():
+  data = json.loads(CONFIG.read_text())
+  stages = data["stages"]
+  if [s["name"] for s in stages] != ["driving", "services"]:
+    raise ValueError("unexpected device stages")
+  seen = set()
+  for stage in stages:
+    args = stage["args"]
+    if len(args) % 2 or set(args[::2]) != {"-p", "--bin", "--features"}:
+      raise ValueError("invalid build options")
+    for key in ("-p", "--bin"):
+      for name in values(args, key):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name) or (key, name) in seen:
+          raise ValueError("invalid or duplicate target: " + name)
+        seen.add((key, name))
+  if ("--bin", HELPER) not in seen or ("-p", INSTALLER) not in seen:
+    raise ValueError("missing installer entry")
+  return data
+
+
+def ready(folder, names):
+  for name in names:
+    path = folder / name
+    try:
+      if not path.is_file() or not os.access(path, os.X_OK) or not path.stat().st_size:
+        return False
+    except OSError:
+      return False
+  return True
+
+
+def changed(old, head):
+  if not re.fullmatch("[0-9a-f]{40}", old):
+    return None
+  if old == head:
+    return []
+  try:
+    raw = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z",
+                                   old, head, "--"])
+  except (OSError, subprocess.CalledProcessError):
+    return None
+  # Include deletions and both ends of moves. Unknown inputs (schemas, SDK,
+  # workspace config, assets, DBCs, etc.) must go through the full path.
+  return [os.fsdecode(p) for p in raw.split(b"\0") if p and not p.startswith(b"docs/")]
+
+
+def metadata():
+  return json.loads(subprocess.check_output([
+    "cargo", "metadata", "--format-version", "1", "--no-deps", "--offline",
+    "--locked", "--manifest-path", "rust/Cargo.toml"]))
+
+
+def select(paths, meta, stages):
+  root = Path(meta["workspace_root"]).parent
+  members = {Path(p["manifest_path"]).parent: p for p in meta["packages"]}
+  if not members or len(members) != len(meta["workspace_members"]):
+    raise ValueError("incomplete workspace")
+  reverse = defaultdict(set)
+  owners = {}
+  # Only -p roots can own a requested --bin. Other members may share the name.
+  roots = {n for stage in stages for n in values(stage["args"], "-p")}
+  for folder, pkg in members.items():
+    for dep in pkg["dependencies"]:
+      if dep["kind"] == "dev":
+        continue
+      if dep.get("path"):
+        source = Path(dep["path"])
+        if source in members:
+          reverse[members[source]["name"]].add(pkg["name"])
+        elif (root / "rust/crates") in source.parents:
+          raise ValueError("unknown local dependency")
+    for target in pkg["targets"]:
+      if pkg["name"] in roots and "bin" in target["kind"]:
+        name = target["name"]
+        if name in owners:
+          raise ValueError("ambiguous binary " + name)
+        owners[name] = pkg["name"]
+  for stage in stages:
+    packages = set(values(stage["args"], "-p"))
+    for name in values(stage["args"], "--bin"):
+      if owners.get(name) not in packages:
+        raise ValueError("unknown binary " + name)
+  pending = []
+  for path in paths:
+    parts = Path(path).parts
+    if len(parts) < 4 or parts[:2] != ("rust", "crates") or parts[-1] == "Cargo.toml":
+      raise ValueError("shared input or changed manifest")
+    folder = root.joinpath(*parts[:3])
+    pending.append(members[folder]["name"])
+  affected = set()
+  while pending:
+    name = pending.pop()
+    if name not in affected:
+      affected.add(name)
+      pending.extend(reverse[name])
+  return affected, owners
+
+
+def plan(data, paths, output, installed):
+  stages = data["stages"]
+  bins = [b for s in stages for b in values(s["args"], "--bin") if b != HELPER]
+  selected = None
+  owners = {}
+  # Only -p roots can own a requested --bin. Other members may share the name.
+  roots = {n for stage in stages for n in values(stage["args"], "-p")}
+  if paths is not None and ready(installed, bins + [HELPER]) and ready(output, bins):
+    try:
+      selected, owners = select(paths, metadata(), stages) if paths else (set(), {})
+    except (OSError, subprocess.CalledProcessError, KeyError, TypeError, ValueError) as exc:
+      print("Full build:", exc, file=sys.stderr)
+  result = []
+  for stage in stages:
+    args = stage["args"]
+    packages = [n for n in values(args, "-p") if n != INSTALLER
+                and (selected is None or n in selected)]
+    if not packages:
+      continue
+    targets = [b for b in values(args, "--bin") if b != HELPER
+               and (selected is None or owners[b] in packages)]
+    if not targets:
+      raise ValueError("empty target set")
+    features = [f for group in values(args, "--features") for f in group.split(",")
+                if f.partition("/")[0] in packages]
+    command = [v for n in packages for v in ("-p", n)]
+    command += [v for n in targets for v in ("--bin", n)]
+    if features:
+      command += ["--features", ",".join(features)]
+    result.append((stage["name"], command, targets))
+  return "full" if selected is None else "partial", result, bins
+
+
+def lines(path, items):
+  path.write_text("".join(item + "\n" for item in items))
+
+
+def main():
+  action, old, head = sys.argv[1:4]
+  data = config()
+  if action == "skip":
+    names = [b for s in data["stages"] for b in values(s["args"], "--bin")]
+    return int(not (ready(BIN, names) and changed(old, head) == []))
+  directory, output = map(Path, sys.argv[4:6])
+  paths = None if action == "full" else changed(old, head)
+  mode, stages, bins = plan(data, paths, output, BIN)
+  common = data["common"]
+  if common[:2] != ["cargo", "build"] or "--locked" not in common:
+    raise ValueError("invalid common command")
+  lines(directory / "common", common[2:])
+  lines(directory / "all", bins)
+  lines(directory / "install", [name for _, _, targets in stages for name in targets])
+  lines(directory / "stages", [name for name, _, _ in stages])
+  for name, args, _ in stages:
+    lines(directory / name, args)
+  print(mode)
+
+
+if __name__ == "__main__":
+  sys.exit(main())
