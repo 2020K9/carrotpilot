@@ -137,6 +137,7 @@ fn tesla_car(
             Ok(Light::Yellow) => 3,
             _ => 0,
         },
+        light_held: false,
         status: traffic.get_status()?.to_str()?.to_owned(),
     })
 }
@@ -157,6 +158,12 @@ fn noo_car(views: &Views<'_>) -> Result<Option<crate::tesla_traffic_stop::Car>, 
     car.sample = aux.get_sample_boot_time();
     car.stop_line_distance = f64::from(aux.get_stop_line_distance());
     car.light = aux.get_light();
+    car.light_held = crate::noo_signal_stop::held_light(
+        car.light,
+        aux.get_model_light(),
+        aux.get_turn(),
+        aux.get_left_arrow_prob(),
+    );
     car.status = String::new();
     Ok(Some(car))
 }

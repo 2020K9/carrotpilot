@@ -10,8 +10,8 @@
 //!   least [`REARM_DISTANCE_M`] (so an unprotected left on a straight green is one press);
 //! - the brake is not a release (with the brake the car stops anyway);
 //! - a red too close to stop at [`ENTRY_MAX_DECEL`] is not started (dilemma zone);
-//! - a light lost while moving releases after [`LIGHT_LOST_NS`]; standing at the line the
-//!   stop is held until a green or the gas.
+//! - a light lost while moving releases after [`LIGHT_LOST_NS`]; standing or rolling out at
+//!   the line ([`AT_LINE_M`], [`AT_LINE_SPEED`]) the stop is held until a green or the gas.
 use crate::tesla_traffic_stop::{Car, Decision, STOP_BUFFER};
 
 pub const MAX_AGE_NS: u64 = 500_000_000;
@@ -26,11 +26,24 @@ pub const LIGHT_LOST_NS: u64 = 2_000_000_000;
 pub const AUX_LOST_NS: u64 = 1_000_000_000;
 pub const REARM_CLEAR_NS: u64 = 3_000_000_000;
 pub const REARM_DISTANCE_M: f64 = 30.;
+/// First at the line: this close and this slow, a missing light is no reason to go. The red
+/// dropped out for 2.9-16 s in 3 of 16 recorded stops. A car standing in between puts the line
+/// more than 8 m ahead, so a stop behind another car still follows that car.
+pub const AT_LINE_M: f64 = 6.;
+pub const AT_LINE_SPEED: f64 = 2.;
 /// Past the line by this much: the stop is over.
 pub const PASSED_M: f64 = -3.;
 
 const RED: u8 = 1;
 const GREEN: u8 = 2;
+const YELLOW: u8 = 3;
+
+/// A route-adjusted green for a left turn also needs a current arrow.
+/// The auxiliary filter can retain both the colour and the arrow for 0.5 s.
+pub(crate) fn held_light(light: u8, raw: u8, turn: i8, arrow: f32) -> bool {
+    !matches!(raw, RED | GREEN | YELLOW)
+        || (turn == -1 && light == GREEN && !(0.5..=1.).contains(&arrow))
+}
 
 fn idle(reason: &str) -> Decision {
     Decision {
@@ -51,6 +64,7 @@ pub struct NooSignalStop {
     green_since: u64,
     green_count: u32,
     last_light: u64,
+    last_observed: u64,
     /// The latest stop line, dead-reckoned to `now` (NaN when none).
     line: f64,
     /// Released by the gas: metres still to drive before a red is taken again.
@@ -60,7 +74,7 @@ pub struct NooSignalStop {
 impl NooSignalStop {
     fn green_confirmed(&self) -> bool {
         self.green_count >= GREEN_CONFIRM_FRAMES
-            && self.last_sample.saturating_sub(self.green_since) >= GREEN_CONFIRM_NS
+            && self.last_observed.saturating_sub(self.green_since) >= GREEN_CONFIRM_NS
     }
 
     fn release(&mut self, extra_m: f64) {
@@ -81,11 +95,8 @@ impl NooSignalStop {
             0.
         };
         self.last_now = now;
-        let speed = if cs.v_ego.is_finite() {
-            cs.v_ego.max(0.)
-        } else {
-            0.
-        };
+        let speed_valid = cs.v_ego.is_finite() && cs.v_ego >= 0.;
+        let speed = if speed_valid { cs.v_ego } else { 0. };
         let step = speed * dt;
         if self.active {
             self.distance -= step;
@@ -97,7 +108,19 @@ impl NooSignalStop {
 
         // The light and the stop line, once per new sample.
         let sample = cs.sample;
-        let fresh = cs.valid && 0 < sample && sample <= now && now - sample <= MAX_AGE_NS;
+        let recent = sample > 0 && sample <= now && now - sample <= MAX_AGE_NS;
+        let vehicle_ready = cs.vehicle_ready();
+        let fresh = cs.valid && speed_valid && recent && vehicle_ready;
+        // Count observations, not elapsed time across a camera outage. A repeated
+        // read of the same fresh sample neither advances nor breaks a streak.
+        let gap = sample.checked_sub(self.last_sample);
+        if !fresh
+            || gap.is_none_or(|elapsed| elapsed > MAX_AGE_NS)
+            || sample.saturating_sub(self.last_observed) > MAX_AGE_NS
+        {
+            self.red_count = 0;
+            self.green_count = 0;
+        }
         if fresh && sample > self.last_sample {
             self.last_sample = sample;
             let age = (now - sample) as f64 / 1e9;
@@ -107,28 +130,34 @@ impl NooSignalStop {
                 f64::NAN
             };
             match cs.light {
-                RED => {
+                RED if !cs.light_held => {
                     if self.red_count == 0 {
                         self.red_since = sample;
                     }
-                    self.red_count += 1;
+                    self.red_count = self.red_count.saturating_add(1);
                     self.last_red = sample;
                     self.green_count = 0;
                 }
-                GREEN => {
+                GREEN if !cs.light_held => {
                     if self.green_count == 0 {
                         self.green_since = sample;
                     }
-                    self.green_count += 1;
+                    self.green_count = self.green_count.saturating_add(1);
                     self.red_count = 0;
                 }
+                // Bridge a short dropout without counting another observation.
+                RED => self.green_count = 0,
+                GREEN => self.red_count = 0,
                 _ => {
                     self.red_count = 0;
                     self.green_count = 0;
                 }
             }
-            if cs.light != 0 {
+            if matches!(cs.light, RED | GREEN | YELLOW) {
                 self.last_light = sample;
+                if !cs.light_held {
+                    self.last_observed = sample;
+                }
             }
             if self.active && self.line.is_finite() {
                 self.distance = self.line;
@@ -145,18 +174,10 @@ impl NooSignalStop {
         if !engaged {
             self.released = None;
         }
-        if !engaged
-            || !control_active
-            || !cs.drive
-            || !cs.can_valid
-            || cs.sensors_invalid
-            || cs.door_open
-            || cs.seatbelt_unlatched
-            || cs.parking_brake
-            || cs.acc_faulted
-            || cs.esp_disabled
-        {
-            // Off (a new engagement starts clean; a gas release is kept).
+        if !engaged || !control_active || !vehicle_ready {
+            // Reacquire the light after control returns. A gas release survives.
+            self.red_count = 0;
+            self.green_count = 0;
             self.active = false;
             return idle(if self.released.is_some() {
                 "driver_released"
@@ -174,7 +195,7 @@ impl NooSignalStop {
         }
 
         if self.active {
-            let hold_zone = speed < 0.3 && self.distance <= STOP_BUFFER + 1.;
+            let at_line = speed_valid && speed < AT_LINE_SPEED && self.distance <= AT_LINE_M;
             let warn = |reason: &str| Decision {
                 warn: true,
                 reason: reason.into(),
@@ -188,11 +209,11 @@ impl NooSignalStop {
                 self.release(0.);
                 return warn("passed_stop_line");
             }
-            if !hold_zone && now.saturating_sub(self.last_sample) > AUX_LOST_NS {
+            if !at_line && now.saturating_sub(self.last_sample) > AUX_LOST_NS {
                 self.active = false;
                 return warn("aux_lost");
             }
-            if !hold_zone && now.saturating_sub(self.last_light) > LIGHT_LOST_NS {
+            if !at_line && now.saturating_sub(self.last_light) > LIGHT_LOST_NS {
                 self.active = false;
                 return warn("signal_lost");
             }
@@ -313,6 +334,98 @@ mod tests {
     }
 
     #[test]
+    fn held_colour_and_arrow_are_distinct_from_new_detections() {
+        assert!(held_light(RED, 0, 0, 0.));
+        assert!(held_light(GREEN, RED, -1, 0.4));
+        assert!(held_light(GREEN, GREEN, -1, f32::NAN));
+        assert!(!held_light(GREEN, RED, -1, 0.5));
+        assert!(!held_light(RED, GREEN, -1, 0.));
+        assert!(!held_light(GREEN, GREEN, 0, 0.));
+    }
+
+    #[test]
+    fn held_frames_cannot_supply_the_missing_count_or_green_duration() {
+        let mut drive = Drive::new(0., 2.5);
+        drive.run(1, RED, false);
+        for _ in 0..5 {
+            drive.now += FRAME;
+            let mut car = drive.car(RED, false);
+            car.light_held = true;
+            assert!(!drive.stop.update(&car, drive.now, true, true).active);
+        }
+        assert!(!drive.run(2, RED, false).active);
+        assert!(drive.run(1, RED, false).hold);
+        assert!(drive.run(3, GREEN, false).hold);
+        for _ in 0..8 {
+            drive.now += FRAME;
+            let mut car = drive.car(GREEN, false);
+            car.light_held = true;
+            assert!(drive.stop.update(&car, drive.now, true, true).hold);
+        }
+        assert_eq!(drive.run(1, GREEN, false).reason, "green_released");
+    }
+
+    #[test]
+    fn a_gap_cannot_finish_a_red_or_release_a_held_stop_on_one_green() {
+        let mut drive = Drive::new(0., 2.5);
+        drive.run(3, RED, false);
+        drive.now += MAX_AGE_NS;
+        assert_eq!(drive.run(1, RED, false).reason, "confirming");
+        assert!(drive.run(4, RED, false).hold);
+        assert!(drive.run(2, GREEN, false).hold);
+        drive.now += MAX_AGE_NS;
+        assert!(drive.run(1, GREEN, false).hold);
+        assert!(drive.run(9, GREEN, false).hold);
+        assert_eq!(drive.run(1, GREEN, false).reason, "green_released");
+    }
+
+    #[test]
+    fn stale_or_invalid_samples_cannot_confirm_a_stop() {
+        let mut drive = Drive::new(10., 60.);
+        drive.run(3, RED, false);
+        let mut car = drive.car(RED, false);
+        for _ in 0..6 {
+            drive.now += FRAME;
+            assert!(!drive.stop.update(&car, drive.now, true, true).active);
+        }
+        car.valid = false;
+        assert!(!drive.stop.update(&car, drive.now, true, true).active);
+        assert_eq!(drive.run(1, RED, false).reason, "confirming");
+        drive.run(2, RED, false);
+        let car = drive.car(RED, false);
+        assert!(!drive.stop.update(&car, drive.now, false, false).active);
+        assert_eq!(drive.run(2, RED, false).reason, "confirming");
+    }
+
+    #[test]
+    fn invalid_vehicle_state_or_inactive_control_breaks_a_red_streak() {
+        for (can_valid, control_active) in [(false, true), (true, false)] {
+            let mut drive = Drive::new(0., 2.5);
+            assert!(!drive.run(4, RED, false).active);
+            drive.now += FRAME;
+            let mut car = drive.car(RED, false);
+            car.can_valid = can_valid;
+            let off = drive.stop.update(&car, drive.now, true, control_active);
+            assert!(!off.active);
+            assert_eq!(drive.run(1, RED, false).reason, "confirming");
+            assert!(drive.run(4, RED, false).hold);
+        }
+    }
+
+    #[test]
+    fn a_bad_speed_does_not_turn_a_new_red_into_a_stationary_hold() {
+        for speed in [f64::NAN, f64::INFINITY, -1.] {
+            let mut drive = Drive::new(0., 2.5);
+            drive.run(4, RED, false);
+            drive.now += FRAME;
+            let mut car = drive.car(RED, false);
+            car.v_ego = speed;
+            let d = drive.stop.update(&car, drive.now, true, true);
+            assert!(!d.active && !d.hold);
+        }
+    }
+
+    #[test]
     fn no_line_or_too_close_is_no_stop() {
         let mut drive = Drive::new(10., f64::NAN);
         assert_eq!(drive.run(10, RED, false).reason, "no_stop_line");
@@ -378,6 +491,27 @@ mod tests {
         assert!(drive.run(6, RED, false).hold);
         let d = drive.run(200, 0, false);
         assert!(d.active && d.hold, "{d:?}");
+        // Stopped a little short of it, then rolling up to it: kept too, until a green.
+        let mut drive = Drive::new(0., 5.5);
+        assert!(drive.run(6, RED, false).active);
+        assert!(drive.run(200, 0, false).active);
+        drive.speed = 0.5;
+        assert!(drive.run(100, 0, false).active);
+        drive.speed = 0.;
+        assert!(!drive.run(12, GREEN, false).active);
+        // Behind another car the line is farther: released, that car decides.
+        let mut drive = Drive::new(0., 12.);
+        assert!(drive.run(6, RED, false).active);
+        assert_eq!(drive.run(41, 0, false).reason, "signal_lost");
+    }
+
+    #[test]
+    fn unknown_colour_does_not_keep_a_lost_signal_alive() {
+        let mut drive = Drive::new(10., 60.);
+        assert!(drive.run(6, RED, false).active);
+        let d = drive.run(41, u8::MAX, false);
+        assert!(d.warn && !d.active);
+        assert_eq!(d.reason, "signal_lost");
     }
 
     #[test]
