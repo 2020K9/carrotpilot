@@ -50,6 +50,17 @@ jobs:
         env:
           GIT_LFS_SKIP_SMUDGE: "1"
         run: bash tools/agnos-k9/build.sh "$RUNNER_TEMP/k9"
+      - name: Preserve unverified images for diagnostics
+        if: failure() && hashFiles('tools/agnos-k9/build.sh') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-only-k9-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/k9/builder/output/boot.img
+            ${{ runner.temp }}/k9/builder/output/system.img
+            ${{ runner.temp }}/k9/builder/output/SHA256SUMS
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Upload verified bundle
         uses: actions/upload-artifact@v4
         with:
