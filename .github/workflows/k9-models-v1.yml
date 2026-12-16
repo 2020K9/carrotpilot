@@ -17,14 +17,33 @@ jobs:
           sparse-checkout: |
             rust/tools
             rust/crates/model-runtime
-            device-inputs
-      - name: Locate A630 compiler and native model inputs
+            openpilot/common
+            openpilot/selfdrive/modeld
+            openpilot/system/camerad
+            tinygrad_repo
+      - name: Compile native Scarab for both comma camera sizes
         run: |
-          git ls-tree -r --name-only HEAD | grep -Ei 'qcom.*compil|compiler.*qcom|offline.*model|libllvm|cheddar|model.*bundle|build.*model.*sh|model.*export.*sh|model.*yml|tinygrad/__init__' | head -80 || true
-          git grep -nE 'fb7e6390cc25|libllvm-qcom|build_offline_model_pipelines|driving-models-cheddar|cheddar.tar.zst' HEAD -- '*.py' '*.rs' '*.sh' '*.md' '*.yml' | cut -c1-210 | head -70 || true
-          git ls-tree HEAD | grep -i tinygrad || true
-          for name in sdk assets cheddar; do
-            cat device-inputs/$name.tar.zst.* | zstd -dc | tar tf - > /tmp/$name
-            grep -iE 'qcom|llvm.*so|tinygrad|compiler.*so|current.json' /tmp/$name | head -20 || true
-          done
-          df -h .
+          set -eo pipefail
+          python3 -m pip install -q numpy onnx scipy pycapnp pillow pyyaml
+          export PYTHONPATH="$PWD/tinygrad_repo:$PWD"
+          curl -fsSL --retry 3 -o /tmp/source.onnx 'https://media.githubusercontent.com/media/commaai/openpilot/8773a6b3f7a92479638e2e97829a10d067f61e27/openpilot/selfdrive/modeld/models/driving_supercombo.onnx'
+          echo '962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548  /tmp/source.onnx' | sha256sum -c -
+          python3 rust/tools/build_offline_model_pipelines.py --help
+          curl -fsSL --retry 2 -o /tmp/qcom.tar.gz https://git.tinygrad.win/tinygrad/images/releases/download/v2/qcomcl.tar.gz
+          mkdir /tmp/qcom
+          tar xzf /tmp/qcom.tar.gz -C /tmp/qcom --wildcards '*libllvm*qcom*.so*'
+          find /tmp/qcom -type f -exec sha256sum {} +
+          lib=$(find /tmp/qcom -type f -exec sha256sum {} + | awk '$1=="fb7e6390cc25700d6935b2eef3acad85a43f247206bdf84cb4d37bd48a60b093"{print $2;exit}')
+          test -n "$lib"
+          cp -r rust/crates/model-runtime /tmp/rt
+          sed -i -e 's/edition.workspace = true/edition = "2024"/' -e '/^rust-version.workspace/d' -e '/^license.workspace/d' /tmp/rt/Cargo.toml
+          cargo build --manifest-path /tmp/rt/Cargo.toml --bin offline-qcom-compile
+          printf '["/tmp/rt/target/debug/offline-qcom-compile","--library","%s"]' "$lib" >/tmp/cmd.json
+          python3 -u rust/tools/build_offline_model_pipelines.py --kind driving --model /tmp/source.onnx --sha256 962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548 --compiler-command /tmp/cmd.json --output rust/bin/driving-models-scarab
+          tar -cf - rust/bin/driving-models-scarab | zstd -3 | split -b 48M -d -a 3 - scarab.tar.zst.
+          sha256sum scarab.tar.zst.*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scarab-qcom
+          path: scarab.tar.zst.*
+          compression-level: 0
