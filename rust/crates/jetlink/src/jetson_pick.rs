@@ -7,12 +7,25 @@ use std::{
 };
 
 const FILE: &str = "orin-model";
+pub const SCARAB_SHA: &str = "962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548";
 pub const N16_SHA: &str = "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a";
 pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e";
 
 pub const KR_T6W5_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
 
 pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
+    if spec.sha256 == SCARAB_SHA {
+        let Ok(expected) = ModelSpec::parse(include_bytes!("../data/scarab_v1.json")) else {
+            return false;
+        };
+        return spec.input_shapes == expected.input_shapes
+            && spec.output_shapes == expected.output_shapes
+            && spec.nbytes == expected.nbytes
+            && spec.frame_skip == expected.frame_skip
+            && spec.checkpoint == expected.checkpoint
+            && spec.output_slices.len() == expected.output_slices.len()
+            && expected.output_slices.keys().all(|k| spec.range(k).ok() == expected.range(k).ok());
+    }
     spec.stateful()
         && spec.navigation()
         && matches!(spec.sha256.as_str(), N16_SHA | KR_V8_SHA | KR_T6W5_SHA)
@@ -27,7 +40,7 @@ pub fn read(cache: &Path) -> std::io::Result<String> {
 }
 
 pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
-    if !matches!(key, "default" | "n16" | "n16-kr-v8" | "n16-kr-t6w5") {
+    if !matches!(key, "default" | "scarab-v1" | "n16" | "n16-kr-v8" | "n16-kr-t6w5") {
         return Err(std::io::Error::new(
             ErrorKind::InvalidInput,
             "unknown Orin model",
@@ -45,12 +58,15 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
     let key = read(cache)?;
     let (name, url) = match key.as_str() {
         "default" => return Ok(None),
+        "scarab-v1" => ("Scarab 1.0", "https://media.githubusercontent.com/media/commaai/openpilot/8773a6b3f7a92479638e2e97829a10d067f61e27/openpilot/selfdrive/modeld/models/driving_supercombo.onnx"),
         "n16" => ("N16 Nav", "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx"),
         "n16-kr-v8" => ("N16 KR v8", "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx"),
         "n16-kr-t6w5" => ("N16 KR T6w5 (carrot)", "https://lunabox.myqnapcloud.com/share.cgi?ssid=a23dac96ecbe45f5b3a3d7dbb420dd3f&fid=a23dac96ecbe45f5b3a3d7dbb420dd3f&open=normal&ep="),
         _ => return Err(Error::Contract("unknown Orin model preference")),
     };
-    let mut spec = if key == "n16-kr-t6w5" {
+    let mut spec = if key == "scarab-v1" {
+        ModelSpec::parse(include_bytes!("../data/scarab_v1.json"))?
+    } else if key == "n16-kr-t6w5" {
         ModelSpec::parse(include_bytes!("../data/n16_kr_t6w5.json"))?
     } else {
         ModelSpec::parse(include_bytes!("../data/n16.json"))?
@@ -70,6 +86,22 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scarab_is_a_pinned_non_navigation_graph() {
+        let cache = tempfile::tempdir().unwrap();
+        save(cache.path(), "scarab-v1").unwrap();
+        let mut spec = resolve(cache.path()).unwrap().unwrap().spec;
+        assert!(spec.stateful() && !spec.navigation() && supports_v2(&spec));
+        assert_eq!(spec.sha256, SCARAB_SHA);
+        assert_eq!(spec.output_count().unwrap(), 2580);
+        assert_eq!(spec.range("hidden_state").unwrap(), [2066, 2578]);
+        assert_eq!(spec.packed_count(crate::wire::Version::V2).unwrap(), 12);
+        spec.nbytes += 1;
+        assert!(!supports_v2(&spec));
+        save(cache.path(), "default").unwrap();
+        assert!(resolve(cache.path()).unwrap().is_none());
+    }
+
     #[test]
     fn t6w5_preserves_the_aux_output_and_v8_rollback() {
         let cache = tempfile::tempdir().unwrap();

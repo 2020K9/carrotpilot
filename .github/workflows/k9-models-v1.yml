@@ -16,30 +16,41 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             third_party/jetlink
-            rust/tools
             rust/crates/jetlink
-            rust/crates/usbgpu
-            rust/crates/drivingd
-            rust/crates/model-runtime
             tools/k9-models
-            openpilot/selfdrive/modeld/model_catalog
-          sparse-checkout-cone-mode: true
-      - name: Inspect Jetlink conversion and official graph
+            openpilot/selfdrive/carrot/web
+      - name: Verify picker and build Jetson ONNX
         run: |
-          git ls-tree -r --name-only HEAD third_party/jetlink/jetlink | grep -E 'onnx|engine|server|contract'
-          git grep -nE '18580|16384|stateful_v2|.sha256 ==|n16-kr-v8' HEAD -- third_party/jetlink/jetlink | head -60
-          git ls-tree HEAD rust/ | head -45
-          git ls-tree -r HEAD | grep -iE 'libllvm|clcompiler|llvm.*so|qcom.*compiler' | head -25
-          git ls-tree -r HEAD | grep -iE 'rust.*(build|cache|test).*ya?ml|rust.*ci.*yml' | head -40
-          git ls-remote https://github.com/commaai/openpilot.git 'refs/heads/*96459*'
-          curl -fsSL --retry 2 -o /tmp/big.pkl 'https://media.githubusercontent.com/media/commaai/openpilot/8773a6b3f7a92479638e2e97829a10d067f61e27/openpilot/selfdrive/modeld/models/big_driving_tinygrad.pkl'
-          echo '165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0  /tmp/big.pkl' | sha256sum -c -
-          python3 - <<'PY'
-          import pickletools,collections
-          with open("/tmp/big.pkl","rb") as f:
-              b=f.read(int.from_bytes(f.read(8),"little"))
-          words=[x for _,x,_ in pickletools.genops(b) if isinstance(x,str)]
-          print('PKL strings',len(words),[w for w in words if len(w)<55][:100])
-          print('Program types',collections.Counter(w[:25] for w in words if len(w)>200).most_common(10))
-          print('AST',[(k,b.count(k)) for k in (b'SINK',b'KERNEL',b'PROGRAM',b'BINARY',b'Conv',b'REDUCE',b'__kernel',b'amdgpu',b'LLVM',b'LINEAR')])
-          PY
+          node --input-type=module --check < openpilot/selfdrive/carrot/web/js/generated/tools.js
+          node --input-type=module --check < openpilot/selfdrive/carrot/web/src/features/tools/model_library.js
+          python3 -m pip install -q onnx onnxruntime numpy
+          curl -fsSL --retry 3 -o /tmp/source.onnx 'https://media.githubusercontent.com/media/commaai/openpilot/8773a6b3f7a92479638e2e97829a10d067f61e27/openpilot/selfdrive/modeld/models/driving_supercombo.onnx'
+          python3 tools/k9-models/prepare_jetson.py /tmp/source.onnx dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scarab-v1-jetson-onnx
+          path: dist/
+          if-no-files-found: error
+  rust:
+    if: github.repository == '2020K9/carrotpilot'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: ARM64 JetLink tests
+        run: |
+          set -eo pipefail
+          root=$PWD
+          store=$RUNNER_TEMP/k9
+          sdk=$store/sdk
+          mkdir -p "$sdk"
+          cat device-inputs/sdk.tar.zst.* | zstd -dc | tar -xf - -C "$sdk"
+          cat device-inputs/assets.tar.zst.* | zstd -dc | tar -xf -
+          os_version=host
+          export LD_LIBRARY_PATH="$root/rust/bin/lib"
+          source rust/tools/device_toolchain.sh
+          cargo --config 'source.crates-io.replace-with="device-vendor"' \
+            --config "source.device-vendor.directory=\"$sdk/vendor\"" \
+            test --offline --manifest-path rust/Cargo.toml --locked -p openpilot-jetlink --lib jetson_pick
