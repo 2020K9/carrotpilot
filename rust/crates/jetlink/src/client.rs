@@ -1633,10 +1633,6 @@ mod tests {
         }
     }
     #[test]
-    fn scarab_v2_uses_only_camera_and_twelve_scalars() {
-        check_v1_model("scarab-v1", "K9_SCARAB_OUTPUT");
-    }
-    #[test]
     fn springbok_v2_uses_only_camera_and_twelve_scalars() {
         check_v1_model("springbok-v1", "K9_SPRINGBOK_OUTPUT");
     }

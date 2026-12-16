@@ -16,13 +16,8 @@ pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2
 pub const KR_T6W5_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
 
 pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
-    if matches!(spec.sha256.as_str(), SCARAB_SHA | SPRINGBOK_SHA) {
-        let bytes: &[u8] = if spec.sha256 == SPRINGBOK_SHA {
-            include_bytes!("../data/springbok_onnx_v1.json")
-        } else {
-            include_bytes!("../data/scarab_v1.json")
-        };
-        let Ok(expected) = ModelSpec::parse(bytes) else {
+    if spec.sha256 == SPRINGBOK_SHA {
+        let Ok(expected) = ModelSpec::parse(include_bytes!("../data/springbok_onnx_v1.json")) else {
             return false;
         };
         return spec.sha256 == expected.sha256
@@ -41,6 +36,8 @@ pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
 
 pub fn read(cache: &Path) -> std::io::Result<String> {
     match fs::read_to_string(cache.join(FILE)) {
+        // Old web versions could leave the now internal-only pick on disk.
+        Ok(value) if value.trim() == "scarab-v1" => Ok("default".into()),
         Ok(value) => Ok(value),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok("default".into()),
         Err(e) => Err(e),
@@ -48,7 +45,7 @@ pub fn read(cache: &Path) -> std::io::Result<String> {
 }
 
 pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
-    if !matches!(key, "default" | "springbok-v1" | "scarab-v1" | "n16" | "n16-kr-v8" | "n16-kr-t6w5") {
+    if !matches!(key, "default" | "springbok-v1" | "n16" | "n16-kr-v8" | "n16-kr-t6w5") {
         return Err(std::io::Error::new(
             ErrorKind::InvalidInput,
             "unknown Orin model",
@@ -67,7 +64,6 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
     let (name, url) = match key.as_str() {
         "default" => return Ok(None),
         "springbok-v1" => ("Springbok 1.0", SPRINGBOK_URL),
-        "scarab-v1" => ("Scarab 1.0", "https://media.githubusercontent.com/media/commaai/openpilot/8773a6b3f7a92479638e2e97829a10d067f61e27/openpilot/selfdrive/modeld/models/driving_supercombo.onnx"),
         "n16" => ("N16 Nav", "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx"),
         "n16-kr-v8" => ("N16 KR v8", "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx"),
         "n16-kr-t6w5" => ("N16 KR T6w5 (carrot)", "https://lunabox.myqnapcloud.com/share.cgi?ssid=a23dac96ecbe45f5b3a3d7dbb420dd3f&fid=a23dac96ecbe45f5b3a3d7dbb420dd3f&open=normal&ep="),
@@ -75,8 +71,6 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
     };
     let mut spec = if key == "springbok-v1" {
         ModelSpec::parse(include_bytes!("../data/springbok_onnx_v1.json"))?
-    } else if key == "scarab-v1" {
-        ModelSpec::parse(include_bytes!("../data/scarab_v1.json"))?
     } else if key == "n16-kr-t6w5" {
         ModelSpec::parse(include_bytes!("../data/n16_kr_t6w5.json"))?
     } else {
@@ -98,19 +92,12 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
 mod tests {
     use super::*;
     #[test]
-    fn scarab_is_a_pinned_non_navigation_graph() {
+    fn retired_orin_scarab_selection_returns_to_default() {
         let cache = tempfile::tempdir().unwrap();
-        save(cache.path(), "scarab-v1").unwrap();
-        let mut spec = resolve(cache.path()).unwrap().unwrap().spec;
-        assert!(spec.stateful() && !spec.navigation() && supports_v2(&spec));
-        assert_eq!(spec.sha256, SCARAB_SHA);
-        assert_eq!(spec.output_count().unwrap(), 2580);
-        assert_eq!(spec.range("hidden_state").unwrap(), [2066, 2578]);
-        assert_eq!(spec.packed_count(crate::wire::Version::V2).unwrap(), 12);
-        spec.nbytes += 1;
-        assert!(!supports_v2(&spec));
-        save(cache.path(), "default").unwrap();
+        fs::write(cache.path().join(FILE), "scarab-v1").unwrap();
+        assert_eq!(read(cache.path()).unwrap(), "default");
         assert!(resolve(cache.path()).unwrap().is_none());
+        assert!(save(cache.path(), "scarab-v1").is_err());
     }
 
     #[test]

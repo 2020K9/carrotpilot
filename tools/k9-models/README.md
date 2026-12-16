@@ -1,12 +1,14 @@
-# K9 openpilot v1.0 models for Jetson
+# K9 openpilot v1.0 models
 
-## Scarab (done)
+## Scarab on comma 4
 
-`prepare_jetson.py` takes the pinned official `driving_supercombo.onnx`
-(SHA-256 in `rust/crates/jetlink/data/scarab_v1.json`), patches it into a
-JetLink TensorRT input, and compares 12 recurrent frames against the
-original. CI job `models` uploads `scarab-v1-jetson-onnx`; job `rust` runs
-the ARM64 JetLink tests against its outputs.
+Scarab uses InternalDrivingModel index 3. The two A630 camera pipelines
+are installed under rust/bin/driving-models-scarab. The original input is
+openpilot v1.0 driving_supercombo.onnx, SHA-256
+962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548.
+The selection takes effect on the next drivingd start. The default and
+fallback remain CD210. A previous scarab-v1 Orin pick resolves to the
+default connection without changing the internal preference.
 
 ## Springbok 1.0 on Jetson Orin
 
