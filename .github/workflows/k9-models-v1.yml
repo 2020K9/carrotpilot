@@ -16,13 +16,18 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             rust/tools
+            rust/crates/jetlink
+            rust/crates/usbgpu
+            rust/crates/drivingd
+            rust/crates/model-runtime
             tools/k9-models
             openpilot/selfdrive/modeld/model_catalog
           sparse-checkout-cone-mode: true
       - name: Trace native converters and selectors
         run: |
-          git ls-tree -r --name-only HEAD | grep -Ei '((export|convert|generate|compile|prepare|pack).*model|model.*(export|convert|compile|select|build)|qcom.*py$|tinygrad.*py$|pkl.*py$|cheddar|internal_model|usbgpu-models/)' | grep -v -E 'vendor/|third_party/' | head -150
-          git grep -l -E 'InternalDrivingModel|n16-kr-t6w5|driving-models-popv2' HEAD -- rust/crates openpilot/selfdrive/carrot tools | head -75
+          git ls-tree -r --name-only HEAD | grep -Ei 'llvm|tinygrad.*(toml|whl|tar)|^rust/tools/[^/]+$|device.*(yml|yaml)|usbgpu-assets|offline_qcom' | head -200
+          git grep -nE 'libllvm-qcom|libllvm_qcom|offline-qcom-compile|offline_publish import|offline_publish.publish|offline_pipeline import|tinygrad_repo' HEAD -- rust/tools .github/workflows rust/ci | cut -c1-240 | head -100
+          git ls-tree HEAD | grep -Ei 'tinygrad|panda|third_party'
       - name: Verify official weights
         run: |
           set -euo pipefail
@@ -35,13 +40,10 @@ jobs:
             sha256sum "$item"
           done
           echo '962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548  driving_supercombo.onnx' | sha256sum -c -
-          pip install -q onnx onnxruntime
           python3 - <<'PY'
-          import onnx
-          m=onnx.load('driving_supercombo.onnx',load_external_data=False)
-          print([(x.key,x.value[:1250]) for x in m.metadata_props])
-          for x in [*m.graph.input,*m.graph.output]:
-              print(x.name,[d.dim_value for d in x.type.tensor_type.shape.dim])
-          onnx.checker.check_model(m)
+          import pickletools
+          with open('big_driving_tinygrad.pkl','rb') as f:
+              for op,a,i in pickletools.genops(f):
+                  if isinstance(a,str) and (a in ['new_img','state_img_q','state_feat_q','state_desire_q','features_buffer','desire_pulse','nav_map','navigation','img','big_img','model_checkpoint','outputs'] or ('/' in a and '-' in a and 36<len(a)<140)): print(i,a[:140])
           PY
           echo '165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0  big_driving_tinygrad.pkl' | sha256sum -c -
