@@ -7,6 +7,8 @@ use std::{
 };
 
 const FILE: &str = "orin-model";
+pub const SPRINGBOK_URL: &str = "https://huggingface.co/commaai/openpilot_driving_models/resolve/64907183bd7315d3f263eed10e0339e611b4e1e0/96459b27-133d-440c-9c50-3eb0f95bcb58/32768/big_driving_supercombo.onnx";
+pub const SPRINGBOK_SHA: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
 pub const SCARAB_SHA: &str = "962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548";
 pub const N16_SHA: &str = "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a";
 pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e";
@@ -14,11 +16,17 @@ pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2
 pub const KR_T6W5_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
 
 pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
-    if spec.sha256 == SCARAB_SHA {
-        let Ok(expected) = ModelSpec::parse(include_bytes!("../data/scarab_v1.json")) else {
+    if matches!(spec.sha256.as_str(), SCARAB_SHA | SPRINGBOK_SHA) {
+        let bytes: &[u8] = if spec.sha256 == SPRINGBOK_SHA {
+            include_bytes!("../data/springbok_onnx_v1.json")
+        } else {
+            include_bytes!("../data/scarab_v1.json")
+        };
+        let Ok(expected) = ModelSpec::parse(bytes) else {
             return false;
         };
-        return spec.input_shapes == expected.input_shapes
+        return spec.sha256 == expected.sha256
+            && spec.input_shapes == expected.input_shapes
             && spec.output_shapes == expected.output_shapes
             && spec.nbytes == expected.nbytes
             && spec.frame_skip == expected.frame_skip
@@ -40,7 +48,7 @@ pub fn read(cache: &Path) -> std::io::Result<String> {
 }
 
 pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
-    if !matches!(key, "default" | "scarab-v1" | "n16" | "n16-kr-v8" | "n16-kr-t6w5") {
+    if !matches!(key, "default" | "springbok-v1" | "scarab-v1" | "n16" | "n16-kr-v8" | "n16-kr-t6w5") {
         return Err(std::io::Error::new(
             ErrorKind::InvalidInput,
             "unknown Orin model",
@@ -58,13 +66,16 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
     let key = read(cache)?;
     let (name, url) = match key.as_str() {
         "default" => return Ok(None),
+        "springbok-v1" => ("Springbok 1.0", SPRINGBOK_URL),
         "scarab-v1" => ("Scarab 1.0", "https://media.githubusercontent.com/media/commaai/openpilot/8773a6b3f7a92479638e2e97829a10d067f61e27/openpilot/selfdrive/modeld/models/driving_supercombo.onnx"),
         "n16" => ("N16 Nav", "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx"),
         "n16-kr-v8" => ("N16 KR v8", "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx"),
         "n16-kr-t6w5" => ("N16 KR T6w5 (carrot)", "https://lunabox.myqnapcloud.com/share.cgi?ssid=a23dac96ecbe45f5b3a3d7dbb420dd3f&fid=a23dac96ecbe45f5b3a3d7dbb420dd3f&open=normal&ep="),
         _ => return Err(Error::Contract("unknown Orin model preference")),
     };
-    let mut spec = if key == "scarab-v1" {
+    let mut spec = if key == "springbok-v1" {
+        ModelSpec::parse(include_bytes!("../data/springbok_onnx_v1.json"))?
+    } else if key == "scarab-v1" {
         ModelSpec::parse(include_bytes!("../data/scarab_v1.json"))?
     } else if key == "n16-kr-t6w5" {
         ModelSpec::parse(include_bytes!("../data/n16_kr_t6w5.json"))?

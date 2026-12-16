@@ -42,9 +42,10 @@ fn build_agent(max_redirects: u32, https_only: bool) -> ureq::Agent {
     openpilot_http_transport::socket_timeout_agent(config, Duration::from_secs(10))
 }
 
-/// A GitHub release asset is the one download whose 302 is followed.
+/// Permit HTTPS redirects for release assets and the pinned comma.ai Xet file.
 fn follows_release_redirect(url: &str) -> bool {
-    url.starts_with("https://github.com/") && url.contains("/releases/download/")
+    url == crate::jetson_pick::SPRINGBOK_URL
+        || (url.starts_with("https://github.com/") && url.contains("/releases/download/"))
 }
 
 pub(super) fn model_file(
@@ -267,7 +268,9 @@ mod tests {
 mod http_tests {
     use super::*;
     #[test]
-    fn only_https_github_release_assets_follow_redirects() {
+    fn only_release_assets_and_pinned_springbok_follow_redirects() {
+        assert!(follows_release_redirect(crate::jetson_pick::SPRINGBOK_URL));
+        assert!(!follows_release_redirect("https://huggingface.co/other"));
         assert!(follows_release_redirect(
             "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx"
         ));

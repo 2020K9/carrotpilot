@@ -5,7 +5,8 @@ on:
     paths:
       - '.github/workflows/k9-springbok.yml'
       - 'tools/k9-models/*springbok*.py'
-      - 'rust/crates/jetlink/data/springbok_v1.json'
+      - 'rust/crates/jetlink/data/springbok_onnx_v1.json'
+      - 'tools/k9-models/prepare_jetson.py'
 permissions:
   contents: read
 jobs:
@@ -21,21 +22,47 @@ jobs:
             tools/k9-models
             rust/crates/jetlink/data
             third_party/jetlink
-      - name: Check official Springbok ONNX for Orin
+            openpilot/selfdrive/carrot/web
+      - name: Compare original Springbok and Jetson graphs
         run: |
+          node --input-type=module --check < openpilot/selfdrive/carrot/web/js/generated/tools.js
+          node --input-type=module --check < openpilot/selfdrive/carrot/web/src/features/tools/model_library.js
           python3 -m pip install -q numpy onnx onnxruntime
           curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o /tmp/source.onnx 'https://huggingface.co/commaai/openpilot_driving_models/resolve/64907183bd7315d3f263eed10e0339e611b4e1e0/96459b27-133d-440c-9c50-3eb0f95bcb58/32768/big_driving_supercombo.onnx'
-          echo '833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432  /tmp/source.onnx' | sha256sum -c -
-          python3 -u - <<'PY'
-          import sys, os, onnx
-          sys.path.insert(0,'third_party/jetlink/jetlink')
-          from onnx_patch import patch_file
-          print("size",os.stat("/tmp/source.onnx").st_size)
-          model=onnx.load("/tmp/source.onnx")
-          for x in list(model.graph.input)+list(model.graph.output):
-              print(x.name,x.type.tensor_type.elem_type,[d.dim_value for d in x.type.tensor_type.shape.dim])
-          print("metadata",[(m.key,m.value[:1200]) for m in model.metadata_props])
-          del model
-          patch_file('/tmp/source.onnx','/tmp/patched.onnx')
-          onnx.checker.check_model('/tmp/patched.onnx',full_check=True)
-          PY
+          python3 -u tools/k9-models/prepare_jetson.py /tmp/source.onnx dist springbok
+      - uses: actions/upload-artifact@v4
+        with:
+          name: springbok-v1-jetson-onnx
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+  rust:
+    needs: springbok
+    if: github.repository == '2020K9/carrotpilot'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: springbok-v1-jetson-onnx
+          path: ${{ runner.temp }}/springbok
+      - name: ARM64 JetLink tests
+        run: |
+          set -eo pipefail
+          export CARGO_PROFILE_DEV_DEBUG=0
+          export K9_SPRINGBOK_OUTPUT="$RUNNER_TEMP/springbok/outputs.f32"
+          root=$PWD
+          store=$RUNNER_TEMP/k9
+          sdk=$store/sdk
+          mkdir -p "$sdk"
+          cat device-inputs/sdk.tar.zst.* | zstd -dc | tar -xf - -C "$sdk"
+          cat device-inputs/assets.tar.zst.* | zstd -dc | tar -xf -
+          os_version=host
+          export LD_LIBRARY_PATH="$root/rust/bin/lib"
+          source rust/tools/device_toolchain.sh
+          cargo --config 'source.crates-io.replace-with="device-vendor"' \
+            --config "source.device-vendor.directory=\"$sdk/vendor\"" \
+            test --offline --manifest-path rust/Cargo.toml --locked -p openpilot-jetlink --lib -- jetson_pick springbok_v2 only_release_assets orin_v2_ready

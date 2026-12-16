@@ -1,5 +1,5 @@
 {
-  "blocker": "Official Springbok is a tinygrad TinyJit pickle for chestnut (AMD), not ONNX, so no TensorRT engine. Jetson path: retarget_springbok.py re-renders each captured kernel AST with the CUDA renderer (sm_87) and moves buffers to CUDA, producing a tinygrad CUDA pickle for Orin. Not registered in the picker until WMMA kernel validation + on-device latency pass.",
+  "blocker": "AMD command stream has no PROGRAM AST for CUDA retargeting. Jetson uses the separate official ONNX pinned in springbok_onnx_v1.json.",
   "format": "tinygrad-pickle",
   "jetson_tensorrt_onnx": false,
   "model": "Springbok",
@@ -19,5 +19,6 @@
       "sha256": "1e8b4e7be07b2b3040a33c0abdd9798b55514ee9bae2069c9babdec506cdd360"
     }
   },
-  "jetson_cuda_retarget": true
+  "jetson_cuda_retarget": false,
+  "jetson_onnx_spec": "springbok_onnx_v1.json"
 }

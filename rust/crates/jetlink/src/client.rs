@@ -1634,8 +1634,15 @@ mod tests {
     }
     #[test]
     fn scarab_v2_uses_only_camera_and_twelve_scalars() {
+        check_v1_model("scarab-v1", "K9_SCARAB_OUTPUT");
+    }
+    #[test]
+    fn springbok_v2_uses_only_camera_and_twelve_scalars() {
+        check_v1_model("springbok-v1", "K9_SPRINGBOK_OUTPUT");
+    }
+    fn check_v1_model(key: &str, fixture: &str) {
         let cache = tempfile::tempdir().unwrap();
-        crate::jetson_pick::save(cache.path(), "scarab-v1").unwrap();
+        crate::jetson_pick::save(cache.path(), key).unwrap();
         let spec = crate::jetson_pick::resolve(cache.path())
             .unwrap()
             .unwrap()
@@ -1646,7 +1653,7 @@ mod tests {
             "carrot_host": "jetson", "loaded": sha, "stateful_v2": true,
             "carrot_nav_u8_v1": false,
         });
-        let output = match std::env::var_os("K9_SCARAB_OUTPUT") {
+        let output = match std::env::var_os(fixture) {
             Some(path) => {
                 let bytes = std::fs::read(path).unwrap();
                 assert_eq!(bytes.len(), spec.output_count().unwrap() * 4);

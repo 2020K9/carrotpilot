@@ -32,10 +32,11 @@ def session(path, spec):
     return engine
 
 
-def build(src, dest):
-    spec = json.loads((ROOT / "rust/crates/jetlink/data/scarab_v1.json").read_text())
+def build(src, dest, model="scarab"):
+    name = {"scarab": "scarab_v1.json", "springbok": "springbok_onnx_v1.json"}[model]
+    spec = json.loads((ROOT / "rust/crates/jetlink/data" / name).read_text())
     if src.stat().st_size != spec["nbytes"] or hashlib.sha256(src.read_bytes()).hexdigest() != spec["sha256"]:
-        raise ValueError("expected the original openpilot v1.0 Scarab ONNX")
+        raise ValueError(f"expected pinned {model} ONNX")
     ref = session(src, spec)
     meta = ref.get_modelmeta().custom_metadata_map
     slices = Slices(io.BytesIO(base64.b64decode(meta["output_slices"]))).load()
@@ -44,7 +45,7 @@ def build(src, dest):
     } != spec["output_slices"]:
         raise ValueError("checkpoint or output layout mismatch")
     dest.mkdir(exist_ok=True, parents=True)
-    out = dest / "scarab-v1-jetson.onnx"
+    out = dest / f"{model}-v1-jetson.onnx"
     if out.resolve() == src.resolve():
         raise ValueError("keep original intact")
     patch_file(str(src), str(out))
@@ -86,4 +87,4 @@ def build(src, dest):
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]), Path(sys.argv[2]))
+    build(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])
