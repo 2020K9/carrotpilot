@@ -1,0 +1,47 @@
+name: K9 openpilot v1.0 models
+on:
+  push:
+    branches: ['1.0러스트']
+    paths: ['.github/workflows/k9-models-v1.yml', 'tools/k9-models/**']
+permissions:
+  contents: read
+jobs:
+  models:
+    if: github.repository == '2020K9/carrotpilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            rust/tools
+            tools/k9-models
+            openpilot/selfdrive/modeld/model_catalog
+          sparse-checkout-cone-mode: true
+      - name: Trace native converters and selectors
+        run: |
+          git ls-tree -r --name-only HEAD | grep -Ei '((export|convert|generate|compile|prepare|pack).*model|model.*(export|convert|compile|select|build)|qcom.*py$|tinygrad.*py$|pkl.*py$|cheddar|internal_model|usbgpu-models/)' | grep -v -E 'vendor/|third_party/' | head -150
+          git grep -l -E 'InternalDrivingModel|n16-kr-t6w5|driving-models-popv2' HEAD -- rust/crates openpilot/selfdrive/carrot tools | head -75
+      - name: Verify official weights
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/v1"
+          cd "$RUNNER_TEMP/v1"
+          rev=8773a6b3f7a92479638e2e97829a10d067f61e27
+          curl -fsSL "https://api.github.com/repos/commaai/openpilot/contents/openpilot/selfdrive/modeld/models?ref=$rev" | jq -r '.[]|.name' || true
+          for item in driving_supercombo.onnx big_driving_tinygrad.pkl; do
+            curl -fLsS --retry 2 -o "$item" "https://media.githubusercontent.com/media/commaai/openpilot/$rev/openpilot/selfdrive/modeld/models/$item" || continue
+            sha256sum "$item"
+          done
+          echo '962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548  driving_supercombo.onnx' | sha256sum -c -
+          pip install -q onnx onnxruntime
+          python3 - <<'PY'
+          import onnx
+          m=onnx.load('driving_supercombo.onnx',load_external_data=False)
+          print([(x.key,x.value[:1250]) for x in m.metadata_props])
+          for x in [*m.graph.input,*m.graph.output]:
+              print(x.name,[d.dim_value for d in x.type.tensor_type.shape.dim])
+          onnx.checker.check_model(m)
+          PY
+          echo '165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0  big_driving_tinygrad.pkl' | sha256sum -c -
