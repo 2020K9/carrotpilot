@@ -34,9 +34,9 @@ jobs:
           python3 -m py_compile tools/agnos-k9/*.py
       - name: Prepare pinned kernel and userspace
         run: bash tools/agnos-k9/prepare.sh "$RUNNER_TEMP/k9"
-      - name: Build C4 images
+      - name: Build C4 images and compile 11 Rust groups
         env:
-          GIT_LFS_SKIP_SMUDGE: "1", compile 11 Rust groups and verify bundle
+          GIT_LFS_SKIP_SMUDGE: "1"
         run: bash tools/agnos-k9/build.sh "$RUNNER_TEMP/k9"
       - name: Upload verified bundle
         uses: actions/upload-artifact@v4
