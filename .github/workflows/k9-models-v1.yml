@@ -15,6 +15,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            third_party/jetlink
             rust/tools
             rust/crates/jetlink
             rust/crates/usbgpu
@@ -23,41 +24,22 @@ jobs:
             tools/k9-models
             openpilot/selfdrive/modeld/model_catalog
           sparse-checkout-cone-mode: true
-      - name: Locate Jetson host and device model loaders
+      - name: Inspect Jetlink conversion and official graph
         run: |
-          git ls-tree -r --name-only HEAD | grep -E '(^tools/jetlink/.*(host|engine|onnx|model|trt).*py$|libllvm|^rust/ci/.*qcom|tinygrad_repo/examples/openpilot/.*py$)' | head -100
-          git grep -n -E 'jetson_pick::|KR_T6W5_SHA|supports_v2\(' HEAD -- rust/crates | cut -c1-220
-          git grep -nE 'state_feat_q|state_img_q' HEAD -- tools/jetlink | cut -c1-180 | head -45
-      - name: Inspect pinned v1 models
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/v1"
-          cd "$RUNNER_TEMP/v1"
-          rev=8773a6b3f7a92479638e2e97829a10d067f61e27
-          for item in driving_supercombo.onnx big_driving_tinygrad.pkl; do
-            curl -fLsS --retry 3 -o "$item" "https://media.githubusercontent.com/media/commaai/openpilot/$rev/openpilot/selfdrive/modeld/models/$item"
-          done
-          echo '962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548  driving_supercombo.onnx' | sha256sum -c -
-          echo '165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0  big_driving_tinygrad.pkl' | sha256sum -c -
+          git ls-tree -r --name-only HEAD third_party/jetlink/jetlink | grep -E 'onnx|engine|server|contract'
+          git grep -nE '18580|16384|stateful_v2|.sha256 ==|n16-kr-v8' HEAD -- third_party/jetlink/jetlink | head -60
+          git ls-tree HEAD rust/ | head -45
+          git ls-tree -r HEAD | grep -iE 'libllvm|clcompiler|llvm.*so|qcom.*compiler' | head -25
+          git ls-tree -r HEAD | grep -iE 'rust.*(build|cache|test).*ya?ml|rust.*ci.*yml' | head -40
+          git ls-remote https://github.com/commaai/openpilot.git 'refs/heads/*96459*'
+          curl -fsSL --retry 2 -o /tmp/big.pkl 'https://media.githubusercontent.com/media/commaai/openpilot/8773a6b3f7a92479638e2e97829a10d067f61e27/openpilot/selfdrive/modeld/models/big_driving_tinygrad.pkl'
+          echo '165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0  /tmp/big.pkl' | sha256sum -c -
           python3 - <<'PY'
-          import mmap
-          with open("big_driving_tinygrad.pkl","rb") as f:
-              m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
-              print(m[:90],m[-100:])
-              for k in [b'new_img',b'features_buffer',b'state_feat_q',b'model_checkpoint',b'\x7fELF',b'\x80\x04',b'\x80\x05',b'tinygrad',b'onnx']:
-                  i=m.find(k);print(k,i,m[i:i+134] if i>=0 else '')
-          PY
-          pip install -q onnx onnxruntime
-          python3 - <<'PY'
-          import onnx,onnxruntime as ort,numpy as np,collections
-          m=onnx.load('driving_supercombo.onnx')
-          print(collections.Counter(n.op_type for n in m.graph.node))
-          print([(x.name,x.type.tensor_type.elem_type) for x in m.graph.input])
-          print([i.version for i in m.opset_import])
-          s=ort.InferenceSession('driving_supercombo.onnx',providers=['CPUExecutionProvider'])
-          d={x.name:np.zeros(x.shape,dtype={'tensor(float)':np.float32,'tensor(float16)':np.float16,'tensor(uint8)':np.uint8}[x.type]) for x in s.get_inputs()}
-          for n in range(3):
-              out=dict(zip([x.name for x in s.get_outputs()],s.run(None,d)))
-              print(n,[(k,v.shape,np.isfinite(v).all()) for k,v in out.items()])
-              d.update({k[5:]:v for k,v in out.items() if k.startswith('next_')})
+          import pickletools,collections
+          with open("/tmp/big.pkl","rb") as f:
+              b=f.read(int.from_bytes(f.read(8),"little"))
+          words=[x for _,x,_ in pickletools.genops(b) if isinstance(x,str)]
+          print('PKL strings',len(words),[w for w in words if len(w)<55][:100])
+          print('Program types',collections.Counter(w[:25] for w in words if len(w)>200).most_common(10))
+          print('AST',[(k,b.count(k)) for k in (b'SINK',b'KERNEL',b'PROGRAM',b'BINARY',b'Conv',b'REDUCE',b'__kernel',b'amdgpu',b'LLVM',b'LINEAR')])
           PY
