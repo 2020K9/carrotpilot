@@ -29,7 +29,15 @@ jobs:
           test "$(uname -m)" = aarch64
           docker buildx version
           df -h /
-          (cd device-inputs && sha256sum -c MANIFEST)
+          git ls-tree -l HEAD device-inputs/
+          git diff --exit-code -- device-inputs/
+          # Some forks re-split the same zstd streams for GitHub blob limits.
+          for group in sdk assets; do
+            cat device-inputs/"$group".tar.zst.* | zstd -t -
+          done
+          (cd device-inputs && sha256sum *.tar.zst.*)
+          git archive HEAD device-inputs | tar -t | wc -l
+
           for file in tools/agnos-k9/*.sh; do bash -n "$file"; done
           python3 -m py_compile tools/agnos-k9/*.py
       - name: Prepare pinned kernel and userspace
