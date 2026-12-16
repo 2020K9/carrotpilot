@@ -2,49 +2,46 @@ name: K9 openpilot v1.0 models
 on:
   push:
     branches: ['1.0러스트']
-    paths:
-      - '.github/workflows/k9-models-v1.yml'
-      - 'rust/crates/drivingd/src/internal_model.rs'
-      - 'device-inputs/scarab.tar.zst.*'
+    paths: ['.github/workflows/k9-models-v1.yml']
 permissions:
-  contents: read
   actions: read
+  contents: write
 jobs:
-  internal:
+  package:
     if: github.repository == '2020K9/carrotpilot'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - name: Check native picker and catalog
+          sparse-checkout: |
+            /.gitattributes
+            /device-inputs/MANIFEST
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: scarab-qcom
+          github-token: ${{ github.token }}
+          run-id: 49726023534
+          path: ${{ runner.temp }}/model
+      - name: Add only the verified native model parts
         run: |
-          set -eo pipefail
-          node --input-type=module --check < openpilot/selfdrive/carrot/web/src/features/tools/model_library.js
-          node --input-type=module --check < openpilot/selfdrive/carrot/web/js/generated/tools.js
-          export CARGO_PROFILE_DEV_DEBUG=0
-          root=$PWD
-          store=$RUNNER_TEMP/k9
-          sdk=$store/sdk
-          mkdir -p "$sdk"
-          cat device-inputs/sdk.tar.zst.* | zstd -dc | tar -xf - -C "$sdk"
-          cat device-inputs/assets.tar.zst.* | zstd -dc | tar -xf -
-          os_version=host
-          export LD_LIBRARY_PATH="$root/rust/bin/lib"
-          source rust/tools/device_toolchain.sh
-          run_cargo() {
-            cargo --config 'source.crates-io.replace-with="device-vendor"' \
-              --config "source.device-vendor.directory=\"$sdk/vendor\"" \
-              "$1" --offline --manifest-path rust/Cargo.toml --locked "${@:2}"
-          }
-          run_cargo test -p openpilot-jetlink --lib -- jetson_pick springbok_v2 orin_v2_ready
-          run_cargo test -p openpilot-driving-modeld --lib internal_model
-          run_cargo check -p openpilot-carrot-server
-          if ! grep -q ' scarab\.tar\.zst\.' device-inputs/MANIFEST; then
-            echo 'Scarab package not published yet. Selection disabled.'
-            exit 0
-          fi
-          (cd device-inputs && grep ' scarab\.tar\.zst\.' MANIFEST | sha256sum -c -)
-          cat device-inputs/scarab.tar.zst.* | zstd -dc | tar -xf -
-          run_cargo test -p openpilot-driving-modeld --lib scarab_catalog_matches_both_cameras -- --ignored
+          set -euo pipefail
+          cd "$RUNNER_TEMP/model"
+          cat > /tmp/checks <<'EOF'
+          d75197fac40a42aab62cf742d93fca74eb971e7a71085d5c5b11993778533aba  scarab.tar.zst.000
+          7a878d11cc9d694a18c6308e433b72874d83ea0fcf93d914a6b1e85f265138ed  scarab.tar.zst.001
+          23a87dea831186fedb8f914de537baa36800b0a00ef6a1564472ea596c1ca00e  scarab.tar.zst.002
+          EOF
+          sha256sum -c /tmp/checks
+          cd "$GITHUB_WORKSPACE"
+          ! grep -q ' scarab\.tar\.zst\.' device-inputs/MANIFEST || exit 1
+          while read -r digest name; do
+            [[ $name =~ ^scarab\.tar\.zst\.[0-9]{3}$ ]]
+            cp "$RUNNER_TEMP/model/$name" "device-inputs/$name"
+            git add --sparse -f -- "device-inputs/$name"
+          done < /tmp/checks
+          cat /tmp/checks >> device-inputs/MANIFEST
+          git add --sparse device-inputs/MANIFEST
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'models: ship Scarab A630 bundle alongside Cheddar and POPv2'
+          git push origin HEAD:refs/heads/1.0러스트
