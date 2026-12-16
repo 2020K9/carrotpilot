@@ -1,0 +1,47 @@
+name: K9 Springbok Orin
+on:
+  push:
+    branches: ['1.0러스트']
+    paths:
+      - '.github/workflows/k9-springbok.yml'
+      - 'tools/k9-models/*springbok*.py'
+      - 'rust/crates/jetlink/data/springbok_v1.json'
+permissions:
+  contents: read
+jobs:
+  springbok:
+    if: github.repository == '2020K9/carrotpilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/k9-models
+            rust/crates/jetlink/data
+      - name: Prepare pinned model, warp files and compiler
+        run: |
+          python3 -m pip install numpy nvidia-cuda-nvrtc-cu12==12.6.85
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          spec = json.loads(pathlib.Path('rust/crates/jetlink/data/springbok_v1.json').read_text())
+          base = f"https://media.githubusercontent.com/media/commaai/openpilot/{spec['source_commit']}/openpilot/selfdrive/modeld/models/"
+          for name in ['big_driving_tinygrad.pkl', *spec['warp_files']]:
+              subprocess.run(['curl','-fsSL','--retry','3','-o',name,base+name],check=True)
+          subprocess.run(['curl','-fsSL','--retry','3','-o','tinygrad.tar.gz','https://codeload.github.com/tinygrad/tinygrad/tar.gz/'+spec['tinygrad_commit']],check=True)
+          PY
+          mkdir tg
+          tar xzf tinygrad.tar.gz --strip-components=1 -C tg
+          echo "PYTHONPATH=$PWD/tg" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$(python3 -c 'import nvidia.cuda_nvrtc as n;print(next(iter(n.__path__)))')/lib" >> "$GITHUB_ENV"
+      - name: Verify pinned Springbok and inspect captured programs
+        run: python3 tools/k9-models/verify_springbok.py big_driving_tinygrad.pkl dist
+      - name: Compile captured kernels for sm_87
+        run: python3 tools/k9-models/retarget_springbok.py big_driving_tinygrad.pkl dist --cross-compile
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: springbok-v1-verification
+          path: dist/*.json
+          if-no-files-found: warn

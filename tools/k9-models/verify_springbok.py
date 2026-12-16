@@ -30,15 +30,21 @@ def check_file(path, sha256, nbytes):
 
 def inspect_graph(path):
     from tinygrad import Context
-    from tinygrad.examples.openpilot.helpers import load_pickle
+    from examples.openpilot.helpers import load_pickle
 
     with Context(DEV="CPU:LLVM"):
         jit = load_pickle(str(path), out_of_band=True)
+    if isinstance(jit, dict):
+        print("bundle keys", list(jit))
+        jit = jit["run"]
     captured = getattr(jit, "captured", None)
     report = {"jit_type": type(jit).__name__, "captured": captured is not None}
     if captured is not None:
         report["expected_names"] = list(getattr(captured, "expected_names", []) or [])
         linear = getattr(captured, "_linear", None)
+        print("linear", linear.op, len(linear.src))
+        print("calls", Counter(str(c.src[0].op) if c.src else str(c.op) for c in linear.src))
+        print("ops", Counter(str(n.op) for n in linear.toposort()))
         targets = Counter()
         programs = 0
         seen = set()

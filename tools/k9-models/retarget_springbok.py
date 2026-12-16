@@ -124,6 +124,8 @@ def cross_compile(jit, renderer):
             report["ptx_bytes"] += len(binary)
         except Exception as e:  # noqa: BLE001 - report every failing kernel
             report["failures"].append({"kernel": i, "error": f"{type(e).__name__}: {e}"[:300]})
+    if not report["kernels"]:
+        report["failures"].append({"error": "no captured PROGRAM kernels found"})
     report["strategies"] = dict(report["strategies"])
     return report
 
@@ -179,8 +181,9 @@ def main():
 
     from tinygrad import Context
     with Context(DEV="CPU:LLVM"):
-        with open(model, "rb") as f:
-            jit = pickle.load(f)
+        from examples.openpilot.helpers import load_pickle
+        bundle = load_pickle(str(model), out_of_band=True)
+        jit = bundle["run"] if isinstance(bundle, dict) else bundle
 
     renderer = cuda_renderer()
     dest.mkdir(parents=True, exist_ok=True)
@@ -191,6 +194,7 @@ def main():
         print(json.dumps(report, indent=2))
         return 1 if report["failures"] else 0
 
+    raise RuntimeError("Device export disabled until the captured kernels and WMMA are verified")
     strategies = move_to_cuda(jit, renderer)
     out = dest / "springbok_jetson_cuda.pkl"
     with open(out, "wb") as f:
