@@ -1,1 +1,21 @@
-null
+{
+  "format": 1,
+  "source_commit": "c5e68a605d76b2c2ad5a68701f9ba235e3cea37d",
+  "runtime": {
+    "arch": "aarch64",
+    "l4t": "36.4.7",
+    "tensorrt": "10.3.0"
+  },
+  "bundle": {
+    "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-jetlink-host-c5e68a605d76b2c2ad5a68701f9ba235e3cea37d/precompiled-runtime.tar.gz",
+    "sha256": "895abec72ba23604813a6b4520fcf1f083c5324b6ce958f4280c51078e6fadc7",
+    "size": 71247405
+  },
+  "model": {
+    "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-springbok-833d8f965c5db6dc/big_driving_supercombo.onnx",
+    "sha256": "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432",
+    "size": 766137036
+  },
+  "storage_format": 1,
+  "signature": "6XZvyUdql15BBcpSkcyGbVb9AePVCj1ew4QyXw99RwTbGVS1/6zkomq9qrHdn67deFLbtbnL5qHlFUK2w/5RAg=="
+}
