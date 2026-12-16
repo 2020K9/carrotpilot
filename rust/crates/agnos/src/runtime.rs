@@ -57,7 +57,9 @@ impl Commands for NativeCommands {
                 slot.to_string().into(),
             ])?
             .spawn_inherited()?;
-        child.process.wait()?;
+        if !child.process.wait()?.success() {
+            return Err(Error::Contract("abctl --set_unbootable failed".into()));
+        }
         Ok(())
     }
 }
@@ -66,7 +68,11 @@ pub fn target_slot(commands: &mut dyn Commands) -> Result<u32, Error> {
     if !success {
         return Err(Error::Contract("abctl --boot_slot failed".into()));
     }
-    Ok(if slot.trim() == "_a" { 1 } else { 0 })
+    match slot.trim() {
+        "_a" => Ok(1),
+        "_b" => Ok(0),
+        _ => Err(Error::Contract("unknown active AGNOS slot".into())),
+    }
 }
 pub fn verify(paths: &Paths, manifest: &Path, slot: u32) -> Result<bool, Error> {
     for partition in manifest::load(manifest)? {
@@ -124,6 +130,9 @@ pub fn flash(
                 Err(error) => return Err(error),
             }
         }
+    }
+    if !verify(paths, manifest, slot)? {
+        return Err(Error::Contract("AGNOS slot verification failed".into()));
     }
     observer.log("info", &format!("AGNOS ready on slot {slot}"));
     Ok(())

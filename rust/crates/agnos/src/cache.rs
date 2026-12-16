@@ -20,6 +20,15 @@ pub fn download(
     let final_path = paths
         .cache
         .join(format!("{}-{hash}.img.xz", partition.name));
+    if partition.url.starts_with("cache:/") {
+        if final_path.is_file() && file_checksum(&final_path)?.eq_ignore_ascii_case(hash) {
+            return Ok(Some(final_path));
+        }
+        return Err(Error::Contract(format!(
+            "Missing or invalid local {} image",
+            partition.name
+        )));
+    }
     let partial = paths
         .cache
         .join(format!("{}-{hash}.img.xz.part", partition.name));

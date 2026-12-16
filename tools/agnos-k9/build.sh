@@ -29,4 +29,8 @@ trap 'docker image rm "$tag" >/dev/null || true' EXIT
 git -C "$repo" archive "$revision" | docker run --rm -i --network none \
   --mount "type=bind,src=$here/compile-runtime.sh,dst=/compile.sh,readonly" \
   --entrypoint /bin/bash "$tag" /compile.sh
-echo 'Trial images only. Device installation and OTA publication are not part of this build.'
+python3 "$here/package-c4.py" "$(dirname "$PWD")"
+bundle=$PWD/output/20.8-carrot-k9
+digest=$(sha256sum "$bundle/agnos.json" | cut -d' ' -f1)
+python3 "$here/check-bundle.py" "$bundle" "$digest"
+echo "C4_MANIFEST_SHA256=$digest"
