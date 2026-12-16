@@ -23,27 +23,41 @@ jobs:
             tools/k9-models
             openpilot/selfdrive/modeld/model_catalog
           sparse-checkout-cone-mode: true
-      - name: Trace native converters and selectors
+      - name: Locate Jetson host and device model loaders
         run: |
-          git ls-tree -r --name-only HEAD | grep -Ei 'llvm|tinygrad.*(toml|whl|tar)|^rust/tools/[^/]+$|device.*(yml|yaml)|usbgpu-assets|offline_qcom' | head -200
-          git grep -nE 'libllvm-qcom|libllvm_qcom|offline-qcom-compile|offline_publish import|offline_publish.publish|offline_pipeline import|tinygrad_repo' HEAD -- rust/tools .github/workflows rust/ci | cut -c1-240 | head -100
-          git ls-tree HEAD | grep -Ei 'tinygrad|panda|third_party'
-      - name: Verify official weights
+          git ls-tree -r --name-only HEAD | grep -E '(^tools/jetlink/.*(host|engine|onnx|model|trt).*py$|libllvm|^rust/ci/.*qcom|tinygrad_repo/examples/openpilot/.*py$)' | head -100
+          git grep -n -E 'jetson_pick::|KR_T6W5_SHA|supports_v2\(' HEAD -- rust/crates | cut -c1-220
+          git grep -nE 'state_feat_q|state_img_q' HEAD -- tools/jetlink | cut -c1-180 | head -45
+      - name: Inspect pinned v1 models
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/v1"
           cd "$RUNNER_TEMP/v1"
           rev=8773a6b3f7a92479638e2e97829a10d067f61e27
-          curl -fsSL "https://api.github.com/repos/commaai/openpilot/contents/openpilot/selfdrive/modeld/models?ref=$rev" | jq -r '.[]|.name' || true
           for item in driving_supercombo.onnx big_driving_tinygrad.pkl; do
-            curl -fLsS --retry 2 -o "$item" "https://media.githubusercontent.com/media/commaai/openpilot/$rev/openpilot/selfdrive/modeld/models/$item" || continue
-            sha256sum "$item"
+            curl -fLsS --retry 3 -o "$item" "https://media.githubusercontent.com/media/commaai/openpilot/$rev/openpilot/selfdrive/modeld/models/$item"
           done
           echo '962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548  driving_supercombo.onnx' | sha256sum -c -
-          python3 - <<'PY'
-          import pickletools
-          with open('big_driving_tinygrad.pkl','rb') as f:
-              for op,a,i in pickletools.genops(f):
-                  if isinstance(a,str) and (a in ['new_img','state_img_q','state_feat_q','state_desire_q','features_buffer','desire_pulse','nav_map','navigation','img','big_img','model_checkpoint','outputs'] or ('/' in a and '-' in a and 36<len(a)<140)): print(i,a[:140])
-          PY
           echo '165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0  big_driving_tinygrad.pkl' | sha256sum -c -
+          python3 - <<'PY'
+          import mmap
+          with open("big_driving_tinygrad.pkl","rb") as f:
+              m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
+              print(m[:90],m[-100:])
+              for k in [b'new_img',b'features_buffer',b'state_feat_q',b'model_checkpoint',b'\x7fELF',b'\x80\x04',b'\x80\x05',b'tinygrad',b'onnx']:
+                  i=m.find(k);print(k,i,m[i:i+134] if i>=0 else '')
+          PY
+          pip install -q onnx onnxruntime
+          python3 - <<'PY'
+          import onnx,onnxruntime as ort,numpy as np,collections
+          m=onnx.load('driving_supercombo.onnx')
+          print(collections.Counter(n.op_type for n in m.graph.node))
+          print([(x.name,x.type.tensor_type.elem_type) for x in m.graph.input])
+          print([i.version for i in m.opset_import])
+          s=ort.InferenceSession('driving_supercombo.onnx',providers=['CPUExecutionProvider'])
+          d={x.name:np.zeros(x.shape,dtype={'tensor(float)':np.float32,'tensor(float16)':np.float16,'tensor(uint8)':np.uint8}[x.type]) for x in s.get_inputs()}
+          for n in range(3):
+              out=dict(zip([x.name for x in s.get_outputs()],s.run(None,d)))
+              print(n,[(k,v.shape,np.isfinite(v).all()) for k,v in out.items()])
+              d.update({k[5:]:v for k,v in out.items() if k.startswith('next_')})
+          PY
