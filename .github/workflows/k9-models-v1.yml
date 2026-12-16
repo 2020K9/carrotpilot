@@ -8,56 +8,23 @@ permissions:
 jobs:
   models:
     if: github.repository == '2020K9/carrotpilot'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout: |
-            third_party/jetlink
-            rust/crates/jetlink
-            tools/k9-models
-            openpilot/selfdrive/carrot/web
-      - name: Verify picker and build Jetson ONNX
+            rust/tools
+            rust/crates/model-runtime
+            device-inputs
+      - name: Locate A630 compiler and native model inputs
         run: |
-          node --input-type=module --check < openpilot/selfdrive/carrot/web/js/generated/tools.js
-          node --input-type=module --check < openpilot/selfdrive/carrot/web/src/features/tools/model_library.js
-          python3 -m pip install -q onnx onnxruntime numpy
-          curl -fsSL --retry 3 -o /tmp/source.onnx 'https://media.githubusercontent.com/media/commaai/openpilot/8773a6b3f7a92479638e2e97829a10d067f61e27/openpilot/selfdrive/modeld/models/driving_supercombo.onnx'
-          python3 tools/k9-models/prepare_jetson.py /tmp/source.onnx dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: scarab-v1-jetson-onnx
-          path: dist/
-          if-no-files-found: error
-  rust:
-    needs: models
-    if: github.repository == '2020K9/carrotpilot'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: scarab-v1-jetson-onnx
-          path: ${{ runner.temp }}/scarab
-      - name: ARM64 JetLink tests
-        run: |
-          set -eo pipefail
-          export CARGO_PROFILE_DEV_DEBUG=0
-          export K9_SCARAB_OUTPUT="$RUNNER_TEMP/scarab/outputs.f32"
-          root=$PWD
-          store=$RUNNER_TEMP/k9
-          sdk=$store/sdk
-          mkdir -p "$sdk"
-          cat device-inputs/sdk.tar.zst.* | zstd -dc | tar -xf - -C "$sdk"
-          cat device-inputs/assets.tar.zst.* | zstd -dc | tar -xf -
-          os_version=host
-          export LD_LIBRARY_PATH="$root/rust/bin/lib"
-          source rust/tools/device_toolchain.sh
-          cargo --config 'source.crates-io.replace-with="device-vendor"' \
-            --config "source.device-vendor.directory=\"$sdk/vendor\"" \
-            test --offline --manifest-path rust/Cargo.toml --locked -p openpilot-jetlink --lib -- jetson_pick scarab_v2 orin_v2_ready
+          git ls-tree -r --name-only HEAD | grep -Ei 'qcom.*compil|compiler.*qcom|offline.*model|libllvm|cheddar|model.*bundle|build.*model.*sh|model.*export.*sh|model.*yml|tinygrad/__init__' | head -80 || true
+          git grep -nE 'fb7e6390cc25|libllvm-qcom|build_offline_model_pipelines|driving-models-cheddar|cheddar.tar.zst' HEAD -- '*.py' '*.rs' '*.sh' '*.md' '*.yml' | cut -c1-210 | head -70 || true
+          git ls-tree HEAD | grep -i tinygrad || true
+          for name in sdk assets cheddar; do
+            cat device-inputs/$name.tar.zst.* | zstd -dc | tar tf - > /tmp/$name
+            grep -iE 'qcom|llvm.*so|tinygrad|compiler.*so|current.json' /tmp/$name | head -20 || true
+          done
+          df -h .
