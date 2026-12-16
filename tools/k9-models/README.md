@@ -8,7 +8,7 @@ JetLink TensorRT input, and compares 12 recurrent frames against the
 original. CI job `models` uploads `scarab-v1-jetson-onnx`; job `rust` runs
 the ARM64 JetLink tests against its outputs.
 
-## Springbok (pinned + verified, not convertible to TensorRT yet)
+## Springbok (pinned + verified; Jetson path = tinygrad CUDA retarget, not TensorRT)
 
 The official big model at the same pinned commit is
 `big_driving_tinygrad.pkl` (764,648,487 bytes, SHA-256
@@ -29,3 +29,21 @@ adopted, this spec is the input contract to convert from.
 
 Not verified: Springbok inference on Jetson hardware, latency, and K9
 steering feel. No comma device was touched for this work.
+
+## Springbok Jetson conversion (retarget_springbok.py)
+
+No ONNX graph exists, so TensorRT is out -- but the captured TinyJit keeps
+every kernel's optimized AST (`Ops.PROGRAM` -> `Ops.SINK`), and tinygrad can
+re-render that AST with the CUDA renderer for Orin (`sm_87`) via
+`to_program(sink, CUDARenderer(...))`, producing CUDA C + PTX through NVRTC.
+`retarget_springbok.py --cross-compile` does this for every kernel in CI
+(x86 + libnvrtc, no GPU) and reports kernel count, strategy
+(reuse-opts / deopt-noopt), WMMA kernel count, PTX bytes, and failures.
+Running it without `--cross-compile` on the Jetson (DEV=CUDA) also moves all
+extern buffers to CUDA and writes `springbok_jetson_cuda.pkl`, a captured jit
+that runs on Orin through tinygrad's CUDA runtime instead of TensorRT.
+
+Caveats: AMD vs CUDA tensor-core fragment layouts differ, so WMMA kernels
+need on-device kernel validation before the model is trusted; Jetson latency
+and K9 steering feel are not yet measured. The model is still not registered
+in the Jetson picker until that validation passes.
