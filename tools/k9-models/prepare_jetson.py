@@ -78,6 +78,7 @@ def build(src, dest):
             b = results[1][k]
             np.testing.assert_allclose(a, b, atol=1e-5, rtol=1e-5, err_msg=k)
             worst = max(worst, float(np.max(np.abs(a.astype(float) - b))))
+    results[1]["outputs"].astype("<f4").tofile(dest / "outputs.f32")
     report = dict(source=spec["sha256"], patched=hashlib.sha256(out.read_bytes()).hexdigest(),
                   frames=12, max_abs_error=worst, runtime="ONNX Runtime CPU")
     print(report)

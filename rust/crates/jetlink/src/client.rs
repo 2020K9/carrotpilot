@@ -683,9 +683,9 @@ impl<T: Transport> Client<T> {
         };
         if let Some(model) = &orin {
             if self.transport.version() == wire::Version::V2
-                && (hello["stateful_v2"] != true || hello["carrot_nav_u8_v1"] != true)
+                && (hello["stateful_v2"] != true || (model.spec.navigation() && hello["carrot_nav_u8_v1"] != true))
             {
-                return Err(Error::Contract("Orin host lacks v2 navigation support"));
+                return Err(Error::Contract("Orin host lacks required v2 model capabilities"));
             }
             let app = self.app.as_ref().ok_or(Error::Closed)?;
             if hello["loaded"] != model.spec.sha256 && !(app.parked)() && !crate::park::in_park() {
@@ -814,7 +814,7 @@ impl<T: Transport> Client<T> {
             && orin.is_none()
         {
             return Err(Error::Contract(
-                "v2 navigation requires an Orin model selection",
+                "stateful v2 requires an Orin model selection",
             ));
         }
         if session.spec.sha256 != selected || bytes != 0 && session.spec.nbytes != bytes {
@@ -832,7 +832,7 @@ impl<T: Transport> Client<T> {
                     .keys()
                     .any(|k| session.spec.range(k).ok() != model.spec.range(k).ok())
             {
-                return Err(Error::Contract("Orin N16 graph contract mismatch"));
+                return Err(Error::Contract("Orin graph contract mismatch"));
             }
         }
         if selected == fallback.sha256 && session.spec != fallback {
@@ -1631,6 +1631,65 @@ mod tests {
                 assert_eq!(request["nbytes"], 814591107);
             }
         }
+    }
+    #[test]
+    fn scarab_v2_uses_only_camera_and_twelve_scalars() {
+        let cache = tempfile::tempdir().unwrap();
+        crate::jetson_pick::save(cache.path(), "scarab-v1").unwrap();
+        let spec = crate::jetson_pick::resolve(cache.path())
+            .unwrap()
+            .unwrap()
+            .spec;
+        let sha = &spec.sha256;
+        let hello = json!({
+            "protocol": 2, "backend": "trt", "device": "NVIDIA Orin",
+            "carrot_host": "jetson", "loaded": sha, "stateful_v2": true,
+            "carrot_nav_u8_v1": false,
+        });
+        let output = match std::env::var_os("K9_SCARAB_OUTPUT") {
+            Some(path) => {
+                let bytes = std::fs::read(path).unwrap();
+                assert_eq!(bytes.len(), spec.output_count().unwrap() * 4);
+                bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect::<Vec<_>>()
+            }
+            None => vec![0.; spec.output_count().unwrap()],
+        };
+        let mut adapter = crate::adapter::Adapter::for_spec(&spec).unwrap();
+        adapter.parse(&output, Deadline::after(Duration::from_secs(1)).unwrap()).unwrap();
+        let mut wire = AppWire {
+            version: wire::Version::V2,
+            replies: [
+                json_reply(2, 1, hello),
+                json_reply(4, 2, json!({"state":"ready","sha256":sha,"spec":spec})),
+            ]
+            .into(),
+            sent: vec![],
+            closed: false,
+        };
+        for frame in 0..=10 {
+            wire.replies.push_back(reply(3 + frame, frame, 0, &output));
+        }
+        let mut client = Client::app(wire, cache.path().to_owned());
+        client.connect().unwrap();
+        let mut packed = vec![0.0_f32; client.session_contract().packed_count()];
+        packed[11] = 2.0;
+        assert_eq!(packed.len(), 12);
+        client
+            .infer(
+                10,
+                &vec![0; contract::WARPED_BYTES],
+                &packed,
+                Deadline::after(Duration::from_secs(1)).unwrap(),
+                true,
+            )
+            .unwrap();
+        let packet = client.transport.sent.last().unwrap();
+        let header =
+            Header::decode_version(packet[..32].try_into().unwrap(), wire::Version::V2).unwrap();
+        let payload = &packet[32..32 + header.length as usize];
+        assert_eq!(wire::word(payload, 4) & NAV_MAP_FLAG, 0);
+        assert_eq!(payload.len(), 8 + contract::WARPED_BYTES + 12 * 4);
+        assert_eq!(&payload[payload.len() - 4..], &2.0_f32.to_le_bytes());
     }
     #[test]
     fn orin_v2_ready_sends_compact_map_before_navigation() {
