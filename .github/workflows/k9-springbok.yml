@@ -20,28 +20,22 @@ jobs:
           sparse-checkout: |
             tools/k9-models
             rust/crates/jetlink/data
-      - name: Prepare pinned model, warp files and compiler
+            third_party/jetlink
+      - name: Check official Springbok ONNX for Orin
         run: |
-          python3 -m pip install numpy nvidia-cuda-nvrtc-cu12==12.6.85
-          python3 - <<'PY'
-          import json, pathlib, subprocess
-          spec = json.loads(pathlib.Path('rust/crates/jetlink/data/springbok_v1.json').read_text())
-          base = f"https://media.githubusercontent.com/media/commaai/openpilot/{spec['source_commit']}/openpilot/selfdrive/modeld/models/"
-          for name in ['big_driving_tinygrad.pkl', *spec['warp_files']]:
-              subprocess.run(['curl','-fsSL','--retry','3','-o',name,base+name],check=True)
-          subprocess.run(['curl','-fsSL','--retry','3','-o','tinygrad.tar.gz','https://codeload.github.com/tinygrad/tinygrad/tar.gz/'+spec['tinygrad_commit']],check=True)
+          python3 -m pip install -q numpy onnx onnxruntime
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o /tmp/source.onnx 'https://huggingface.co/commaai/openpilot_driving_models/resolve/64907183bd7315d3f263eed10e0339e611b4e1e0/96459b27-133d-440c-9c50-3eb0f95bcb58/32768/big_driving_supercombo.onnx'
+          echo '833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432  /tmp/source.onnx' | sha256sum -c -
+          python3 -u - <<'PY'
+          import sys, os, onnx
+          sys.path.insert(0,'third_party/jetlink/jetlink')
+          from onnx_patch import patch_file
+          print("size",os.stat("/tmp/source.onnx").st_size)
+          model=onnx.load("/tmp/source.onnx")
+          for x in list(model.graph.input)+list(model.graph.output):
+              print(x.name,x.type.tensor_type.elem_type,[d.dim_value for d in x.type.tensor_type.shape.dim])
+          print("metadata",[(m.key,m.value[:1200]) for m in model.metadata_props])
+          del model
+          patch_file('/tmp/source.onnx','/tmp/patched.onnx')
+          onnx.checker.check_model('/tmp/patched.onnx',full_check=True)
           PY
-          mkdir tg
-          tar xzf tinygrad.tar.gz --strip-components=1 -C tg
-          echo "PYTHONPATH=$PWD/tg" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$(python3 -c 'import nvidia.cuda_nvrtc as n;print(next(iter(n.__path__)))')/lib" >> "$GITHUB_ENV"
-      - name: Verify pinned Springbok and inspect captured programs
-        run: python3 tools/k9-models/verify_springbok.py big_driving_tinygrad.pkl dist
-      - name: Compile captured kernels for sm_87
-        run: python3 tools/k9-models/retarget_springbok.py big_driving_tinygrad.pkl dist --cross-compile
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: springbok-v1-verification
-          path: dist/*.json
-          if-no-files-found: warn
