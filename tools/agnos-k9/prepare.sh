@@ -4,7 +4,7 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 os=65b6cbf5e23514a2fed1c1ee79687364fda1e150
-kernel=639da26ef3578cfdb52aa11ccd7e21b40fe5f470
+kernel=17cbf506c481e84827f309d5f55f7df71a0694f7
 bt=f5b3f77e59f1917f95e0752630ca08050463eede
 [[ $# == 1 && ! -e /AGNOS ]] || { echo 'Usage on build host: bash prepare.sh NEW_DIRECTORY' >&2; exit 2; }
 git lfs version >/dev/null
@@ -24,7 +24,7 @@ GIT_LFS_SKIP_SMUDGE=1 fetch_source donor ajouatom/agnos-builder "$bt"
 fetch_source builder commaai/agnos-builder "$os"
 cd builder
 git lfs pull
-git submodule update --init agnos-kernel-sdm845
+git submodule update --init --depth 1 agnos-kernel-sdm845
 k=agnos-kernel-sdm845
 [[ $(git -C "$k" rev-parse HEAD) == "$kernel" ]]
 for patch in c4-usbpd-v2 c4-usbpd-v3 bluetooth-wcn3990; do

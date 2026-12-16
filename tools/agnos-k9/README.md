@@ -19,7 +19,7 @@ bash tools/agnos-k9/prepare.sh "$HOME/k9-20.8-build"
 bash tools/agnos-k9/build.sh "$HOME/k9-20.8-build"
 ```
 
-1. prepare.sh가 commaai/agnos-builder 65b6cbf5와 커널 639da26e를 가져온다. ajouatom/agnos-builder f5b3f77e의 USB-PD v2·v3 및 WCN3990 패치를 순서대로 적용하고 블루투스 서비스 파일을 복사한다.
+1. prepare.sh가 commaai/agnos-builder 65b6cbf5와 커널 17cbf506를 가져온다. ajouatom/agnos-builder f5b3f77e의 USB-PD v2·v3 및 WCN3990 패치를 순서대로 적용하고 블루투스 서비스 파일을 복사한다.
 2. builder.patch가 GCC 13, libclang 20, zstd, 블루투스 슬롯 링크와 기존 페어링 설정을 반영한다. 시스템 이미지 크기는 4500 MiB로 지정했다.
 3. build.sh가 builder/output에 boot.img와 system.img를 빌드하고 SHA256SUMS를 만든다. 이어서 같은 빌더의 agnos 스테이지에서 현재 HEAD를 대상으로 11개 그룹을 오프라인 컴파일한다. compile-runtime.sh는 88개 실행 파일과 동적 라이브러리 의존성을 확인한다. 컨테이너 내 시험 산출물은 종료 시 제거한다.
 
