@@ -22,6 +22,54 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Bounded across boots, independent of the temporary recovery logs.
+fn boot_log(paths: &Paths, event: &str) {
+    use std::io::Write;
+    let dir = paths.data.join("openpilot-build");
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("boot.log");
+    if fs::metadata(&path).is_ok_and(|m| m.len() >= 512 * 1024)
+        && fs::rename(&path, dir.join("boot.log.1")).is_err()
+    {
+        return;
+    }
+    if let Ok(mut out) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let line = event.lines().next().unwrap_or_default().chars().take(512).collect::<String>();
+        let _ = writeln!(out, "{now} pid={} {line}", std::process::id());
+    }
+}
+
+fn lock_owner(file: &File) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata().ok()?;
+    let dev = meta.dev();
+    // Linux /proc/locks uses hexadecimal major:minor and decimal inode.
+    let major = ((dev >> 8) & 0xfff) | ((dev >> 32) & 0xffff_f000);
+    let minor = (dev & 0xff) | ((dev >> 12) & 0xffff_ff00);
+    let key = format!("{major:02x}:{minor:02x}:{}", meta.ino());
+    let locks = fs::read_to_string("/proc/locks").ok()?;
+    for line in locks.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if fields.get(1) == Some(&"FLOCK") && fields.get(5) == Some(&key.as_str()) {
+            let pid = fields[4].parse::<u32>().ok()?;
+            let name = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+            return Some(format!("{pid} {}", name.trim().replace('\n', " ")));
+        }
+    }
+    None
+}
+
+fn log_lock(paths: &Paths, file: &File, name: &str, seconds: u64) {
+    let owner = lock_owner(file).unwrap_or_else(|| "unknown".into());
+    boot_log(paths, &format!("{name} lock wait={seconds}s owner={owner}"));
+}
+
 fn pause(duration: Duration, stopped: &AtomicBool) {
     let until = Instant::now() + duration;
     while !stopped.load(Ordering::Relaxed) && Instant::now() < until {
@@ -93,7 +141,16 @@ fn ready(
             "carrot_server.log",
         )?;
     }
+    boot_log(paths, "model preparation");
     let startup_failed = model::prepare(paths, stopped)?;
+    boot_log(
+        paths,
+        if startup_failed {
+            "model fallback"
+        } else {
+            "model boot check"
+        },
+    );
     if stopped.load(Ordering::Relaxed) {
         return Ok(());
     }
@@ -144,9 +201,11 @@ fn ready(
         &mut manager,
         &paths.temporary.join("carrot_startup_failure.log"),
     )?;
+    boot_log(paths, "manager handoff");
     let result = handoff::run_locked_with_signals(manager, lock, stopped, signals);
     capture.finish()?;
     let status = result?;
+    boot_log(paths, &format!("manager exit {status}"));
     if !status.success() && !stopped.load(Ordering::Relaxed) {
         return Err(Error::Configuration(format!(
             "native manager failed: {status}"
@@ -196,13 +255,29 @@ pub fn main() -> Result<(), Error> {
         signal_hook::consts::SIGINT,
         signal_hook::consts::SIGTERM,
     ])?;
-    let Some(lock) = acquire(&paths, &stopped)? else {
-        if !stopped.load(Ordering::Relaxed) {
-            recovery(&paths);
-            wait(&stopped);
-        }
+    let built = fs::read_to_string(paths.repository.join("rust/.device-built")).unwrap_or_default();
+    boot_log(&paths, &format!("launcher start build={}", built.trim()));
+    let lock = acquire(&paths, &stopped).inspect_err(|e| {
+        boot_log(&paths, &format!("repository lock error: {e}"));
+    })?;
+    let Some(lock) = lock else {
+        boot_log(&paths, "repository wait cancelled");
         return Ok(());
     };
+    boot_log(&paths, "repository locked");
+    // Recovery may have replaced this checkout while the old launcher waited.
+    if !built.is_empty()
+        && fs::read_to_string(paths.repository.join("rust/.device-built")).ok().as_ref()
+            != Some(&built)
+    {
+        boot_log(&paths, "build changed during wait; reboot required");
+        lock.unlock()?;
+        recovery(&paths);
+        let mut spinner = model::Spinner::new(&paths);
+        spinner.update("Build changed - reboot required (6999)");
+        wait(&stopped);
+        return Ok(());
+    }
     system::cleanup_lfs(&paths)?;
     if overlay::activate(&paths.repository, &paths.data.join("safe_staging"))?
         == overlay::Outcome::Activated
@@ -231,6 +306,7 @@ pub fn main() -> Result<(), Error> {
         .and_then(|()| ready(&paths, &lock, &stopped, &mut signals));
     lock.unlock()?;
     if let Err(error) = result {
+        boot_log(&paths, &format!("startup failure: {error}"));
         error_screen(
             &paths,
             &format!("Native startup failed.\n\n{error}\n\nRecovery: port 6999"),

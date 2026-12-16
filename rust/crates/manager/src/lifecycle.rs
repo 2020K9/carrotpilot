@@ -89,6 +89,52 @@ pub fn ignore_list(params: &impl Parameters, env: &Environment) -> Result<Vec<St
     Ok(ignore)
 }
 
+// The build leaves only a commit marker. Start maintenance after initialization
+// and the first successful offroad process startup, never from the build trap.
+fn manager_ready() {
+    use std::{fs, io::Write, path::Path, process::Command};
+    if !Path::new("/AGNOS").is_file() {
+        return;
+    }
+    let Some(root) = std::env::var_os("OPENPILOT_ROOT") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    if let Ok(mut log) = fs::OpenOptions::new()
+        .append(true)
+        .open("/data/openpilot-build/boot.log")
+    {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let _ = writeln!(log, "{now} pid={} manager ready", std::process::id());
+    }
+    let mut store = std::env::var_os("OPENPILOT_BUILD_STORE")
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/data/openpilot-build"));
+    if fs::read_to_string("/VERSION").is_ok_and(|v| v.trim() == "20.8-carrot-k9") {
+        store.push("k9-20.8");
+    }
+    if !store.join("git-cleanup.pending").is_file() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("git-cleanup".into())
+        .spawn(move || {
+            let result = Command::new("bash")
+                .arg(root.join("rust/tools/device_cleanup.sh"))
+                .arg("ready")
+                .arg(root)
+                .arg(store)
+                .status();
+            if !matches!(result, Ok(status) if status.success()) {
+                eprintln!("Could not schedule deferred Git cleanup");
+            }
+        });
+}
+
 pub fn manager_thread(
     params: &impl Parameters,
     runtime: &mut impl Runtime,
@@ -98,6 +144,7 @@ pub fn manager_thread(
     let ignore = ignore_list(params, env)?;
     write_onroad(params, false)?;
     runtime.ensure_running(false, runtime.initial_not_car()?, &ignore)?;
+    manager_ready();
     let mut started_prev = false;
     let mut ignition_prev = false;
     let mut print_timer = 0;
