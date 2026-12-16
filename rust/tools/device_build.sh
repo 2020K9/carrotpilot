@@ -8,13 +8,20 @@ root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$root" || exit 1
 head=$(git rev-parse HEAD) || exit 1
 stamp=rust/.device-built
+# Keep the launcher's exact commit stamp. Never reuse binaries across OS slots.
+os_version=host
+if [[ -f /AGNOS ]]; then
+  os_version=$(cat /VERSION 2>/dev/null) || os_version=unknown
+fi
+os_stamp=rust/bin/.build-os
 planner=rust/tools/device_build_plan.py
 previous=
-if [[ -f $stamp && -x rust/bin/openpilot-runtime-install && -s rust/bin/openpilot-runtime-install ]]; then
+if [[ -f $os_stamp && $(<"$os_stamp") == "$os_version" && -f $stamp && -x rust/bin/openpilot-runtime-install && -s rust/bin/openpilot-runtime-install ]]; then
   previous=$(<"$stamp")
 fi
 save_head() {
   [[ $(git rev-parse HEAD) == "$head" ]] &&
+    printf '%s\n' "$os_version" > "$os_stamp.tmp" && mv -f "$os_stamp.tmp" "$os_stamp" &&
     printf '%s\n' "$head" > "$stamp.tmp" && mv -f "$stamp.tmp" "$stamp"
 }
 if [[ -n $previous && ! -L rust/bin ]] &&
@@ -35,6 +42,9 @@ if [[ -n $hidden ]]; then
 fi
 
 store=${OPENPILOT_BUILD_STORE:-/data/openpilot-build}
+if [[ $os_version == 20.8-carrot-k9 ]]; then
+  store="$store/k9-20.8"
+fi
 mkdir -p "$store" || exit 1
 log=$store/build.log
 : > "$log"
@@ -124,6 +134,10 @@ install_update_helper() {
 }
 # Invalidate before any in-place writes. A reboot during installation must
 # never accept a mixed runtime, even if the checkout is rolled back.
+if [[ $os_version != host && $os_version != 19.8-carrot-bt1 && $os_version != 20.8-carrot-k9 ]]; then
+  start_ui
+  fail "Unsupported AGNOS $os_version. No OS update attempted."
+fi
 rm -f "$stamp" || fail 'Could not invalidate build stamp'
 install_update_helper
 start_ui
@@ -234,11 +248,8 @@ if grep -q " recog\.tar\.zst\." device-inputs/MANIFEST; then
   fi
 fi
 
-export PATH="$sdk/rust/bin:$sdk/capnp/usr/bin:$PATH"
-export CARGO_HOME=$store/cargo-home CARGO_TARGET_DIR=$store/target CARGO_INCREMENTAL=0
-export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
-export OPENPILOT_BUILD_STORE=$store
-export CC=/usr/bin/gcc CXX=$root/rust/tools/device_cxx.sh AR=/usr/bin/ar RANLIB=/usr/bin/ranlib
+# Shared with the clean build inside the AGNOS rootfs.
+source "$root/rust/tools/device_toolchain.sh" || fail 'Could not load the device toolchain'
 # Isolated CPUs (isolcpus) take no compile unless one is pinned there.
 pinned=
 if [[ -f /AGNOS ]]; then
@@ -260,22 +271,6 @@ if [[ -n $pinned ]]; then
   export DEVICE_BUILD_PINNED_CORES=$pinned RUSTC_WRAPPER=$root/rust/tools/device_rustc.sh
   status "Using isolated CPUs $pinned for compiles"
 fi
-# Collect more often; generated code does not change.
-export CXXFLAGS='--param ggc-min-expand=20 --param ggc-min-heapsize=32768'
-export HOST_CC=$CC HOST_CXX=$CXX HOST_AR=$AR HOST_RANLIB=$RANLIB
-export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/aarch64-linux-gnu-gcc-13
-export LIBCLANG_PATH=/usr/lib/llvm-18/lib OPENPILOT_CAPNP=$sdk/capnp/usr/bin/capnp
-export FFMPEG_DIR=$sdk/ffmpeg STARTUP_UI_RAYLIB_ROOT=$sdk/raylib OPENPILOT_ORT_ROOT=$sdk/ort
-export ENCODER_LIBYUV_LIB=$sdk/libyuv/lib LOCATIOND_EIGEN_INCLUDE=$sdk/eigen PARAMSD_EIGEN_INCLUDE=$sdk/eigen
-export OPENPILOT_OPENCV_ROOT=$sdk/opencv OPENPILOT_WEBCAM_OPENCV_ROOT=$sdk/opencv
-link_dirs=("$sdk/capnp/usr/lib/aarch64-linux-gnu" "$sdk/ffmpeg/lib" "$sdk/opencv/install/lib")
-LD_LIBRARY_PATH="$(IFS=:; echo "${link_dirs[*]}"):$LD_LIBRARY_PATH"
-RUSTFLAGS=
-for directory in "${link_dirs[@]}"; do
-  RUSTFLAGS+=" -C link-arg=-Wl,-rpath-link,$directory"
-done
-export RUSTFLAGS
-
 # A power cut while a compile writes its library leaves a zero-length file that
 # cargo still trusts, and every later build fails on it ("memory map must have
 # a non-zero length", libopenpilot_cluster, 2026-11-29); a zero-length binary

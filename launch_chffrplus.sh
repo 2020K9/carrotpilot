@@ -199,6 +199,10 @@ function show_agnos_update_failure {
 }
 
 function agnos_init {
+  case "$(< /VERSION)" in
+    20.8-carrot-k9|19.8-carrot-bt1) ;;
+    *) echo 'Unsupported AGNOS. No OS update attempted.' >&2; return 1 ;;
+  esac
   # TODO: move this to agnos
   sudo rm -f /data/etc/NetworkManager/system-connections/*.nmmeta
   rm -f /data/scons_cache/config.lock
@@ -210,58 +214,7 @@ function agnos_init {
   sudo chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
   sudo chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
 
-  export AGNOS_UPDATE_CONFIRMATION_FILE="${AGNOS_UPDATE_CONFIRMATION_FILE:-/data/agnos-update-confirmed}"
-
-  # Check if AGNOS update is required
-  if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
-    AGNOS_PY="$DIR/openpilot/system/hardware/tici/agnos.py"
-    MANIFEST="$DIR/openpilot/system/hardware/tici/agnos.json"
-    MODEL="$(tr -d '\000\r\n' 2>/dev/null < /sys/firmware/devicetree/base/model | tr '[:upper:]' '[:lower:]')"
-    MODEL="${MODEL#comma }"
-    if [ "$MODEL" = "c3" ] || [ "$MODEL" = "tici" ]; then
-      MANIFEST="$DIR/openpilot/system/hardware/tici/agnos-tici.json"
-    fi
-    echo "AGNOS_PY=${AGNOS_PY}"
-    echo "MANIFEST=${MANIFEST}"
-    echo "MODEL=${MODEL}"
-
-    # A completed inactive slot only needs activation and a reboot. Check this
-    # before any network or standalone-UI dependency work.
-    if python3 "$AGNOS_PY" --verify "$MANIFEST"; then
-      echo "Verified AGNOS update activated; rebooting."
-      if sudo reboot; then
-        while true; do sleep 1; done
-      fi
-      show_agnos_update_failure "The updated slot is ready, but the reboot command failed."
-      return 1
-    fi
-
-    if python3 -c "import jeepney" > /dev/null 2>&1; then
-      echo "jeepney already installed."
-    else
-      echo "Installing the AGNOS updater UI dependency."
-      if ! python3 -m pip install --target "$PYDEPS" --upgrade --timeout 15 --retries 2 jeepney; then
-        show_agnos_update_failure "The updater UI dependency could not be installed. Check the network, then retry."
-        return 1
-      fi
-    fi
-
-    local AGNOS_UI_LOG="/data/agnos-updater-ui.log"
-    local ui_result
-    : > "$AGNOS_UI_LOG"
-    for attempt in 1 2 3; do
-      echo "Starting AGNOS updater UI (${attempt}/3)." | tee -a "$AGNOS_UI_LOG"
-      python3 "$DIR/openpilot/system/ui/updater.py" "$AGNOS_PY" "$MANIFEST" 2>&1 | tee -a "$AGNOS_UI_LOG"
-      ui_result=${PIPESTATUS[0]}
-      echo "AGNOS updater UI exited with status ${ui_result}." | tee -a "$AGNOS_UI_LOG"
-      sleep 2
-    done
-
-    show_agnos_update_failure "The automatic updater stopped three times. Check the updater log for the failure."
-    return 1
-  else
-    rm -f "$AGNOS_UPDATE_CONFIRMATION_FILE"
-  fi
+  return 0
 }
 
 function start_carrot_recovery {

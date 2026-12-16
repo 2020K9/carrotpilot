@@ -3,7 +3,12 @@
 set -euo pipefail
 [[ $# == 1 && ! -e /AGNOS && $(uname -m) == aarch64 && $(uname -s) == Linux ]] ||
   { echo 'Usage on Linux ARM64 build host: bash build.sh PREPARED_DIRECTORY' >&2; exit 2; }
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+repo=$(git -C "$here" rev-parse --show-toplevel)
+revision=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" cat-file -e "$revision:tools/agnos-k9/compile-runtime.sh"
 cd -- "$1/builder"
+git apply --reverse --check "$here/builder.patch"
 [[ $(< VERSION) == 20.8-carrot-k9 && ! -e output/boot.img && ! -e output/system.img ]]
 docker buildx version
 docker info >/dev/null
@@ -15,4 +20,13 @@ done
 GIT_HASH="$(git rev-parse HEAD)-carrot-k9" bash ./build_system.sh
 test -s output/system.img
 (cd output && sha256sum boot.img system.img > SHA256SUMS && sha256sum -c SHA256SUMS)
+# Test in the actual final userspace, without launching any device services.
+tag="carrot-k9-build:${revision:0:12}-$$"
+docker buildx build --platform linux/arm64 --target agnos --load \
+  -f Dockerfile.agnos --build-arg UBUNTU_BASE_IMAGE=ubuntu-base-24.04.3-base-arm64.tar.gz \
+  -t "$tag" .
+trap 'docker image rm "$tag" >/dev/null || true' EXIT
+git -C "$repo" archive "$revision" | docker run --rm -i --network none \
+  --mount "type=bind,src=$here/compile-runtime.sh,dst=/compile.sh,readonly" \
+  --entrypoint /bin/bash "$tag" /compile.sh
 echo 'Trial images only. Device installation and OTA publication are not part of this build.'
