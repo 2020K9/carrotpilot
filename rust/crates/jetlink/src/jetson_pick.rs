@@ -8,6 +8,7 @@ use std::{
 
 const FILE: &str = "orin-model";
 pub const SPRINGBOK_URL: &str = "https://huggingface.co/commaai/openpilot_driving_models/resolve/64907183bd7315d3f263eed10e0339e611b4e1e0/96459b27-133d-440c-9c50-3eb0f95bcb58/32768/big_driving_supercombo.onnx";
+pub(crate) const SPRINGBOK_K9_URL: &str = "https://github.com/2020K9/carrotpilot/releases/download/k9-springbok-833d8f965c5db6dc/big_driving_supercombo.onnx";
 pub const SPRINGBOK_SHA: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
 pub const SCARAB_SHA: &str = "962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548";
 pub const N16_SHA: &str = "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a";
@@ -63,7 +64,20 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
     let key = read(cache)?;
     let (name, url) = match key.as_str() {
         "default" => return Ok(None),
-        "springbok-v1" => ("Springbok 1.0", SPRINGBOK_URL),
+        "springbok-v1" => {
+            let release: serde_json::Value =
+                serde_json::from_slice(include_bytes!("../data/springbok_host_release.json"))?;
+            let url = if release.is_null() {
+                SPRINGBOK_URL
+            } else if release["model"]["sha256"] == SPRINGBOK_SHA
+                && release["model"]["url"] == SPRINGBOK_K9_URL
+            {
+                SPRINGBOK_K9_URL
+            } else {
+                return Err(Error::Contract("K9 Springbok model release mismatch"));
+            };
+            ("Springbok 1.0", url)
+        }
         "n16" => ("N16 Nav", "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx"),
         "n16-kr-v8" => ("N16 KR v8", "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx"),
         "n16-kr-t6w5" => ("N16 KR T6w5 (carrot)", "https://lunabox.myqnapcloud.com/share.cgi?ssid=a23dac96ecbe45f5b3a3d7dbb420dd3f&fid=a23dac96ecbe45f5b3a3d7dbb420dd3f&open=normal&ep="),
