@@ -199,6 +199,8 @@ pub fn main() -> Result<(), Error> {
     let Some(lock) = acquire(&paths, &stopped)? else {
         if !stopped.load(Ordering::Relaxed) {
             recovery(&paths);
+            let mut spinner = model::Spinner::new(&paths);
+            spinner.update("Repo lock timeout (300s) - Recovery: 6999");
             wait(&stopped);
         }
         return Ok(());

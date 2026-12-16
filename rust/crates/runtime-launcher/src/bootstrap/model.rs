@@ -42,6 +42,9 @@ pub(super) fn prepare(paths: &Paths, stopped: &AtomicBool) -> Result<bool, Error
     {
         return Ok(false);
     }
+    let mut spinner = Spinner::new(paths);
+    let started = Instant::now();
+    let mut shown = 0;
     let lock = OpenOptions::new()
         .write(true)
         .create(true)
@@ -53,11 +56,17 @@ pub(super) fn prepare(paths: &Paths, stopped: &AtomicBool) -> Result<bool, Error
         }
         match lock.try_lock() {
             Ok(()) => break,
-            Err(TryLockError::WouldBlock) => pause(Duration::from_millis(50), stopped),
+            Err(TryLockError::WouldBlock) => {
+                let seconds = started.elapsed().as_secs();
+                if seconds > shown {
+                    shown = seconds;
+                    spinner.update(&format!("Waiting for model update lock: {seconds}s"));
+                }
+                pause(Duration::from_millis(50), stopped);
+            }
             Err(TryLockError::Error(error)) => return Err(error.into()),
         }
     }
-    let mut spinner = Spinner::new(paths);
     spinner.update("USB eGPU model\nchecking model catalog");
     let mut child = Server(
         command(paths, "--prepare-for-startup")
@@ -149,14 +158,14 @@ fn status_text(value: &serde_json::Value) -> Option<String> {
 
 // Best-effort UI is bounded independently of delivery. A stalled renderer cannot
 // fill a pipe and prevent retries/cancellation; restart at most once, like source.
-struct Spinner {
+pub(super) struct Spinner {
     binary: PathBuf,
     root: PathBuf,
     child: Option<Server>,
     attempts: u8,
 }
 impl Spinner {
-    fn new(paths: &Paths) -> Self {
+    pub(super) fn new(paths: &Paths) -> Self {
         Self {
             binary: paths.binary("openpilot-spinner"),
             root: paths.repository.clone(),
@@ -185,7 +194,7 @@ impl Spinner {
         self.child = Some(child);
         Ok(())
     }
-    fn update(&mut self, text: &str) {
+    pub(super) fn update(&mut self, text: &str) {
         // Keep each write within Linux PIPE_BUF, including the delimiter.
         let mut payload = text.chars().take(1000).collect::<String>();
         payload.push('\n');

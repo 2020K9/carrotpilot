@@ -134,7 +134,10 @@ pub(super) fn acquire(paths: &Paths, stopped: &AtomicBool) -> Result<Option<File
         .create(true)
         .truncate(false)
         .open(paths.lock())?;
-    let deadline = Instant::now() + Duration::from_secs(300);
+    let started = Instant::now();
+    let mut spinner = super::model::Spinner::new(paths);
+    let mut shown = 0;
+    let deadline = started + Duration::from_secs(300);
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(Some(file)),
@@ -143,6 +146,11 @@ pub(super) fn acquire(paths: &Paths, stopped: &AtomicBool) -> Result<Option<File
         }
         if stopped.load(Ordering::Relaxed) || Instant::now() >= deadline {
             return Ok(None);
+        }
+        let seconds = started.elapsed().as_secs();
+        if seconds > shown {
+            shown = seconds;
+            spinner.update(&format!("Waiting for repo lock: {seconds}/300s"));
         }
         pause(Duration::from_millis(50), stopped);
     }
