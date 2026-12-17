@@ -1,0 +1,18 @@
+# 젯슨 호스트 묶음에서 사라져도 되는 파일 목록 (한 줄에 하나)
+#
+# k9-jetlink-release.yml의 "Refuse a bundle that drops files the pinned host ships" 단계가
+# 지금 고정된(젯슨이 실제로 돌리는) 묶음과 새 묶음을 비교해, 이 목록에 없는 파일이
+# 빠지면 게시 전에 멈춘다. 일부러 지운 파일만 여기에 적는다.
+#
+# 2026-12-18 첫 자동 릴리스(핀 8d24617b → carrot-wip): 아래 10개는 그 사이 상류 병합에서
+# 이미 지워진 파일이고, 남은 코드가 참조하지 않는 것을 확인했다.
+openpilot/selfdrive/modeld/model_catalog/jcd210-release.json
+openpilot/selfdrive/modeld/model_catalog/jcd210.json
+tools/jetlink/k9_ort_models.py
+tools/jetlink/ort_runtime_release.json
+tools/jetlink/sign_ort_runtime.py
+tools/jetlink/test_jcd210_jetson.py
+tools/jetlink/test_k9_ort_models.py
+tools/jetlink/test_onnx_patch_bridge.py
+tools/jetlink/windows_installer/먼저읽기.txt
+tools/jetlink/windows_installer/설치안내.html
