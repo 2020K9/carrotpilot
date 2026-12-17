@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Local checks for rust/tools/device_prebuild.sh: a fake checkout, a fake
+# manifest and a fake bundle, without a network or a comma. The real names,
+# count and order come from rust/ci/runtime/build-args.json.
+#
+#   bash rust/tools/tests/test_device_prebuild.sh
+set -uo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+target=${1:-$here/device_prebuild.sh}
+python3 - "$here/../ci/runtime/build-args.json" > /tmp/prebuild-names.txt <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+names = [s['args'][i + 1] for s in data['stages'] for i in range(0, len(s['args']), 2) if s['args'][i] == '--bin']
+runtime = [n for n in names if n != 'openpilot-runtime-install']
+print('\n'.join(runtime))
+PY
+readarray -t names < /tmp/prebuild-names.txt
+[[ ${#names[@]} == 88 ]] || { echo "expected 88 names, got ${#names[@]}"; exit 1; }
+
+pass=0 fail=0
+check() { # name expected actual
+  if [[ $2 == "$3" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $1: expected $2 got $3"; fi
+}
+
+make_repo() { # dir
+  local dir=$1
+  rm -rf "$dir" && mkdir -p "$dir/rust/bin/lib" || return 1
+  git -C "$dir" init -q
+  : > "$dir/rust/bin/.assets"
+  git -C "$dir" -c user.name=t -c user.email=t@t config user.name t
+  git -C "$dir" config user.email t@t
+  printf 'marker\n' > "$dir/rust/tools-placeholder" 2>/dev/null || { mkdir -p "$dir/rust"; printf 'marker\n' > "$dir/rust/tools-placeholder"; }
+  git -C "$dir" add -A >/dev/null
+  git -C "$dir" commit -qm base
+}
+
+make_bundle() { # repo dir bundle manifest os
+  local repo=$1 bundle=$2 manifest=$3 os=$4
+  : > "$repo/rust/bin/.assets"
+  local stage=$repo/.stage
+  rm -rf "$stage" && mkdir -p "$stage/rust/bin"
+  local name
+  for name in "${names[@]}"; do
+    printf '#!/bin/sh\necho %s-v2\n' "$name" > "$stage/rust/bin/$name"
+    chmod 755 "$stage/rust/bin/$name"
+  done
+  tar -C "$stage" -czf "$bundle" $(cd "$stage" && ls rust/bin/*) || return 1
+  python3 - "$stage" "$bundle" "$manifest" "$os" "$(git -C "$repo" rev-parse HEAD)" <<'PY'
+import hashlib, json, pathlib, sys
+stage, bundle, manifest, os_version, head = sys.argv[1:6]
+stage = pathlib.Path(stage)
+def sha(path):
+  return hashlib.sha256(path.read_bytes()).hexdigest()
+files = []
+for path in sorted((stage / 'rust/bin').iterdir()):
+  files.append({'path': 'rust/bin/' + path.name, 'size': path.stat().st_size,
+                'sha256': sha(path), 'mode': '755'})
+archive = pathlib.Path(bundle)
+data = {'schema': 1, 'kind': 'comma-rust-runtime', 'commit': head, 'short': head[:12],
+        'os': os_version, 'arch': 'aarch64',
+        'abi': {'glibc_max': '2.17', 'glibcxx_max': '3.4.1', 'cxxabi_max': '1.3'},
+        'counts': {'binaries': len(files)}, 'installed_bytes': sum(f['size'] for f in files),
+        'files': files,
+        'archives': {'tar.gz': {'name': archive.name, 'size': archive.stat().st_size,
+                                'sha256': sha(archive)}}}
+pathlib.Path(manifest).write_text(json.dumps(data, indent=2))
+PY
+}
+
+run() { # repo args...
+  local repo=$1; shift
+  bash "$target" --root "$repo" --bin "$repo/rust/bin" --store "$repo/.store" "$@"
+  echo "exit=$?"
+}
+
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+
+# 1. A matching bundle installs and replaces the old binaries.
+make_repo "$work/ok"
+for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work/ok/rust/bin/$name"; done
+chmod 755 "$work/ok"/rust/bin/*
+make_bundle "$work/ok" "$work/ok-bundle.tar.gz" "$work/ok.json" 19.8-carrot-bt1
+head=$(git -C "$work/ok" rev-parse HEAD)
+out=$(run "$work/ok" --head "$head" --os 19.8-carrot-bt1 --bundle "$work/ok-bundle.tar.gz" \
+      --manifest "$work/ok.json")
+check 'install' 0 "${out##*exit=}"
+[[ $("$work/ok/rust/bin/${names[0]}" 2>/dev/null) == *-v2* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL install: binary was not replaced'; }
+check 'install log' 1 "$(grep -c 'installed 19.8-carrot-bt1 runtime' <<<"$out")"
+
+# 2. Another commit is refused, and nothing is written.
+make_repo "$work/other"
+head=$(git -C "$work/other" rev-parse HEAD)
+out=$(run "$work/other" --head 0000000000000000000000000000000000000000 --os 19.8-carrot-bt1 \
+      --bundle "$work/ok-bundle.tar.gz" --manifest "$work/ok.json")
+check 'wrong commit' 3 "${out##*exit=}"
+
+# 3. Another OS is refused.
+out=$(run "$work/ok" --head "$(git -C "$work/ok" rev-parse HEAD)" --os 20.8-carrot-k9 \
+      --bundle "$work/ok-bundle.tar.gz" --manifest "$work/ok.json")
+check 'wrong os' 4 "${out##*exit=}"
+
+# 4. A corrupt archive is refused.
+cp "$work/ok-bundle.tar.gz" "$work/bad.tar.gz" && printf 'x' >> "$work/bad.tar.gz"
+out=$(run "$work/ok" --head "$(git -C "$work/ok" rev-parse HEAD)" --os 19.8-carrot-bt1 \
+      --bundle "$work/bad.tar.gz" --manifest "$work/ok.json")
+check 'corrupt archive' 6 "${out##*exit=}"
+
+# 5. A manifest with a wrong file digest is refused, not installed.
+make_bundle "$work/ok" "$work/ok-bundle.tar.gz" "$work/ok2.json" 19.8-carrot-bt1
+python3 - "$work/ok2.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+data['files'][0]['sha256'] = '0' * 64
+json.dump(data, open(sys.argv[1], 'w'))
+PY
+for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work/ok/rust/bin/$name"; done
+chmod 755 "$work/ok"/rust/bin/*
+out=$(run "$work/ok" --head "$(git -C "$work/ok" rev-parse HEAD)" --os 19.8-carrot-bt1 \
+      --bundle "$work/ok-bundle.tar.gz" --manifest "$work/ok2.json")
+check 'wrong digest' 4 "${out##*exit=}"
+[[ $("$work/ok/rust/bin/${names[0]}") == *-old* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL wrong digest: a binary was replaced anyway'; }
+
+# 6. A missing release (unreachable base) falls back.
+out=$(run "$work/ok" --head "$(git -C "$work/ok" rev-parse HEAD)" --os 19.8-carrot-bt1 \
+      --base "https://127.0.0.1:9/nowhere" 2>/dev/null)
+check 'offline' 5 "${out##*exit=}"
+
+# 7. A dirty rust tree is left alone.
+printf 'local\n' > "$work/ok/rust/local.txt" && git -C "$work/ok" add -A >/dev/null 2>&1 &&
+  git -C "$work/ok" -c user.name=t -c user.email=t@t commit -qm local
+printf 'edit\n' >> "$work/ok/rust/local.txt"
+out=$(run "$work/ok" --head "$(git -C "$work/ok" rev-parse HEAD)" --os 19.8-carrot-bt1 \
+      --bundle "$work/ok-bundle.tar.gz" --manifest "$work/ok.json")
+check 'dirty tree' 3 "${out##*exit=}"
+
+echo "passed $pass, failed $fail"
+[[ $fail == 0 ]]
