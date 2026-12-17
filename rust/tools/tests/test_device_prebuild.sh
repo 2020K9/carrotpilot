@@ -24,9 +24,11 @@ check() { # name expected actual
 
 make_repo() { # dir
   local dir=$1
-  rm -rf "$dir" && mkdir -p "$dir/rust/bin/lib" || return 1
+  rm -rf "$dir" && mkdir -p "$dir/rust/bin/lib" "$dir/rust/ci/runtime" || return 1
   git -C "$dir" init -q
   : > "$dir/rust/bin/.assets"
+  mkdir -p "$dir/rust/ci/runtime"
+  cp "$here/../ci/runtime/build-args.json" "$dir/rust/ci/runtime/build-args.json"
   git -C "$dir" -c user.name=t -c user.email=t@t config user.name t
   git -C "$dir" config user.email t@t
   printf 'marker\n' > "$dir/rust/tools-placeholder" 2>/dev/null || { mkdir -p "$dir/rust"; printf 'marker\n' > "$dir/rust/tools-placeholder"; }

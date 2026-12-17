@@ -143,7 +143,11 @@ done < <(sort -u "$work/unresolved")
 status "$unresolved libraries are left to the AGNOS rootfs; the device checks them again"
 
 paths=()
-for bin in "${bins[@]}"; do paths+=("rust/bin/$bin"); done
+: > "$work/names.txt"
+for bin in "${bins[@]}"; do
+  paths+=("rust/bin/$bin")
+  printf '%s\n' "$bin" >> "$work/names.txt"
+done
 tar -C "$root" --owner=0 --group=0 --numeric-owner --sort=name \
     --mtime="@$(git show -s --format=%ct "$head")" -cf "$work/runtime.tar" "${paths[@]}" ||
   die 'could not archive the binaries'
@@ -155,7 +159,8 @@ gzip -9 -n -c "$work/runtime.tar" > "$dist/rust-prebuilt-$short.tar.gz" ||
 status 'Archives written'
 
 python3 - "$root" "$dist" "$head" "$short" "$os_version" "$sdk" "$output" "$stamp" \
-         "$jobs" "$unresolved" "$provided" "${stages[*]}" <<'PY' || die 'could not write the manifest'
+         "$jobs" "$work/unresolved" "$provided" "${stages[*]}" "$work/names.txt" \
+         <<'PY' || die 'could not write the manifest'
 import hashlib
 import json
 import os
@@ -173,7 +178,9 @@ sdk = pathlib.Path(sys.argv[6])
 output = pathlib.Path(sys.argv[7])
 stamp = int(sys.argv[8])
 jobs = sys.argv[9]
-unresolved = int(sys.argv[10])
+unresolved_names = sorted({line.split()[0] for line in
+                           pathlib.Path(sys.argv[10]).read_text().splitlines() if line.strip()})
+unresolved = len(unresolved_names)
 provided = sys.argv[11]
 stages = sys.argv[12]
 
@@ -187,11 +194,24 @@ def digest(path):
 
 
 def symbol_versions(path):
-  try:
-    text = subprocess.run(['objdump', '-T', str(path)], capture_output=True,
-                          text=True, check=True).stdout
-  except (OSError, subprocess.CalledProcessError):
-    return set()
+  text = ''
+  # binutils of the target architecture, the host's, then a raw look at the
+  # dynamic strings: whichever of them the runner has.
+  for command in (['aarch64-linux-gnu-objdump', '-T'], ['objdump', '-T'],
+                  ['aarch64-linux-gnu-readelf', '--dyn-syms', '--wide'],
+                  ['readelf', '--dyn-syms', '--wide']):
+    try:
+      text = subprocess.run(command + [str(path)], capture_output=True,
+                            text=True, check=True).stdout
+      break
+    except (OSError, subprocess.CalledProcessError):
+      continue
+  if not text:
+    try:
+      text = subprocess.run(['strings', '-a', str(path)], capture_output=True,
+                            text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+      return set()
   found = set()
   for token in text.replace('\t', ' ').split():
     if token.startswith(('GLIBC_', 'GLIBCXX_', 'CXXABI_')):
@@ -219,14 +239,12 @@ def run(*command):
 
 files = []
 symbols = set()
-for path in sorted((root / 'rust/bin').glob('*')):
-  if not path.is_file() or path.name.startswith('.'):
-    continue
-  if path.name == 'openpilot-runtime-install':
-    continue
-  if not os.access(path, os.X_OK):
-    continue
-  files.append({'path': 'rust/bin/' + path.name, 'size': path.stat().st_size,
+names = pathlib.Path(sys.argv[13]).read_text().split()
+for name in names:
+  path = root / 'rust/bin' / name
+  if not path.is_file() or not os.access(path, os.X_OK):
+    raise SystemExit('missing build output: ' + name)
+  files.append({'path': 'rust/bin/' + name, 'size': path.stat().st_size,
                 'sha256': digest(path), 'mode': '755'})
   symbols |= symbol_versions(path)
 
@@ -269,7 +287,7 @@ manifest = {
     'glibc_max': newest(symbols, 'GLIBC_'),
     'glibcxx_max': newest(symbols, 'GLIBCXX_'),
     'cxxabi_max': newest(symbols, 'CXXABI_'),
-    'unresolved_on_builder': unresolved,
+    'unresolved_on_builder': unresolved_names,
     'bundle_missing': provided,
   },
   'counts': {'binaries': len(files), 'libs': len(libs)},

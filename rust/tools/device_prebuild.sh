@@ -108,8 +108,17 @@ if device_os and data.get('os') != device_os:
   fail(f"built for AGNOS {data.get('os')}, this is {device_os}")
 
 files = data.get('files') or []
-if len(files) != 88:
-  fail(f'{len(files)} binaries in the manifest, the runtime has 88')
+expected = set()
+try:
+  plan = json.loads(pathlib.Path('rust/ci/runtime/build-args.json').read_text())
+  for stage in plan['stages']:
+    args = stage['args']
+    expected |= {args[i + 1] for i in range(0, len(args), 2) if args[i] == '--bin'}
+except (OSError, ValueError, KeyError, IndexError):
+  fail('cannot read this commit\'s build plan')
+expected.discard('openpilot-runtime-install')
+if len(files) != len(expected) or len(expected) != 88:
+  fail(f'{len(files)} binaries in the manifest, this commit builds {len(expected)}')
 names = set()
 for item in files:
   path = item.get('path') or ''
@@ -124,6 +133,8 @@ for item in files:
   digest = item.get('sha256') or ''
   if len(digest) != 64:
     fail('bad digest for ' + name)
+if names != expected:
+  fail('the manifest and this commit name different binaries')
 
 archives = data.get('archives') or {}
 for key in ('tar.zst', 'tar.gz'):
@@ -191,9 +202,11 @@ PY
     candidate=$bundle
   else
     candidate=$work/$archive_name
-    curl -sS -fL --connect-timeout 5 --max-time 600 --speed-limit 2000 --speed-time 30 \
+    # A set is about 220 MB. Below 1 MB/s it takes longer than compiling, so the
+    # download gives up after 20 s of that and the local build runs instead.
+    curl -sS -fL --connect-timeout 5 --max-time 420 --speed-limit 1000000 --speed-time 20 \
          -o "$candidate" "$base/$tag/$archive_name" 2>> "$log" || {
-      note "the $key download failed"; continue; }
+      note "the $key download failed or was too slow"; rm -f "$candidate"; continue; }
   fi
   # Digest and size come from the manifest: a partial or swapped file is refused.
   got_size=$(stat -c %s "$candidate" 2>/dev/null)
