@@ -13,8 +13,74 @@ pub const SPRINGBOK_SHA: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0
 pub const SCARAB_SHA: &str = "962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548";
 pub const N16_SHA: &str = "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a";
 pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e";
+pub const KR_V9_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
+pub const LS2_NAV_V2_A0_SHA: &str =
+    "27760d1f4b506c4003d8e9a3b802b5c7eb755762c723b09056dbf0f9ad4cc9f7";
 
-pub const KR_T6W5_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
+/// The K9 name for the same ONNX as `KR_V9_SHA` (`n16_kr_t6w5.json` and
+/// `n16_kr_v9.json` are byte-identical): kept so a preference saved before
+/// the upstream rename to v9 still resolves.
+pub const KR_T6W5_SHA: &str = KR_V9_SHA;
+
+/// The K9 release assets on this fork (the same bytes the QNAP share served),
+/// so a Jetson without NAS access still downloads the model it was given.
+pub const KR_V9_URL: &str =
+    "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v9/2cfe2d7873b56a2b.onnx";
+pub const LS2_NAV_V2_A0_URL: &str =
+    "https://github.com/2020K9/carrotpilot/releases/download/ls2-nav-v2-a0/27760d1f4b506c40.onnx";
+
+struct OrinModel {
+    key: &'static str,
+    sha256: &'static str,
+    name: &'static str,
+    hud_name: &'static str,
+    url: &'static str,
+    spec_json: &'static [u8],
+}
+
+const MODELS: &[OrinModel] = &[
+    OrinModel {
+        key: "n16",
+        sha256: N16_SHA,
+        name: "N16 Nav",
+        hud_name: "N16 Nav",
+        url: "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx",
+        spec_json: include_bytes!("../data/n16.json"),
+    },
+    OrinModel {
+        key: "n16-kr-v8",
+        sha256: KR_V8_SHA,
+        name: "N16 KR v8",
+        hud_name: "N16 v8",
+        // K9: served from this fork's release asset, not the QNAP share.
+        url: "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx",
+        spec_json: include_bytes!("../data/n16.json"),
+    },
+    OrinModel {
+        key: "n16-kr-v9",
+        sha256: KR_V9_SHA,
+        name: "N16 KR v9",
+        hud_name: "N16 v9",
+        url: KR_V9_URL,
+        spec_json: include_bytes!("../data/n16_kr_v9.json"),
+    },
+    OrinModel {
+        key: "ls2-nav-v2-a0",
+        sha256: LS2_NAV_V2_A0_SHA,
+        name: "LS2 Nav v2 A0",
+        hud_name: "LS2N A0",
+        url: LS2_NAV_V2_A0_URL,
+        spec_json: include_bytes!("../data/ls2_nav_v2_a0.json"),
+    },
+    OrinModel {
+        key: "n16-kr-t6w5",
+        sha256: KR_T6W5_SHA,
+        name: "N16 KR T6w5 (carrot)",
+        hud_name: "N16 T6w5",
+        url: KR_V9_URL,
+        spec_json: include_bytes!("../data/n16_kr_v9.json"),
+    },
+];
 
 pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
     if spec.sha256 == SPRINGBOK_SHA {
@@ -30,23 +96,43 @@ pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
             && spec.output_slices.len() == expected.output_slices.len()
             && expected.output_slices.keys().all(|k| spec.range(k).ok() == expected.range(k).ok());
     }
-    spec.stateful()
-        && spec.navigation()
-        && matches!(spec.sha256.as_str(), N16_SHA | KR_V8_SHA | KR_T6W5_SHA)
+    spec.stateful() && spec.navigation() && MODELS.iter().any(|model| model.sha256 == spec.sha256)
+}
+
+pub fn model_name(sha256: &str) -> Option<&'static str> {
+    MODELS
+        .iter()
+        .find(|model| model.sha256.eq_ignore_ascii_case(sha256))
+        .map(|model| model.name)
+}
+
+pub fn hud_name(sha256: &str) -> Option<&'static str> {
+    MODELS
+        .iter()
+        .find(|model| model.sha256.eq_ignore_ascii_case(sha256))
+        .map(|model| model.hud_name)
 }
 
 pub fn read(cache: &Path) -> std::io::Result<String> {
     match fs::read_to_string(cache.join(FILE)) {
-        // Old web versions could leave the now internal-only pick on disk.
-        Ok(value) if value.trim() == "scarab-v1" => Ok("default".into()),
-        Ok(value) => Ok(value),
+        Ok(value) => {
+            let trimmed = value.trim();
+            Ok(if trimmed.is_empty() || trimmed == "scarab-v1" {
+                "default".into()
+            } else {
+                trimmed.to_owned()
+            })
+        }
         Err(e) if e.kind() == ErrorKind::NotFound => Ok("default".into()),
         Err(e) => Err(e),
     }
 }
 
 pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
-    if !matches!(key, "default" | "springbok-v1" | "n16" | "n16-kr-v8" | "n16-kr-t6w5") {
+    if key != "default"
+        && key != "springbok-v1"
+        && !MODELS.iter().any(|model| model.key == key)
+    {
         return Err(std::io::Error::new(
             ErrorKind::InvalidInput,
             "unknown Orin model",
@@ -60,42 +146,61 @@ pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
-    let key = read(cache)?;
-    let (name, url) = match key.as_str() {
-        "default" => return Ok(None),
-        "springbok-v1" => {
-            let release: serde_json::Value =
-                serde_json::from_slice(include_bytes!("../data/springbok_host_release.json"))?;
-            let url = if release.is_null() {
-                SPRINGBOK_URL
-            } else if release["model"]["sha256"] == SPRINGBOK_SHA
-                && release["model"]["url"] == SPRINGBOK_K9_URL
-            {
-                SPRINGBOK_K9_URL
-            } else {
-                return Err(Error::Contract("K9 Springbok model release mismatch"));
-            };
-            ("Springbok 1.0", url)
-        }
-        "n16" => ("N16 Nav", "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx"),
-        "n16-kr-v8" => ("N16 KR v8", "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx"),
-        "n16-kr-t6w5" => ("N16 KR T6w5 (carrot)", "https://lunabox.myqnapcloud.com/share.cgi?ssid=a23dac96ecbe45f5b3a3d7dbb420dd3f&fid=a23dac96ecbe45f5b3a3d7dbb420dd3f&open=normal&ep="),
-        _ => return Err(Error::Contract("unknown Orin model preference")),
-    };
-    let mut spec = if key == "springbok-v1" {
-        ModelSpec::parse(include_bytes!("../data/springbok_onnx_v1.json"))?
-    } else if key == "n16-kr-t6w5" {
-        ModelSpec::parse(include_bytes!("../data/n16_kr_t6w5.json"))?
-    } else {
-        ModelSpec::parse(include_bytes!("../data/n16.json"))?
-    };
-    if key == "n16-kr-v8" {
-        spec.sha256 = KR_V8_SHA.into();
+pub fn resolve_key(key: &str) -> Result<Option<AppPick>, Error> {
+    resolve_key_logged(None, key)
+}
+
+/// Resolves a saved Orin preference. An unknown key (for example a model name
+/// written by another branch) is only a warning: the link falls back to
+/// `default` instead of ending the session with a contract error.
+pub fn resolve_key_logged(cache: Option<&Path>, key: &str) -> Result<Option<AppPick>, Error> {
+    if key == "default" {
+        return Ok(None);
     }
+    if key == "springbok-v1" {
+        return springbok_pick();
+    }
+    let Some(model) = MODELS.iter().find(|model| model.key == key) else {
+        crate::diag::log_dedup(
+            cache,
+            format!("unknown Orin model preference '{key}'; falling back to default"),
+        );
+        return Ok(None);
+    };
+    let mut spec = ModelSpec::parse(model.spec_json)?;
+    spec.sha256 = model.sha256.into();
+    spec.validate()?;
     Ok(Some(AppPick {
-        model: key,
-        name: name.into(),
+        model: model.key.into(),
+        name: model.name.into(),
+        url: model.url.into(),
+        at: 1.,
+        spec,
+    }))
+}
+
+pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
+    resolve_key_logged(Some(cache), &read(cache)?)
+}
+
+/// openpilot 1.0 Springbok: the model URL follows the K9-signed host release so
+/// a signed boot bundle and the ONNX it was built for cannot drift apart.
+fn springbok_pick() -> Result<Option<AppPick>, Error> {
+    let release: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../data/springbok_host_release.json"))?;
+    let url = if release.is_null() {
+        SPRINGBOK_URL
+    } else if release["model"]["sha256"] == SPRINGBOK_SHA
+        && release["model"]["url"] == SPRINGBOK_K9_URL
+    {
+        SPRINGBOK_K9_URL
+    } else {
+        return Err(Error::Contract("K9 Springbok model release mismatch"));
+    };
+    let spec = ModelSpec::parse(include_bytes!("../data/springbok_onnx_v1.json"))?;
+    Ok(Some(AppPick {
+        model: "springbok-v1".into(),
+        name: "Springbok 1.0".into(),
         url: url.into(),
         at: 1.,
         spec,
@@ -105,6 +210,67 @@ pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{adapter::Adapter, wire::Version, Deadline};
+
+    /// The same file as `n16-kr-v9`, so it is not offered twice in `model_name`.
+    const LEGACY_KEY: &str = "n16-kr-t6w5";
+
+    #[test]
+    fn all_orin_models_validate_and_support_v2_and_noo_aux() {
+        let cache = tempfile::tempdir().unwrap();
+        assert_eq!(read(cache.path()).unwrap(), "default");
+        assert!(resolve(cache.path()).unwrap().is_none());
+
+        for model in MODELS.iter().filter(|model| model.key != LEGACY_KEY) {
+            save(cache.path(), model.key).unwrap();
+            assert_eq!(read(cache.path()).unwrap(), model.key);
+            let pick = resolve(cache.path()).unwrap().unwrap();
+            assert_eq!(pick.spec.sha256, model.sha256);
+            assert!(pick.url.starts_with("https://"), "{}", model.key);
+            assert!(supports_v2(&pick.spec), "{}", model.key);
+            assert_eq!(
+                pick.spec.packed_count(Version::V2).unwrap(),
+                12 + crate::model_spec::NAVIGATION_FLOATS
+            );
+            assert_eq!(
+                pick.spec.packed_count(Version::V3).unwrap(),
+                12 + crate::model_spec::NAVIGATION_FLOATS
+            );
+            assert_eq!(model_name(model.sha256), Some(model.name));
+            assert_eq!(hud_name(model.sha256), Some(model.hud_name));
+
+            let mut adapter = Adapter::for_spec(&pick.spec).unwrap();
+            let output = vec![0.01f32; pick.spec.output_count().unwrap()];
+            let pred = adapter
+                .parse(
+                    &output,
+                    Deadline::after(std::time::Duration::from_secs(1)).unwrap(),
+                )
+                .unwrap();
+            let expect_noo = matches!(model.key, "n16-kr-v9" | "ls2-nav-v2-a0");
+            assert_eq!(pred.noo_aux.is_some(), expect_noo, "{}", model.key);
+        }
+
+        assert!(save(cache.path(), "unknown-model").is_err());
+    }
+
+    #[test]
+    fn unknown_model_preference_falls_back_to_default_with_warning() {
+        let cache = tempfile::tempdir().unwrap();
+        // A key no branch ships; the dedup log window is process-wide, so this
+        // test keeps its own text apart from the client-level fallback test.
+        std::fs::write(cache.path().join(FILE), "n16-kr-vx").unwrap();
+        assert_eq!(read(cache.path()).unwrap(), "n16-kr-vx");
+        assert!(resolve(cache.path()).unwrap().is_none());
+        let log_text =
+            std::fs::read_to_string(cache.path().join(crate::diag::LOG_FILE)).unwrap();
+        assert!(
+            log_text.contains("unknown Orin model preference 'n16-kr-vx'"),
+            "{log_text}"
+        );
+        assert!(log_text.contains("falling back to default"), "{log_text}");
+    }
+
     #[test]
     fn retired_orin_scarab_selection_returns_to_default() {
         let cache = tempfile::tempdir().unwrap();
@@ -147,5 +313,25 @@ mod tests {
         );
         assert_eq!(pick.spec.sha256, KR_V8_SHA);
         assert!(supports_v2(&pick.spec));
+    }
+
+    /// The NAS share is not reachable from every Jetson, so each K9 model is
+    /// served from this fork's release asset, tagged with its own sha256 prefix.
+    #[test]
+    fn k9_picks_download_from_their_github_release_assets() {
+        let cache = tempfile::tempdir().unwrap();
+        for (key, url, sha) in [
+            ("n16-kr-v9", KR_V9_URL, KR_V9_SHA),
+            ("n16-kr-t6w5", KR_V9_URL, KR_T6W5_SHA),
+            ("ls2-nav-v2-a0", LS2_NAV_V2_A0_URL, LS2_NAV_V2_A0_SHA),
+        ] {
+            save(cache.path(), key).unwrap();
+            let pick = resolve(cache.path()).unwrap().unwrap();
+            assert_eq!(pick.url, url, "{key}");
+            assert_eq!(pick.spec.sha256, sha, "{key}");
+            assert!(pick.url.starts_with("https://github.com/2020K9/carrotpilot/releases/download/"));
+            assert!(pick.url.contains(&pick.spec.sha256[..16]), "{key}");
+            assert!(!pick.url.contains("lunabox"), "{key}");
+        }
     }
 }

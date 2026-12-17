@@ -208,7 +208,7 @@ impl State {
     }
 
     pub fn commit(&mut self, reader: car_state::Reader<'_>) -> Result<(), Error> {
-        self.out.set_root(reader)?;
+        crate::core::replace_root(&mut self.out, reader)?;
         Ok(())
     }
 
