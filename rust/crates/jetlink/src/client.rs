@@ -847,7 +847,7 @@ impl<T: Transport> Client<T> {
                 .as_mut()
                 .ok_or(Error::Contract("missing Orin selection"))?;
             let key = crate::jetson_pick::read(&app.cache)?;
-            let explicit = crate::jetson_pick::resolve_key(&key)?;
+            let explicit = crate::jetson_pick::resolve_key_logged(cache_dir.as_deref(), &key)?;
             app.orin_key = Some(key);
             if explicit.is_some() {
                 explicit
@@ -2366,6 +2366,46 @@ mod tests {
             log_text.contains("TensorRT OOM during tactic search"),
             "{log_text}"
         );
+    }
+    #[test]
+    fn unknown_orin_preference_falls_back_to_default_and_keeps_session() {
+        let cache = tempfile::tempdir().unwrap();
+        std::fs::write(cache.path().join("orin-model"), "scarab-v1").unwrap();
+        let n16 = crate::jetson_pick::resolve_key("n16").unwrap().unwrap();
+        let sha = n16.spec.sha256.clone();
+        let hello = json!({
+            "protocol": 2, "backend": "trt", "device": "NVIDIA Orin",
+            "carrot_host": "jetson", "loaded": sha, "stateful_v2": true,
+            "carrot_nav_u8_v1": true,
+        });
+        let output = vec![0.; n16.spec.output_count().unwrap()];
+        let mut wire = AppWire {
+            version: wire::Version::V2,
+            replies: [
+                json_reply(2, 1, hello),
+                json_reply(4, 2, json!({"state":"ready","sha256":sha,"spec":n16.spec})),
+            ]
+            .into(),
+            sent: vec![],
+            closed: false,
+        };
+        for frame in 0..10 {
+            wire.replies.push_back(reply(3 + frame, frame, 0, &output));
+        }
+        let mut client = Client::app(wire, cache.path().to_owned());
+        client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| false);
+        client.connect().unwrap();
+        assert_eq!(client.session_contract().spec.sha256, sha);
+        assert_eq!(
+            client.app.as_ref().unwrap().orin_key.as_deref(),
+            Some("scarab-v1")
+        );
+        let log_text = std::fs::read_to_string(cache.path().join(crate::diag::LOG_FILE)).unwrap();
+        assert!(
+            log_text.contains("unknown Orin model preference 'scarab-v1'"),
+            "{log_text}"
+        );
+        assert!(log_text.contains("falling back to default"), "{log_text}");
     }
     #[test]
     fn orin_pick_change_while_parked_triggers_reconnect() {

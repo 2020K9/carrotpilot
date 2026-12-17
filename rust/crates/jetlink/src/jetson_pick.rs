@@ -127,13 +127,23 @@ pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
 }
 
 pub fn resolve_key(key: &str) -> Result<Option<AppPick>, Error> {
+    resolve_key_logged(None, key)
+}
+
+/// Resolves a saved Orin preference. An unknown key (for example a model name
+/// written by another branch) is only a warning: the link falls back to
+/// `default` instead of ending the session with a contract error.
+pub fn resolve_key_logged(cache: Option<&Path>, key: &str) -> Result<Option<AppPick>, Error> {
     if key == "default" {
         return Ok(None);
     }
-    let model = MODELS
-        .iter()
-        .find(|model| model.key == key)
-        .ok_or(Error::Contract("unknown Orin model preference"))?;
+    let Some(model) = MODELS.iter().find(|model| model.key == key) else {
+        crate::diag::log_dedup(
+            cache,
+            format!("unknown Orin model preference '{key}'; falling back to default"),
+        );
+        return Ok(None);
+    };
     let mut spec = ModelSpec::parse(model.spec_json)?;
     spec.sha256 = model.sha256.into();
     spec.validate()?;
@@ -147,7 +157,7 @@ pub fn resolve_key(key: &str) -> Result<Option<AppPick>, Error> {
 }
 
 pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
-    resolve_key(&read(cache)?)
+    resolve_key_logged(Some(cache), &read(cache)?)
 }
 
 #[cfg(test)]
@@ -195,6 +205,21 @@ mod tests {
         }
 
         assert!(save(cache.path(), "unknown-model").is_err());
+    }
+
+    #[test]
+    fn unknown_model_preference_falls_back_to_default_with_warning() {
+        let cache = tempfile::tempdir().unwrap();
+        std::fs::write(cache.path().join(FILE), "springbok-v1").unwrap();
+        assert_eq!(read(cache.path()).unwrap(), "springbok-v1");
+        assert!(resolve(cache.path()).unwrap().is_none());
+        let log_text =
+            std::fs::read_to_string(cache.path().join(crate::diag::LOG_FILE)).unwrap();
+        assert!(
+            log_text.contains("unknown Orin model preference 'springbok-v1'"),
+            "{log_text}"
+        );
+        assert!(log_text.contains("falling back to default"), "{log_text}");
     }
 
     #[test]
