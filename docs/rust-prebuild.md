@@ -34,6 +34,7 @@ non-zero code and the normal cargo build runs exactly as before.
 | `glibc`/`libstdc++` of the set ≤ the rootfs | a newer library requirement would fail at start |
 | `ldd` finds no missing library on the device | the only place where every library exists |
 | the `rust/` tree has no local changes, HEAD still matches | a dirty checkout is not this commit |
+| if this commit has no set, the last five ancestors whose difference to it is only `docs/`, `*.md` or `rust/tools/` | a docs-only commit cannot change a binary |
 | free space for the archive plus the unpacked set | never fill `/data` |
 
 A download that stays below 1 MB/s for 20 s is abandoned: on such a link

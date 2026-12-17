@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Install the runtime built for this exact commit instead of compiling it.
+# Install the runtime built for this commit instead of compiling it.
 #
 # rust/tools/device_build.sh calls this right before the local cargo build. It
-# exits 0 only when rust/bin now holds the commit's own binaries, verified
-# against the manifest the build published; every other result means "no usable
-# download" and the caller compiles locally exactly as it did before. Nothing
-# here can make the update fail: an offline comma, a missing release, a hash
-# mismatch or an ABI the rootfs cannot run all end in a few seconds.
+# exits 0 only when rust/bin now holds binaries that belong to this checkout,
+# verified against the manifest the build published; every other result means
+# "no usable download" and the caller compiles locally exactly as it did
+# before. Nothing here can make the update fail: an offline comma, a missing
+# release, a hash mismatch or an ABI the rootfs cannot run all end in seconds.
 #
 #   bash rust/tools/device_prebuild.sh --head SHA [--root .] [--bin rust/bin]
 #        [--store DIR] [--os VERSION] [--base URL] [--log FILE]
 #
-# --bundle/--manifest read a local pair instead of GitHub, so the same checks
-# can be tested without a network.
+# A set belongs to one commit, so a commit that has none is looked up among the
+# last few ancestors whose difference to it is only docs and device scripts:
+# those cannot change a binary. --bundle/--manifest read a local pair instead
+# of GitHub, so the same checks can be tested without a network.
 #
 # exit 0 installed, 3 not applicable, 4 manifest refused, 5 not published,
 # 6 download or digest failed, 7 ABI or dependency check failed.
@@ -47,8 +49,6 @@ refuse() { say "$2"; exit "$1"; }
 started=$(cut -d. -f1 /proc/uptime)
 elapsed() { echo $(($(cut -d. -f1 /proc/uptime) - ${started:-0})); }
 
-short=${head:0:12}
-tag=rust-prebuilt-$short
 # Only a checkout that matches the commit, with the unpacked runtime files the
 # download writes into, can take a prebuilt set. A dirty rust tree means the
 # comma is running something no release was built from.
@@ -63,32 +63,73 @@ for tool in sha256sum python3 tar; do
 done
 [[ -n $bundle ]] || command -v curl > /dev/null || refuse 3 'no curl on this device'
 
+
 work=$(mktemp -d "$store/prebuild.XXXXXXXX") || exit 3
 trap 'rm -rf -- "$work"' EXIT
-manifest=$work/manifest.json
-if [[ -n $manifest_file ]]; then
-  cp -- "$manifest_file" "$manifest" || exit 3
-else
-  url=$base/$tag/$tag.json
-  # 404 is the normal answer for a commit that has no prebuild yet.
-  code=$(curl -sS -fL --connect-timeout 5 --max-time 30 --speed-limit 200 --speed-time 20 \
-              -o "$manifest" -w '%{http_code}' "$url" 2>> "$log") || code=${code:-000}
-  case $code in
-    200) ;;
-    404) refuse 5 "no prebuild published for ${short}" ;;
-    000) refuse 5 'GitHub is unreachable' ;;
-    *) refuse 5 "GitHub answered $code" ;;
-  esac
+
+# This commit first, then the last few ancestors whose difference to it is only
+# documentation or device scripts: those cannot change a binary, so their set
+# is this checkout's set.
+candidates=("$head")
+if [[ -z $manifest_file ]]; then
+  while IFS= read -r older; do
+    [[ -n $older ]] || continue
+    close=1
+    while IFS= read -r path; do
+      [[ -n $path ]] || continue
+      case $path in
+        docs/* | rust/tools/* | *.md) ;;
+        *) close=; break ;;
+      esac
+    done < <(git diff --name-only "$older" "$head" 2>/dev/null)
+    [[ -n $close ]] && candidates+=("$older")
+  done < <(git rev-list --max-count=6 "$head" 2>/dev/null | tail -n +2)
 fi
 
-# The manifest is the one thing a device reads before trusting the download:
-# it must describe this commit, this OS and this architecture only.
-python3 - "$manifest" "$head" "$os" "$work" <<'PY' || refuse 4 'the manifest does not describe this device'
+version_ge() { [[ $(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1) == "$2" ]]; }
+device_glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')
+libstdcxx=$(ls /usr/lib/aarch64-linux-gnu/libstdc++.so.6 /usr/lib/libstdc++.so.6 2>/dev/null | head -1)
+device_cxx=
+if [[ -n $libstdcxx ]]; then
+  device_cxx=$(strings "$libstdcxx" 2>/dev/null | sed -n 's/^GLIBCXX_\([0-9.]*\)$/\1/p' |
+               sort -V | tail -1)
+fi
+
+# Why the last candidate was refused, so the caller and the log can tell a
+# missing release from a hash mismatch. The first specific reason is kept.
+refuse_code=
+mark() { [[ -n $refuse_code ]] || refuse_code=$1; }
+
+# One commit's set: fetch, check, unpack, install. Returns 1 for "not usable,
+# try the next", 2 for "this device cannot take any set".
+try_commit() {
+  local commit=$1 short=${1:0:12} tag=rust-prebuilt-${1:0:12}
+  local manifest=$work/manifest-$short.json plan=$work/plan-$short
+  mkdir -p "$plan" || return 2
+  if [[ -n $manifest_file && $commit == "$head" ]]; then
+    cp -- "$manifest_file" "$manifest" || return 2
+  else
+    # 404 is the normal answer for a commit that has no prebuild yet.
+    local code
+    code=$(curl -sS -fL --connect-timeout 5 --max-time 30 --speed-limit 200 --speed-time 20 \
+                -o "$manifest" -w '%{http_code}' "$base/$tag/$tag.json" 2>> "$log") ||
+      code=${code:-000}
+    case $code in
+      200) ;;
+      404) note "no set published for $short"; mark 5; return 1 ;;
+      000) note 'GitHub is unreachable'; mark 5; return 2 ;;
+      *) note "GitHub answered $code for $short"; mark 5; return 1 ;;
+    esac
+  fi
+
+  # The manifest is what a device reads before trusting the download: it must
+  # describe this commit, this OS and this architecture only.
+  if ! python3 - "$manifest" "$commit" "$os" "$plan" <<'PY' >> "$log" 2>&1
 import json
 import pathlib
 import sys
 
-manifest, head, os_version, work = sys.argv[1:5]
+manifest, head, os_version, plan = sys.argv[1:5]
 data = json.loads(pathlib.Path(manifest).read_text())
 
 
@@ -110,12 +151,12 @@ if device_os and data.get('os') != device_os:
 files = data.get('files') or []
 expected = set()
 try:
-  plan = json.loads(pathlib.Path('rust/ci/runtime/build-args.json').read_text())
-  for stage in plan['stages']:
+  build = json.loads(pathlib.Path('rust/ci/runtime/build-args.json').read_text())
+  for stage in build['stages']:
     args = stage['args']
     expected |= {args[i + 1] for i in range(0, len(args), 2) if args[i] == '--bin'}
 except (OSError, ValueError, KeyError, IndexError):
-  fail('cannot read this commit\'s build plan')
+  fail("cannot read this commit's build plan")
 expected.discard('openpilot-runtime-install')
 if len(files) != len(expected) or len(expected) != 88:
   fail(f'{len(files)} binaries in the manifest, this commit builds {len(expected)}')
@@ -130,8 +171,7 @@ for item in files:
   names.add(name)
   if not isinstance(item.get('size'), int) or item['size'] <= 0:
     fail('bad size for ' + name)
-  digest = item.get('sha256') or ''
-  if len(digest) != 64:
+  if len(item.get('sha256') or '') != 64:
     fail('bad digest for ' + name)
 if names != expected:
   fail('the manifest and this commit name different binaries')
@@ -145,109 +185,124 @@ if not any(archives.get(key) for key in ('tar.zst', 'tar.gz')):
   fail('no archive in the manifest')
 
 abi = data.get('abi') or {}
-work = pathlib.Path(work)
-(work / 'files.tsv').write_text(''.join(
+plan = pathlib.Path(plan)
+(plan / 'files.tsv').write_text(''.join(
   f"{item['path']}\t{item['size']}\t{item['sha256']}\n" for item in files))
-(work / 'plan.env').write_text(''.join([
+(plan / 'plan.env').write_text(''.join([
   f"OS={data.get('os', '')}\n",
   f"INSTALLED_BYTES={int(data.get('installed_bytes') or 0)}\n",
   f"GLIBC_MAX={abi.get('glibc_max', '')}\n",
   f"GLIBCXX_MAX={abi.get('glibcxx_max', '')}\n",
 ]))
 PY
-
-# shellcheck disable=SC1090
-source "$work/plan.env" || refuse 4 'unreadable manifest'
-[[ -n ${OS:-} ]] || refuse 4 'the manifest names no operating system'
-
-# The binaries link against the rootfs: a newer library requirement than the
-# device has would fail at start, not at build, so it is refused here.
-version_ge() { [[ $(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1) == "$2" ]]; }
-device_glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')
-if [[ -n ${GLIBC_MAX:-} && -n $device_glibc ]] && ! version_ge "$device_glibc" "$GLIBC_MAX"; then
-  refuse 7 "the binaries need glibc $GLIBC_MAX, this rootfs has $device_glibc"
-fi
-if [[ -n ${GLIBCXX_MAX:-} ]]; then
-  libstdcxx=$(ls /usr/lib/aarch64-linux-gnu/libstdc++.so.6 /usr/lib/libstdc++.so.6 2>/dev/null | head -1)
-  if [[ -n $libstdcxx ]]; then
-    device_cxx=$(strings "$libstdcxx" | sed -n 's/^GLIBCXX_\([0-9.]*\)$/\1/p' |
-                 sort -V | tail -1)
-    if [[ -n $device_cxx ]] && ! version_ge "$device_cxx" "$GLIBCXX_MAX"; then
-      refuse 7 "the binaries need libstdc++ $GLIBCXX_MAX, this rootfs has $device_cxx"
-    fi
+  then
+    note "manifest for $short refused"
+    mark 4
+    return 1
   fi
-fi
+  # shellcheck disable=SC1090
+  source "$plan/plan.env" || return 1
+  [[ -n ${OS:-} ]] || { note 'the manifest names no operating system'; mark 4; return 1; }
 
-# Enough room for the archive and the unpacked set, twice the installed size.
-free_mb=$(df -Pm "$bin" | awk 'NR == 2 {print $4}')
-need_mb=$(( (${INSTALLED_BYTES:-0} * 2) / 1000000 ))
-if [[ -n $free_mb && $free_mb -lt $need_mb ]]; then
-  refuse 3 "only ${free_mb} MB free, the runtime needs ${need_mb} MB"
-fi
+  # The binaries link against the rootfs: a newer library requirement than the
+  # device has would fail at start, not at build, so it is refused here.
+  if [[ -n ${GLIBC_MAX:-} && -n $device_glibc ]] && ! version_ge "$device_glibc" "$GLIBC_MAX"; then
+    note "the $short set needs glibc $GLIBC_MAX, this rootfs has $device_glibc"
+    mark 7
+    return 1
+  fi
+  if [[ -n ${GLIBCXX_MAX:-} && -n $device_cxx ]] && ! version_ge "$device_cxx" "$GLIBCXX_MAX"; then
+    note "the $short set needs libstdc++ $GLIBCXX_MAX, this rootfs has $device_cxx"
+    mark 7
+    return 1
+  fi
 
-key=tar.zst
-archive_name=$tag.tar.zst
-archive=
-tree=
-for key in tar.zst tar.gz; do
-  read -r archive_name want_size want_sha < <(python3 - "$manifest" "$key" <<'PY'
+  local key archive_name want_size want_sha candidate archive= tree=
+  for key in tar.zst tar.gz; do
+    read -r archive_name want_size want_sha < <(python3 - "$manifest" "$key" <<'PY'
 import json
 import sys
 item = (json.load(open(sys.argv[1])).get('archives') or {}).get(sys.argv[2]) or {}
 print(item.get('name', ''), item.get('size', ''), item.get('sha256', ''))
 PY
 )
-  [[ -n $archive_name && -n $want_sha ]] || continue
-  if [[ -n $bundle ]]; then
-    candidate=$bundle
-  else
-    candidate=$work/$archive_name
-    # A set is about 220 MB. Below 1 MB/s it takes longer than compiling, so the
-    # download gives up after 20 s of that and the local build runs instead.
-    curl -sS -fL --connect-timeout 5 --max-time 420 --speed-limit 1000000 --speed-time 20 \
-         -o "$candidate" "$base/$tag/$archive_name" 2>> "$log" || {
-      note "the $key download failed or was too slow"; rm -f "$candidate"; continue; }
-  fi
-  # Digest and size come from the manifest: a partial or swapped file is refused.
-  got_size=$(stat -c %s "$candidate" 2>/dev/null)
-  [[ $got_size == "$want_size" ]] || { note "$key is $got_size bytes, manifest says $want_size"; continue; }
-  [[ $(sha256sum "$candidate" | cut -d' ' -f1) == "$want_sha" ]] || {
-    note "$key digest mismatch"; continue; }
-  [[ $key != tar.zst ]] || { command -v zstd > /dev/null || { note 'no zstd for the zst archive'; continue; }
-    zstd -t -q "$candidate" >> "$log" 2>&1 || { note 'the zstd archive is corrupt'; continue; }; }
-  candidate_tree=$work/tree-$key
-  mkdir -p "$candidate_tree" || exit 3
-  tar -x -f "$candidate" -C "$candidate_tree" >> "$log" 2>&1 || {
-    note "$key did not unpack"; continue; }
-  archive=$candidate
-  tree=$candidate_tree
-  say "downloaded $((got_size / 1000000)) MB ($key) in $(elapsed)s"
-  break
+    [[ -n $archive_name && -n $want_sha ]] || continue
+    if [[ -n $bundle && $commit == "$head" ]]; then
+      candidate=$bundle
+    else
+      candidate=$work/$archive_name
+      # A set is about 220 MB. Below 1 MB/s it takes longer than compiling, so
+      # the download gives up after 20 s of that and the local build runs.
+      curl -sS -fL --connect-timeout 5 --max-time 420 --speed-limit 1000000 --speed-time 20 \
+           -o "$candidate" "$base/$tag/$archive_name" 2>> "$log" || {
+        note "the $key download of $short failed or was too slow"; mark 6; rm -f "$candidate"; continue; }
+    fi
+    # Room for the archive and the unpacked set before anything is written.
+    local free_bin free_store
+    free_bin=$(df -Pm "$bin" | awk 'NR == 2 {print $4}')
+    free_store=$(df -Pm "$store" | awk 'NR == 2 {print $4}')
+    if [[ -n $free_bin && $free_bin -lt $(( ${INSTALLED_BYTES:-0} / 1000000 + 50 )) ]] ||
+       [[ -n $free_store && $free_store -lt $(( (${INSTALLED_BYTES:-0} + want_size) / 1000000 + 50 )) ]]; then
+      note "not enough free space for the $short set (${free_bin} MB, ${free_store} MB)"
+      mark 3
+      return 1
+    fi
+    local got_size
+    got_size=$(stat -c %s "$candidate" 2>/dev/null)
+    [[ $got_size == "$want_size" ]] || { note "$key of $short is $got_size bytes, manifest says $want_size"; mark 6; continue; }
+    [[ $(sha256sum "$candidate" | cut -d' ' -f1) == "$want_sha" ]] || { note "$key digest of $short mismatched"; mark 6; continue; }
+    if [[ $key == tar.zst ]]; then
+      command -v zstd > /dev/null || { note 'no zstd for the zst archive'; mark 6; continue; }
+      zstd -t -q "$candidate" >> "$log" 2>&1 || { note "the zst archive of $short is corrupt"; mark 6; continue; }
+    fi
+    local tree_candidate=$work/tree-$short-$key
+    mkdir -p "$tree_candidate" || return 2
+    tar -x -f "$candidate" -C "$tree_candidate" >> "$log" 2>&1 || { note "$key of $short did not unpack"; mark 6; continue; }
+    archive=$candidate
+    tree=$tree_candidate
+    say "downloaded $((got_size / 1000000)) MB ($key, set for $short) in $(elapsed)s"
+    break
+  done
+  [[ -n $tree ]] || return 1
+
+  local path size sha
+  while IFS=$'\t' read -r path size sha; do
+    [[ -f $tree/$path ]] || { note "missing from the archive: $path"; mark 4; return 1; }
+    [[ $(stat -c %s "$tree/$path") == "$size" ]] || { note "wrong size: $path"; mark 4; return 1; }
+    [[ $(sha256sum "$tree/$path" | cut -d' ' -f1) == "$sha" ]] || { note "wrong digest: $path"; mark 4; return 1; }
+    [[ -x $tree/$path ]] || chmod 755 "$tree/$path"
+  done < "$plan/files.tsv"
+
+  # The device is the only place where every library exists, so this is the one
+  # real dependency check: a binary that cannot resolve a library here would not
+  # start, and compiling locally is the better answer.
+  while IFS=$'\t' read -r path _; do
+    if ldd "$tree/$path" 2>&1 | grep -Fq 'not found'; then
+      note "unresolved library in ${path##*/}"
+      mark 7
+      return 1
+    fi
+  done < "$plan/files.tsv"
+
+  # Nothing is written into rust/bin until every file has been verified.
+  local name
+  while IFS=$'\t' read -r path _; do
+    name=${path##*/}
+    mv -f "$tree/$path" "$bin/.$name.tmp" && mv -f "$bin/.$name.tmp" "$bin/$name" ||
+      refuse 6 "could not install $name"
+  done < "$plan/files.tsv"
+
+  say "installed ${OS} runtime for $short in $(elapsed)s"
+  return 0
+}
+
+for commit in "${candidates[@]}"; do
+  try_commit "$commit"
+  case $? in
+    0) exit 0 ;;
+    2) exit 5 ;;
+    *) continue ;;
+  esac
 done
-[[ -n $tree ]] || refuse 6 'no usable archive for this commit'
-
-while IFS=$'\t' read -r path size sha; do
-  [[ -f $tree/$path ]] || refuse 4 "missing from the archive: $path"
-  [[ $(stat -c %s "$tree/$path") == "$size" ]] || refuse 4 "wrong size: $path"
-  [[ $(sha256sum "$tree/$path" | cut -d' ' -f1) == "$sha" ]] || refuse 4 "wrong digest: $path"
-  [[ -x $tree/$path ]] || chmod 755 "$tree/$path"
-done < "$work/files.tsv"
-
-# The device is the only place where every library exists, so this is the one
-# real dependency check: a binary that cannot resolve a library here would not
-# start, and compiling locally is the better answer.
-while IFS=$'\t' read -r path _; do
-  if ldd "$tree/$path" 2>&1 | grep -Fq 'not found'; then
-    refuse 7 "unresolved library in ${path##*/}"
-  fi
-done < "$work/files.tsv"
-
-# Nothing is written into rust/bin until every file has been verified.
-while IFS=$'\t' read -r path _; do
-  name=${path##*/}
-  mv -f "$tree/$path" "$bin/.$name.tmp" && mv -f "$bin/.$name.tmp" "$bin/$name" ||
-    refuse 6 "could not install $name"
-done < "$work/files.tsv"
-
-say "installed ${OS} runtime for ${short} in $(elapsed)s"
-exit 0
+say "no usable set for ${head:0:12}"
+exit "${refuse_code:-5}"
