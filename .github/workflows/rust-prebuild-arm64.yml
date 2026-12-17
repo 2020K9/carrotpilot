@@ -10,6 +10,7 @@ on:
     # Only what changes the binaries: Rust sources, the workspace, the SDK and
     # runtime bundles. Device scripts and docs rebuild nothing.
     paths:
+      - '.github/workflows/rust-prebuild-arm64.yml'
       - 'rust/crates/**'
       - 'rust/Cargo.toml'
       - 'rust/Cargo.lock'
