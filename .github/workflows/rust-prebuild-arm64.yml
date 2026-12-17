@@ -1,3 +1,4 @@
+# Comma runtime prebuild: a commit that builds here is a download on the car.
 name: Rust prebuild ARM64
 # Builds the 88 comma runtime binaries of this commit on an ARM64 runner and
 # publishes them as the release rust-prebuilt-<commit>, so an updated comma
