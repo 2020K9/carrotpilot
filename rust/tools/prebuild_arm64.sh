@@ -165,6 +165,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -194,29 +195,15 @@ def digest(path):
 
 
 def symbol_versions(path):
-  text = ''
-  # binutils of the target architecture, the host's, then a raw look at the
-  # dynamic strings: whichever of them the runner has.
-  for command in (['aarch64-linux-gnu-objdump', '-T'], ['objdump', '-T'],
-                  ['aarch64-linux-gnu-readelf', '--dyn-syms', '--wide'],
-                  ['readelf', '--dyn-syms', '--wide']):
-    try:
-      text = subprocess.run(command + [str(path)], capture_output=True,
-                            text=True, check=True).stdout
-      break
-    except (OSError, subprocess.CalledProcessError):
-      continue
-  if not text:
-    try:
-      text = subprocess.run(['strings', '-a', str(path)], capture_output=True,
-                            text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-      return set()
-  found = set()
-  for token in text.replace('\t', ' ').split():
-    if token.startswith(('GLIBC_', 'GLIBCXX_', 'CXXABI_')):
-      found.add(token.rstrip(','))
-  return found
+  # The versioned symbol names sit in the dynamic string table, so the file
+  # itself carries the requirement. Reading the bytes needs no binutils, which
+  # a runner image may not have for every format.
+  try:
+    data = path.read_bytes()
+  except OSError:
+    return set()
+  return {match.group(0).decode() for match in
+          re.finditer(rb'(?:GLIBC|GLIBCXX|CXXABI)_\d+(?:\.\d+)+', data)}
 
 
 def newest(names, prefix):
