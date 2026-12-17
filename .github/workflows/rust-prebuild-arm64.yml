@@ -1,0 +1,133 @@
+name: Rust prebuild ARM64
+# Builds the 88 comma runtime binaries of this commit on an ARM64 runner and
+# publishes them as the release rust-prebuilt-<commit>, so an updated comma
+# downloads them (rust/tools/device_prebuild.sh) instead of compiling for
+# minutes. The device falls back to its own cargo build whenever this has not
+# run yet, failed, or built for another OS.
+on:
+  push:
+    branches: ['rust', '1.0러스트']
+    # Only what changes the binaries: Rust sources, the workspace, the SDK and
+    # runtime bundles. Device scripts and docs rebuild nothing.
+    paths:
+      - 'rust/crates/**'
+      - 'rust/Cargo.toml'
+      - 'rust/Cargo.lock'
+      - 'rust/build.rs'
+      - 'rust/ci/**'
+      - 'device-inputs/**'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: rust-prebuild-${{ github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  prebuild:
+    if: github.repository == '2020K9/carrotpilot'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    env:
+      # The rootfs the binaries must run on, the same string /VERSION holds on
+      # the device. 1.0러스트 is AGNOS 20.8 (tools/agnos-k9), rust is 19.8.
+      OS_VERSION: ${{ github.ref_name == '1.0러스트' && '20.8-carrot-k9' || '19.8-carrot-bt1' }}
+      PREBUILD_JOBS: '3'
+      GIT_LFS_SKIP_SMUDGE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Make room on the runner
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
+            /usr/local/share/boost "${AGENT_TOOLSDIRECTORY:-/nonexistent}" || true
+          sudo apt-get clean
+          df -h /
+      - name: Check the build inputs
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          git diff --exit-code -- device-inputs/
+          (
+            cd device-inputs
+            while read -r digest file; do
+              pieces=("$file")
+              [[ ! -f "$file.1" ]] || pieces+=("$file.1")
+              cat "${pieces[@]}" | sha256sum -c <(printf '%s  -\n' "$digest")
+            done < MANIFEST
+            for group in sdk assets; do
+              cat "$group".tar.zst.* | zstd -t -
+            done
+          )
+          python3 -m py_compile rust/tools/device_build_plan.py
+          for script in rust/tools/prebuild_arm64.sh rust/tools/device_prebuild.sh \
+                        rust/tools/device_build.sh rust/tools/device_cleanup.sh; do
+            bash -n "$script"
+          done
+          grep -q "AGNOS_VERSION=\"$OS_VERSION\"" launch_env.sh ||
+            echo "::warning::launch_env.sh does not name $OS_VERSION; the device refuses this set if /VERSION differs"
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            gcc g++ gcc-13-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            zstd libclang-18-dev pkg-config
+          sudo apt-get install -y --no-install-recommends libclang-20-dev || \
+            echo '::warning::no libclang-20; bindgen uses the installed libclang'
+          gcc --version | head -1
+          ls /usr/bin/aarch64-linux-gnu-gcc-13
+          ls /usr/lib/llvm-*/lib/libclang.so* || true
+      - name: Test the device-side installer
+        run: bash rust/tools/tests/test_device_prebuild.sh
+      - name: Build and package
+        run: bash rust/tools/prebuild_arm64.sh "$OS_VERSION" "$RUNNER_TEMP/dist"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Rust prebuild ${GITHUB_SHA:0:12} ($OS_VERSION)"
+            if [[ -f $RUNNER_TEMP/dist/summary.txt ]]; then
+              cat "$RUNNER_TEMP/dist/summary.txt"
+            else
+              echo 'no output'
+            fi
+            df -h / | tail -1
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the artifacts of this run
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-prebuilt-${{ github.sha }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Publish the release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          short=${GITHUB_SHA:0:12}
+          tag=rust-prebuilt-$short
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$RUNNER_TEMP"/dist/* --clobber
+          else
+            gh release create "$tag" "$RUNNER_TEMP"/dist/* \
+              --title "Rust prebuilt $short ($OS_VERSION)" \
+              --notes "Comma runtime binaries built from ${GITHUB_SHA} for AGNOS ${OS_VERSION} on $(uname -m).
+          $(cat "$RUNNER_TEMP/dist/summary.txt")
+          The device side, rust/tools/device_prebuild.sh, installs this set when its commit matches after checking the manifest, every digest, the OS and the libraries."
+          fi
+          # Only the newest sets are kept: a comma asks for its own commit.
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("rust-prebuilt-"))] | sort_by(.createdAt) | reverse | .[6:] | .[].tagName' |
+          while read -r old; do
+            echo "removing $old"
+            gh release delete "$old" --yes --cleanup-tag || true
+          done
