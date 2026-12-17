@@ -40,7 +40,7 @@ A download that stays below 1 MB/s for 20 s is abandoned: on such a link
 compiling locally is faster. Offline, a missing release or a hash mismatch cost
 a few seconds.
 
-## Measured (2026-12-18, `rust` a6ff6fa5 → 8de968dc)
+## Measured (2026-12-18, `rust` 00b9bac5, release `rust-prebuilt-00b9bac5d4da`)
 
 | item | value |
 |---|---|
@@ -52,7 +52,7 @@ a few seconds.
 | `rust-prebuilt-<commit>.tar.gz` | **254.3 MB** |
 | manifest | 27 KB |
 | ABI the binaries need | glibc ≤ 2.39, GLIBCXX ≤ 3.4.30, CXXABI ≤ 1.3.9 |
-| install on a device-like host | 254 MB downloaded in 28 s, verified and installed in 39 s |
+| install on a device-like host (x86, no zstd, so the `.tar.gz` path) | 254 MB downloaded in 41 s, verified and installed in 54 s; the 88 files then matched the manifest byte for byte |
 
 The largest binaries are `openpilot-carrot-server` (32.7 MB), `openpilot-ui`
 (25.4 MB) and `openpilot-cluster` (22.5 MB); the median is 7.3 MB.
