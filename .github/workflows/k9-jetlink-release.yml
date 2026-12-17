@@ -171,31 +171,55 @@ jobs:
               "$RUNNER_TEMP/rel/host_release.json"
           fi
       - name: Point the comma pin at the new release
+        # git push 대신 Git Data API로 커밋을 만들어 rust 참조를 옮긴다(체크아웃 자격증명 문제 회피).
         if: inputs.publish != 'no'
+        env:
+          REL: ${{ runner.temp }}/rel
         run: |
-          set -euo pipefail
-          sha=$(python3 -c "import json;print(json.load(open('$RUNNER_TEMP/rel/precompiled-runtime.tar.gz.json'))['source_commit'])")
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git checkout -B k9-jetlink-pin origin/rust
-          cp "$RUNNER_TEMP/rel/host_release.json" rust/crates/jetlink/data/host_release.json
-          if git diff --quiet -- rust/crates/jetlink/data/host_release.json; then
-            echo "핀이 이미 최신입니다."
-            exit 0
-          fi
-          git add rust/crates/jetlink/data/host_release.json
-          git commit -m "chore(jetlink): $(printf '%.7s' "$sha") 젯슨 호스트 묶음 자동 서명 핀 [skip ci]"
-          for attempt in 1 2 3; do
-            if git push origin HEAD:rust; then
-              echo "핀을 rust에 올렸습니다: $sha"
-              exit 0
-            fi
-            echo "푸시가 거절되어 최신 rust 위로 다시 얹습니다 ($attempt/3)"
-            git fetch --depth=1 origin +refs/heads/rust:refs/remotes/origin/rust
-            git rebase origin/rust
-          done
-          echo "::error::핀 커밋을 rust에 올리지 못했습니다."
-          exit 1
+          python3 - <<'PY'
+          import base64, json, os, subprocess, sys, time
+          repo, branch = '2020K9/carrotpilot', 'rust'
+          path = 'rust/crates/jetlink/data/host_release.json'
+          content = open(os.environ['REL'] + '/host_release.json', 'rb').read()
+          manifest = json.loads(content)
+          message = ('chore(jetlink): %s 젯슨 호스트 묶음 자동 서명 핀 [skip ci]\n\n'
+                     '- source_commit %s, precompiled-runtime.tar.gz %d bytes\n'
+                     '- GitHub Actions k9-jetlink-release 실행이 만든 서명 매니페스트입니다.' %
+                     (manifest['source_commit'][:7], manifest['source_commit'], manifest['bundle']['size']))
+          def gh(*args, stdin=None):
+            run = subprocess.run(['gh', *args], input=stdin, capture_output=True, text=True)
+            if run.returncode:
+              sys.exit('::error::gh ' + ' '.join(args[:2]) + ' 실패: ' + (run.stderr or '').strip()[:300])
+            return run.stdout
+          for attempt in range(4):
+            tip = json.loads(gh('api', 'repos/%s/git/ref/heads/%s' % (repo, branch)))['object']['sha']
+            current = base64.b64decode(json.loads(
+              gh('api', 'repos/%s/contents/%s?ref=%s' % (repo, path, branch)))['content'])
+            if current == content:
+              print('핀이 이미 최신입니다:', tip[:12])
+              sys.exit(0)
+            base_tree = json.loads(gh('api', 'repos/%s/git/commits/%s' % (repo, tip)))['tree']['sha']
+            blob = json.loads(gh('api', '--method', 'POST', 'repos/%s/git/blobs' % repo, '--input', '-',
+                                 stdin=json.dumps({'content': base64.b64encode(content).decode(),
+                                                   'encoding': 'base64'})))['sha']
+            tree = json.loads(gh('api', '--method', 'POST', 'repos/%s/git/trees' % repo, '--input', '-',
+                                 stdin=json.dumps({'base_tree': base_tree,
+                                                   'tree': [{'path': path, 'mode': '100644',
+                                                             'type': 'blob', 'sha': blob}]})))['sha']
+            commit = json.loads(gh('api', '--method', 'POST', 'repos/%s/git/commits' % repo, '--input', '-',
+                                   stdin=json.dumps({'message': message, 'tree': tree,
+                                                     'parents': [tip]})))['sha']
+            move = subprocess.run(['gh', 'api', '--method', 'PATCH',
+                                   'repos/%s/git/refs/heads/%s' % (repo, branch), '--input', '-'],
+                                  input=json.dumps({'sha': commit, 'force': False}),
+                                  capture_output=True, text=True)
+            if move.returncode == 0:
+              print('핀을 rust에 올렸습니다:', commit[:12], '←', manifest['source_commit'][:12])
+              sys.exit(0)
+            print('참조 갱신 재시도 %d/4: %s' % (attempt + 1, (move.stderr or '').strip()[:160]))
+            time.sleep(5)
+          sys.exit('::error::핀 커밋을 rust에 올리지 못했습니다.')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
