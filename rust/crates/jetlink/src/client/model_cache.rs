@@ -359,6 +359,8 @@ mod tests {
         let release: serde_json::Value =
             serde_json::from_slice(include_bytes!("../../data/host_release.json")).unwrap();
         let spec = ModelSpec::parse(include_bytes!("../../data/n16.json")).unwrap();
+        assert_eq!(release["format"], 1);
+        assert_eq!(release["storage_format"], 1);
         assert_eq!(
             release["model"]["url"],
             "https://github.com/2020K9/carrotpilot/releases/download/k9-comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx"

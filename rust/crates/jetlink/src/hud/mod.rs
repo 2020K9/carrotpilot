@@ -17,6 +17,7 @@ pub mod snapshot;
 
 use serde_json::Value;
 use std::{
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         mpsc, Arc, Mutex,
@@ -52,13 +53,13 @@ pub struct Policy {
 
 /// `hud_wifi.publisher` plus the daemon's send placement.
 ///
-/// carrot-wip only sends USB display data to a Jetson that advertises
-/// `carrot_hud_usb_v2`. The Jetson runtime this branch pins
-/// (`data/host_release.json`, carrot 84087a5b7, 2026-10-07) predates that
-/// capability: it advertises `carrot_hud_v1` and receives the display over
-/// USB exactly as carrot's daemon of that commit sent it (snapshot each
-/// window, media tail after the reply). That rule is kept for such a
-/// runtime; a runtime that asks for WLAN display is not served here.
+/// Upstream's pinned Jetson release (carrot 0cb67d46c) advertises
+/// `carrot_hud_usb_v2` along with HUD/NAVI/PUMP. The K9 manifest
+/// (`data/host_release.json`) instead pins this fork's K9-signed host
+/// (carrot 8d24617b), which receives the display through the legacy path:
+/// runtimes that advertise `carrot_hud_v1` without `carrot_hud_wifi_v1` are
+/// served USB display snapshots; a runtime asking for WLAN display is not
+/// served here.
 pub fn policy(peer: &Value) -> Option<Policy> {
     let yes = |key: &str| peer[key] == true;
     let fast = yes(navi::PUMP_CAPABILITY);
@@ -134,6 +135,10 @@ pub struct Hud {
 }
 impl Hud {
     pub fn spawn(policy: Policy) -> std::io::Result<Self> {
+        Self::spawn_with_log(policy, None)
+    }
+
+    pub fn spawn_with_log(policy: Policy, log_dir: Option<PathBuf>) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             packet: Mutex::new(None),
@@ -143,7 +148,7 @@ impl Hud {
         let worker = Arc::clone(&shared);
         let snapshot = thread::Builder::new()
             .name("jetlink-hud".into())
-            .spawn(move || snapshot::run(&worker, policy.nav_map))?;
+            .spawn(move || snapshot::run(&worker, policy.nav_map, log_dir))?;
         let mut hud = Self {
             policy,
             shared,
