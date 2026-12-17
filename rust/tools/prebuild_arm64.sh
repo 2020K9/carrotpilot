@@ -74,6 +74,14 @@ if [[ ! -e ${LIBCLANG_PATH:-/nonexistent}/libclang.so ]]; then
   export LIBCLANG_PATH=$found
 fi
 
+# The SDK's ffmpeg links against codec libraries that the AGNOS rootfs carries
+# (libx264.so.164 among them) and a plain runner does not. The device resolves
+# them when it starts the binary; the link in the runner only needs to record
+# libavcodec as a dependency, so shared-library symbols may stay open. The ldd
+# check further down still refuses a binary that cannot resolve a library.
+RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,--allow-shlib-undefined"
+export RUSTFLAGS
+
 output=$CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release
 mkdir -p "$output" || die 'could not create the cargo target directory'
 # A full plan, never a partial one: a release asset must hold every binary.
@@ -132,7 +140,7 @@ while read -r line; do
   done
 done < <(sort -u "$work/unresolved")
 [[ -z $provided ]] || die "the bundle should have provided: $provided"
-status "$unresolved libraries are left to the AGNOS rootfs (checked on the device)"
+status "$unresolved libraries are left to the AGNOS rootfs; the device checks them again"
 
 paths=()
 for bin in "${bins[@]}"; do paths+=("rust/bin/$bin"); done
