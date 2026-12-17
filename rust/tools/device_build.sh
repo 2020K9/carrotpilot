@@ -248,6 +248,19 @@ if grep -q " recog\.tar\.zst\." device-inputs/MANIFEST; then
   fi
 fi
 
+# A runtime built from exactly this commit is a download, not a compile:
+# rust/tools/device_prebuild.sh checks the manifest, every digest, the AGNOS
+# version and the libraries, and refuses anything it cannot vouch for. The
+# compile below stays the only fallback, so an offline comma, a commit without
+# a published set or a half-finished upload costs a few seconds and nothing else.
+if bash rust/tools/device_prebuild.sh --head "$head" --root "$root" --bin rust/bin \
+     --store "$store" --os "$os_version" --log "$log" 2>> "$log"; then
+  save_head || fail 'Could not commit build stamp'
+  status "Build complete in $(($(uptime_s) - started))s: prebuilt runtime for ${head:0:9}"
+  bash rust/tools/device_cleanup.sh now "$root" "$store" || status 'Update cleanup failed'
+  exit 0
+fi
+
 # Shared with the clean build inside the AGNOS rootfs.
 source "$root/rust/tools/device_toolchain.sh" || fail 'Could not load the device toolchain'
 # Isolated CPUs (isolcpus) take no compile unless one is pinned there.
