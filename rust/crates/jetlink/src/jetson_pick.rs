@@ -18,6 +18,13 @@ pub const LS2_NAV_V2_A0_SHA: &str =
 /// the upstream rename to v9 still resolves.
 pub const KR_T6W5_SHA: &str = KR_V9_SHA;
 
+/// The K9 release assets on this fork (the same bytes the QNAP share served),
+/// so a Jetson without NAS access still downloads the model it was given.
+pub const KR_V9_URL: &str =
+    "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v9/2cfe2d7873b56a2b.onnx";
+pub const LS2_NAV_V2_A0_URL: &str =
+    "https://github.com/2020K9/carrotpilot/releases/download/ls2-nav-v2-a0/27760d1f4b506c40.onnx";
+
 struct OrinModel {
     key: &'static str,
     sha256: &'static str,
@@ -50,7 +57,7 @@ const MODELS: &[OrinModel] = &[
         sha256: KR_V9_SHA,
         name: "N16 KR v9",
         hud_name: "N16 v9",
-        url: "https://lunabox.myqnapcloud.com/share.cgi?ssid=a23dac96ecbe45f5b3a3d7dbb420dd3f&fid=a23dac96ecbe45f5b3a3d7dbb420dd3f&open=normal&ep=",
+        url: KR_V9_URL,
         spec_json: include_bytes!("../data/n16_kr_v9.json"),
     },
     OrinModel {
@@ -58,7 +65,7 @@ const MODELS: &[OrinModel] = &[
         sha256: LS2_NAV_V2_A0_SHA,
         name: "LS2 Nav v2 A0",
         hud_name: "LS2N A0",
-        url: "https://lunabox.myqnapcloud.com/share.cgi?ssid=4548806a63b5447f9674e6365772b5b2&fid=4548806a63b5447f9674e6365772b5b2&open=normal&ep=",
+        url: LS2_NAV_V2_A0_URL,
         spec_json: include_bytes!("../data/ls2_nav_v2_a0.json"),
     },
     OrinModel {
@@ -66,7 +73,7 @@ const MODELS: &[OrinModel] = &[
         sha256: KR_T6W5_SHA,
         name: "N16 KR T6w5 (carrot)",
         hud_name: "N16 T6w5",
-        url: "https://lunabox.myqnapcloud.com/share.cgi?ssid=a23dac96ecbe45f5b3a3d7dbb420dd3f&fid=a23dac96ecbe45f5b3a3d7dbb420dd3f&open=normal&ep=",
+        url: KR_V9_URL,
         spec_json: include_bytes!("../data/n16_kr_v9.json"),
     },
 ];
@@ -220,5 +227,25 @@ mod tests {
         );
         assert_eq!(pick.spec.sha256, KR_V8_SHA);
         assert!(supports_v2(&pick.spec));
+    }
+
+    /// The NAS share is not reachable from every Jetson, so each K9 model is
+    /// served from this fork's release asset, tagged with its own sha256 prefix.
+    #[test]
+    fn k9_picks_download_from_their_github_release_assets() {
+        let cache = tempfile::tempdir().unwrap();
+        for (key, url, sha) in [
+            ("n16-kr-v9", KR_V9_URL, KR_V9_SHA),
+            ("n16-kr-t6w5", KR_V9_URL, KR_T6W5_SHA),
+            ("ls2-nav-v2-a0", LS2_NAV_V2_A0_URL, LS2_NAV_V2_A0_SHA),
+        ] {
+            save(cache.path(), key).unwrap();
+            let pick = resolve(cache.path()).unwrap().unwrap();
+            assert_eq!(pick.url, url, "{key}");
+            assert_eq!(pick.spec.sha256, sha, "{key}");
+            assert!(pick.url.starts_with("https://github.com/2020K9/carrotpilot/releases/download/"));
+            assert!(pick.url.contains(&pick.spec.sha256[..16]), "{key}");
+            assert!(!pick.url.contains("lunabox"), "{key}");
+        }
     }
 }
