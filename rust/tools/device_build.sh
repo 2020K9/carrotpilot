@@ -252,7 +252,7 @@ fi
 if bash rust/tools/device_prebuild.sh --head "$head" --root "$root" --bin rust/bin \
      --store "$store" --os "$os_version" --log "$log" 2>> "$log"; then
   save_head || fail 'Could not commit build stamp'
-  status "Build complete in $(($(uptime_s) - started))s: prebuilt runtime for ${head:0:9}"
+  status "Build complete in $(($(uptime_s) - started))s: prebuilt runtime installed"
   bash rust/tools/device_cleanup.sh now "$root" "$store" || status 'Update cleanup failed'
   exit 0
 fi
