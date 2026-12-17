@@ -1,0 +1,205 @@
+name: K9 JetLink host release
+# 젯슨 호스트 파이썬 본류(carrot-wip)의 커밋된 트리를 그대로 묶어 K9 키로 서명하고,
+# GitHub Release에 불변 자산으로 올린 뒤, 콤마가 읽는 핀(rust/crates/jetlink/data/host_release.json)을 갱신한다.
+# 핀 파일은 트리거 경로 밖이고 커밋 메시지도 [skip ci]라 이 워크플로를 다시 부르지 않는다.
+on:
+  push:
+    branches: [carrot-wip]
+    paths:
+      - 'tools/jetlink/**'
+      - 'third_party/jetlink/**'
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: '묶음 소스 ref (비우면 이 커밋)'
+        required: false
+        default: ''
+      publish:
+        description: 'yes = 릴리스 생성 + 핀 갱신, no = 빌드·서명·검증까지만'
+        type: choice
+        options: ['yes', 'no']
+        default: 'yes'
+      model_url:
+        description: '모델 자산 URL (jetson_model.json 핀의 sha/size가 바뀐 경우에만)'
+        required: false
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: k9-jetlink-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == '2020K9/carrotpilot' && !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PUBLISH: ${{ inputs.publish || 'yes' }}
+      REL: ${{ runner.temp }}/rel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          fetch-depth: 1
+      - name: Fetch the comma pin branch
+        run: git fetch --depth=1 origin +refs/heads/rust:refs/remotes/origin/rust
+      - name: Read the comma pin in force
+        run: |
+          set -euo pipefail
+          git show origin/rust:rust/crates/jetlink/data/host_release.json > "$RUNNER_TEMP/previous.json"
+          python3 -c "import json,os;m=json.load(open(os.environ['RUNNER_TEMP']+'/previous.json'));print('이전 핀',m['source_commit'][:12],m['bundle']['size'],'bytes')"
+      - name: Require the K9 signing key
+        env:
+          KEY: ${{ secrets.K9_JETLINK_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEY:-}" ]; then
+            echo "::error::K9_JETLINK_SIGNING_KEY secret이 없습니다. 폰 워커에서 등록한 뒤 다시 실행하세요."
+            exit 1
+          fi
+          umask 077
+          { printf '%s' "$KEY"; printf '\n'; } > "$RUNNER_TEMP/k9-signing.pem"
+          chmod 600 "$RUNNER_TEMP/k9-signing.pem"
+      - name: Install signing dependency
+        run: python3 -m pip install --quiet pycryptodome
+      - name: Build host bundle from the committed tree
+        run: |
+          set -euo pipefail
+          mkdir -p "$REL"
+          python3 tools/jetlink/build_host_bundle.py "$REL/precompiled-runtime.tar.gz"
+      - name: Resolve the pinned model asset
+        env:
+          MODEL_URL_INPUT: ${{ inputs.model_url }}
+        run: |
+          python3 - "$REL/model-url.txt" <<'PY'
+          import json, os, sys, tarfile
+          out = sys.argv[1]
+          with tarfile.open(os.environ['REL'] + '/precompiled-runtime.tar.gz') as archive:
+            names = archive.getnames()
+            pin = next(n for n in ('openpilot/selfdrive/modeld/jetlink/jetson_model.json',
+                                   'openpilot/selfdrive/modeld/jetlink/cinque_v2.json') if n in names)
+            spec = json.load(archive.extractfile(pin))
+          previous = json.load(open(os.environ['RUNNER_TEMP'] + '/previous.json'))
+          url = (os.environ.get('MODEL_URL_INPUT') or '').strip()
+          if not url:
+            if previous['model']['sha256'] == spec['sha256'] and previous['model']['size'] == spec['nbytes']:
+              url = previous['model']['url']
+            else:
+              sys.exit('::error::핀 고정된 모델이 바뀌었습니다. model_url 입력과 함께 다시 실행하세요.')
+          print('model:', url, spec['sha256'][:12], spec['nbytes'])
+          open(out, 'w').write(url + '\n')
+          PY
+      - name: Sign the release manifest
+        run: |
+          set -euo pipefail
+          python3 tools/jetlink/sign_release.py \
+            --bundle "$REL/precompiled-runtime.tar.gz" \
+            --key "$RUNNER_TEMP/k9-signing.pem" \
+            --model-url "$(cat "$REL/model-url.txt")" \
+            --output "$REL/host_release.json"
+      - name: Verify the signature against the committed trust root
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, os.path.join(os.getcwd(), 'tools/jetlink'))
+          import update_host
+          manifest = json.load(open(os.environ['REL'] + '/host_release.json'))
+          update_host.verify_signature(manifest)
+          update_host.validate_manifest(manifest)
+          print('signature ok', manifest['source_commit'][:12],
+                manifest['bundle']['size'], 'bytes', 'storage_format' in manifest)
+          PY
+      - name: Refuse a bundle that drops files the pinned host ships
+        # 젯슨이 지금 돌리는 묶음에 있는 파일이 새 묶음에서 사라지면 여기서 멈춘다.
+        # 일부러 빼는 파일은 .github/k9-jetlink-host-paths.txt에 한 줄씩 적는다.
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, tarfile, urllib.request
+          rel = os.environ['REL']
+          allowed = set()
+          if os.path.exists('.github/k9-jetlink-host-paths.txt'):
+            allowed = {line.strip() for line in open('.github/k9-jetlink-host-paths.txt', encoding='utf-8')
+                       if line.strip() and not line.startswith('#')}
+          previous = json.load(open(os.environ['RUNNER_TEMP'] + '/previous.json'))
+          current = json.load(open(rel + '/host_release.json'))
+          if previous['source_commit'] == current['source_commit']:
+            print('이미 같은 커밋을 가리키고 있습니다.')
+            sys.exit(0)
+          if previous['bundle']['sha256'] == current['bundle']['sha256']:
+            print('묶음 바이트가 이전과 같습니다.')
+            sys.exit(0)
+          old_path = rel + '/previous.tar.gz'
+          urllib.request.urlretrieve(previous['bundle']['url'], old_path)
+          meta = {'SOURCE_COMMIT', 'SOURCE_ORIGIN'}
+          with tarfile.open(old_path) as archive:
+            old = {m.name for m in archive if m.isfile()} - meta
+          with tarfile.open(rel + '/precompiled-runtime.tar.gz') as archive:
+            new = {m.name for m in archive if m.isfile()} - meta
+          lost = sorted((old - new) - allowed)
+          print('이전 묶음', len(old), '파일 / 새 묶음', len(new), '파일 / 사라진 파일', len(lost))
+          if lost:
+            print(f'::error::새 묶음에 이전 호스트가 쓰던 {len(lost)}개 파일이 없습니다:')
+            for path in lost[:80]:
+              print('  -', path)
+            if len(lost) > 80:
+              print(f'  ... 외 {len(lost) - 80}개')
+            sys.exit(1)
+          print('새 묶음은 이전 호스트의 모든 파일을 포함합니다.')
+          PY
+      - name: Create the immutable release
+        if: env.PUBLISH == 'yes'
+        run: |
+          set -euo pipefail
+          sha=$(python3 -c "import json,os;print(json.load(open(os.environ['REL']+'/precompiled-runtime.tar.gz.json'))['source_commit'])")
+          size=$(python3 -c "import json,os;print(json.load(open(os.environ['REL']+'/precompiled-runtime.tar.gz.json'))['size'])")
+          digest=$(python3 -c "import json,os;print(json.load(open(os.environ['REL']+'/precompiled-runtime.tar.gz.json'))['sha256'])")
+          tag="k9-jetlink-host-$sha"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "릴리스 $tag 가 이미 있습니다. 자산은 그대로 둡니다."
+          else
+            gh release create "$tag" \
+              --target "$sha" \
+              --title "K9 JetLink $(printf '%.8s' "$sha") - 자동 서명 젯슨 묶음" \
+              --notes "K9 서명 젯슨 런타임 묶음입니다. source_commit \`$sha\`, precompiled-runtime.tar.gz sha256 \`$digest\`, $size 바이트. 같은 릴리스의 host_release.json이 이 묶음의 서명 매니페스트이고, 콤마의 rust/crates/jetlink/data/host_release.json이 이 릴리스를 가리킵니다." \
+              "$REL/precompiled-runtime.tar.gz" \
+              "$REL/precompiled-runtime.tar.gz.sha256" \
+              "$REL/precompiled-runtime.tar.gz.json" \
+              "$REL/host_release.json"
+          fi
+      - name: Point the comma pin at the new release
+        if: env.PUBLISH == 'yes'
+        run: |
+          set -euo pipefail
+          sha=$(python3 -c "import json,os;print(json.load(open(os.environ['REL']+'/precompiled-runtime.tar.gz.json'))['source_commit'])")
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B k9-jetlink-pin origin/rust
+          cp "$REL/host_release.json" rust/crates/jetlink/data/host_release.json
+          if git diff --quiet -- rust/crates/jetlink/data/host_release.json; then
+            echo "핀이 이미 최신입니다."
+            exit 0
+          fi
+          git add rust/crates/jetlink/data/host_release.json
+          git commit -m "chore(jetlink): $(printf '%.7s' "$sha") 젯슨 호스트 묶음 자동 서명 핀 [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:rust; then
+              echo "핀을 rust에 올렸습니다: $sha"
+              exit 0
+            fi
+            echo "푸시가 거절되어 최신 rust 위로 다시 얹습니다 ($attempt/3)"
+            git fetch --depth=1 origin +refs/heads/rust:refs/remotes/origin/rust
+            git rebase origin/rust
+          done
+          echo "::error::핀 커밋을 rust에 올리지 못했습니다."
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k9-jetlink-host-bundle
+          path: ${{ runner.temp }}/rel/
+          retention-days: 5
+          if-no-files-found: ignore
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/k9-signing.pem"
