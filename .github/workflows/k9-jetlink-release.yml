@@ -35,8 +35,6 @@ jobs:
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
-      PUBLISH: ${{ inputs.publish || 'yes' }}
-      REL: ${{ runner.temp }}/rel
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,11 +64,12 @@ jobs:
       - name: Build host bundle from the committed tree
         run: |
           set -euo pipefail
-          mkdir -p "$REL"
-          python3 tools/jetlink/build_host_bundle.py "$REL/precompiled-runtime.tar.gz"
+          mkdir -p "$RUNNER_TEMP/rel"
+          python3 tools/jetlink/build_host_bundle.py "$RUNNER_TEMP/rel/precompiled-runtime.tar.gz"
       - name: Resolve the pinned model asset
         env:
           MODEL_URL_INPUT: ${{ inputs.model_url }}
+          REL: ${{ runner.temp }}/rel
         run: |
           python3 - "$REL/model-url.txt" <<'PY'
           import json, os, sys, tarfile
@@ -94,11 +93,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/jetlink/sign_release.py \
-            --bundle "$REL/precompiled-runtime.tar.gz" \
+            --bundle "$RUNNER_TEMP/rel/precompiled-runtime.tar.gz" \
             --key "$RUNNER_TEMP/k9-signing.pem" \
-            --model-url "$(cat "$REL/model-url.txt")" \
-            --output "$REL/host_release.json"
+            --model-url "$(cat "$RUNNER_TEMP/rel/model-url.txt")" \
+            --output "$RUNNER_TEMP/rel/host_release.json"
       - name: Verify the signature against the committed trust root
+        env:
+          REL: ${{ runner.temp }}/rel
         run: |
           python3 - <<'PY'
           import json, os, sys
@@ -112,6 +113,8 @@ jobs:
           PY
       - name: Refuse a bundle that drops files the pinned host ships
         # 젯슨이 지금 돌리는 묶음에 있는 파일이 새 묶음에서 사라지면 여기서 멈춘다.
+        env:
+          REL: ${{ runner.temp }}/rel
         # 일부러 빼는 파일은 .github/k9-jetlink-host-paths.txt에 한 줄씩 적는다.
         run: |
           python3 - <<'PY'
@@ -148,12 +151,12 @@ jobs:
           print('새 묶음은 이전 호스트의 모든 파일을 포함합니다.')
           PY
       - name: Create the immutable release
-        if: env.PUBLISH == 'yes'
+        if: inputs.publish != 'no'
         run: |
           set -euo pipefail
-          sha=$(python3 -c "import json,os;print(json.load(open(os.environ['REL']+'/precompiled-runtime.tar.gz.json'))['source_commit'])")
-          size=$(python3 -c "import json,os;print(json.load(open(os.environ['REL']+'/precompiled-runtime.tar.gz.json'))['size'])")
-          digest=$(python3 -c "import json,os;print(json.load(open(os.environ['REL']+'/precompiled-runtime.tar.gz.json'))['sha256'])")
+          sha=$(python3 -c "import json;print(json.load(open('$RUNNER_TEMP/rel/precompiled-runtime.tar.gz.json'))['source_commit'])")
+          size=$(python3 -c "import json;print(json.load(open('$RUNNER_TEMP/rel/precompiled-runtime.tar.gz.json'))['size'])")
+          digest=$(python3 -c "import json;print(json.load(open('$RUNNER_TEMP/rel/precompiled-runtime.tar.gz.json'))['sha256'])")
           tag="k9-jetlink-host-$sha"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "릴리스 $tag 가 이미 있습니다. 자산은 그대로 둡니다."
@@ -162,20 +165,20 @@ jobs:
               --target "$sha" \
               --title "K9 JetLink $(printf '%.8s' "$sha") - 자동 서명 젯슨 묶음" \
               --notes "K9 서명 젯슨 런타임 묶음입니다. source_commit \`$sha\`, precompiled-runtime.tar.gz sha256 \`$digest\`, $size 바이트. 같은 릴리스의 host_release.json이 이 묶음의 서명 매니페스트이고, 콤마의 rust/crates/jetlink/data/host_release.json이 이 릴리스를 가리킵니다." \
-              "$REL/precompiled-runtime.tar.gz" \
-              "$REL/precompiled-runtime.tar.gz.sha256" \
-              "$REL/precompiled-runtime.tar.gz.json" \
-              "$REL/host_release.json"
+              "$RUNNER_TEMP/rel/precompiled-runtime.tar.gz" \
+              "$RUNNER_TEMP/rel/precompiled-runtime.tar.gz.sha256" \
+              "$RUNNER_TEMP/rel/precompiled-runtime.tar.gz.json" \
+              "$RUNNER_TEMP/rel/host_release.json"
           fi
       - name: Point the comma pin at the new release
-        if: env.PUBLISH == 'yes'
+        if: inputs.publish != 'no'
         run: |
           set -euo pipefail
-          sha=$(python3 -c "import json,os;print(json.load(open(os.environ['REL']+'/precompiled-runtime.tar.gz.json'))['source_commit'])")
+          sha=$(python3 -c "import json;print(json.load(open('$RUNNER_TEMP/rel/precompiled-runtime.tar.gz.json'))['source_commit'])")
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git checkout -B k9-jetlink-pin origin/rust
-          cp "$REL/host_release.json" rust/crates/jetlink/data/host_release.json
+          cp "$RUNNER_TEMP/rel/host_release.json" rust/crates/jetlink/data/host_release.json
           if git diff --quiet -- rust/crates/jetlink/data/host_release.json; then
             echo "핀이 이미 최신입니다."
             exit 0
