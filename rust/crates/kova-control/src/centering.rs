@@ -27,6 +27,10 @@
 //! signal or lane change (and 2 s after), no model turn/lane-change desire
 //! (sum of desire 1-4 ≥ 0.2). What was learned belongs to one car and one
 //! model key and is kept as JSON (Params `KovaLaneCenteringLearned`).
+//!
+//! Two 당근웹 도구 switches turn the two halves off independently:
+//! `KovaLaneCentering` (the above 30 km/h centring) and
+//! `KovaLowSpeedCentering` (the below 30 km/h learner), both on by default.
 
 use serde_json::{json, Value};
 
@@ -872,6 +876,24 @@ impl LaneCentering {
         }
     }
 
+    /// `KovaLaneCentering`: the above 30 km/h centring. Off stops only that
+    /// correction; the low-speed centring (`set_low`) runs on its own.
+    pub fn set_centering_on(&mut self, on: bool) {
+        if !on && self.setting_on {
+            self.centering = Centering::new(self.dt);
+            self.accel = 0.;
+            self.steer_hold = 0;
+            self.change_hold = 0;
+        }
+        self.setting_on = on;
+    }
+
+    pub fn centering_on(&self) -> bool {
+        self.setting_on
+    }
+
+    /// `KovaLowSpeedCentering`: the below 30 km/h learned centring. Off stops
+    /// only that correction; what was learned stays.
     pub fn set_low(&mut self, on: bool) {
         if !on && self.low_on {
             self.learner.disengage();
@@ -968,7 +990,7 @@ impl LaneCentering {
         self.change_hold = 0;
         self.cond_reason = "";
         self.reason = if self.setting_on { "lat" } else { "off" };
-        self.state = if self.setting_on {
+        self.state = if self.setting_on || self.low_active() {
             State::Idle
         } else {
             State::Off
@@ -1055,7 +1077,7 @@ impl LaneCentering {
         if !self.setting_on || !i.lat_active {
             self.centering = Centering::new(self.dt);
             self.accel = 0.;
-            self.state = if !self.setting_on {
+            self.state = if !self.setting_on && !self.low_active() {
                 State::Off
             } else {
                 State::Idle
@@ -1398,6 +1420,49 @@ mod tests {
         let mut same = with_model(LaneCentering::new(DT_DEFAULT), "KIA_K9", "modelA");
         same.restore_learned(&text);
         assert_eq!(same.learner().s(), c.learner().s());
+    }
+
+    #[test]
+    fn the_centring_switch_off_keeps_only_the_low_speed_learner() {
+        let geo = straight(0.19, 0.);
+        let mut c = with_model(LaneCentering::new(DT_DEFAULT), "KIA_K9", "model");
+        c.set_centering_on(false);
+        assert!(!c.centering_on());
+        // 70 km/h with the switch off: no above-30 correction, and the learner
+        // has nothing above 30 km/h either.
+        let fast = inputs(70. / 3.6, &geo);
+        assert_eq!(settle(&mut c, &fast, 300), 0.);
+        assert_eq!(c.low_dk(), 0.);
+        // The low-speed learner still learns and corrects with the switch off.
+        let low = low_speed_centre_minus();
+        let slow = inputs(20. / 3.6, &low);
+        let correction = settle(&mut c, &slow, 100 * 60);
+        assert!(c.learner().s()[1] > 0., "{:?}", c.learner().s());
+        assert!(correction < 0., "{correction}");
+        // Back on, the above-30 centring runs again.
+        c.set_centering_on(true);
+        assert!(c.centering_on());
+        let correction = settle(&mut c, &fast, 300);
+        assert!(correction > 0., "{correction}");
+    }
+
+    #[test]
+    fn the_low_speed_switch_off_keeps_only_the_above_30_centring() {
+        let geo = low_speed_centre_minus();
+        let mut c = with_model(LaneCentering::new(DT_DEFAULT), "KIA_K9", "model");
+        c.set_low(false);
+        assert!(!c.low_active());
+        // 20 km/h with the learner off: nothing learns, nothing corrects.
+        let slow = inputs(20. / 3.6, &geo);
+        assert_eq!(settle(&mut c, &slow, 2000), 0.);
+        assert_eq!(c.learner().s(), [0.; 3]);
+        assert!(c.learned_json().is_none());
+        assert!(c.take_pending_save().is_none());
+        // The above-30 centring still runs at 70 km/h.
+        let fast = straight(0.19, 0.);
+        let i = inputs(70. / 3.6, &fast);
+        assert!(settle(&mut c, &i, 300) > 0.);
+        assert_eq!(c.state, State::Active);
     }
 
     #[test]

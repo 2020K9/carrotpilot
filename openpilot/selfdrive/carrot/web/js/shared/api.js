@@ -37,6 +37,23 @@ async function setParam(name, value, options) {
   return true;
 }
 
+// Removes a stored value (back to its default): /api/param_set with
+// "remove": true deletes the entry instead of writing one. Used by
+// 저속 학습 초기화, which clears KovaLaneCenteringLearned.
+async function removeParam(name, options) {
+  const result = await postJson("/api/param_set", {
+    name,
+    remove: true,
+    source: options?.source || "web_ui",
+  });
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent("carrot:paramchange", {
+      detail: { name, value: result?.value ?? null, source: options?.source || "web_ui" },
+    }));
+  }
+  return true;
+}
+
 
 /* ── Generic fetch wrappers ─────────────────────────── */
 function buildApiError(response, payload) {

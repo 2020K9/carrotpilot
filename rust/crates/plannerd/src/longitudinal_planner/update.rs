@@ -71,6 +71,11 @@ impl LongitudinalPlanner {
             if let Some(kova) = &mut self.kova {
                 cruise = kova.cap_cruise(input, cruise);
             }
+        } else if let Some(kova) = &mut self.kova {
+            // A long-control reset (or a plan that is not the cruise mode)
+            // drops the cap and its recovery: the bend from before the reset
+            // must not keep holding the resumed cruise down.
+            kova.reset_curve();
         }
         if let Some(stop) = &mut self.tesla_stop {
             let decision = stop.update(

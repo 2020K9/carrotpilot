@@ -106,6 +106,40 @@ fn set_value(app: &Application, body: &Value) -> Result<(StatusCode, Value), Err
         .filter(|definition| !matches!(definition, Value::Null));
     let default = definition.map_or(&Value::Null, |definition| definition.get("default"));
     let previous = read_setting_value(&params, &name, default);
+    // "remove": true deletes the stored value instead of writing one, so the
+    // key reads as its default again (저속 학습 초기화 clears
+    // KovaLaneCenteringLearned this way).
+    if body.get("remove").truth() {
+        if let Err(error) = params.remove(&name) {
+            return Ok((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Value::object([
+                    ("ok", Value::Bool(false)),
+                    ("error", Value::text(&error.to_string())),
+                ]),
+            ));
+        }
+        if !matches!(previous, Value::Null) {
+            let removed = Value::Null;
+            app.history.append(Change {
+                name: name_value,
+                previous: &previous,
+                next: &removed,
+                source: body.get("source"),
+                engaged: app.drive_engaged(),
+            });
+        }
+        return Ok((
+            StatusCode::OK,
+            Value::object([
+                ("ok", Value::Bool(true)),
+                ("name", name_value.clone()),
+                ("value", Value::Null),
+                ("removed", Value::Bool(true)),
+                ("has_params", Value::Bool(params.has_params())),
+            ]),
+        ));
+    }
     let mut value = body.get("value").clone();
     if let Some(definition) = definition {
         let bounds = [definition.get("min"), definition.get("max")];

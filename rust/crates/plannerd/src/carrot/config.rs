@@ -172,6 +172,12 @@ mod junction_assist_tests {
         fn float(&mut self, _key: &'static str) -> Result<f64, Error> {
             Ok(0.0)
         }
+        fn text(&mut self, _key: &'static str) -> Result<Option<String>, Error> {
+            Ok(None)
+        }
+        fn boolean_or(&mut self, _key: &'static str, default: bool) -> Result<bool, Error> {
+            Ok(default)
+        }
     }
 
     #[test]

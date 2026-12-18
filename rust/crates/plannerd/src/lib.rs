@@ -11,6 +11,10 @@ pub mod driving_mode;
 pub mod fast_radar;
 pub mod following;
 pub mod gap_recovery;
+// Kova's longitudinal adapter lives on the planner (longitudinal_planner needs
+// the MPC), so it carries the same feature gate: a build without it must not
+// pull in an unresolved `crate::longitudinal_planner`.
+#[cfg(feature = "native-skip-miri")]
 pub mod kova;
 pub mod lane_change_gap;
 pub mod lane_departure;

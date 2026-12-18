@@ -395,6 +395,16 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // controlsd and plannerd read it once at start, so a change applies from the
     // next start.
     {"ControlMode", {PERSISTENT, INT, "1"}},
+    // 코바 세부 스위치 (당근웹 도구 > 제어 방식 > 코바): 1 = 켬 (default), 0 = 끔.
+    // controlsd·plannerd가 ControlMode와 같이 시작 시 한 번 읽으므로 다음 시동부터 적용.
+    // 1번 = 30km/h 이상 차로 가운데 보정, 2번 = 30km/h 미만 저속 가운데 맞춤(자동 학습).
+    {"KovaLaneCentering", {PERSISTENT, BOOL, "1"}},
+    {"KovaLowSpeedCentering", {PERSISTENT, BOOL, "1"}},
+    // 3번 = 코바 커브 감속, 4번 = 코바 조기 접근 감속(먼 앞차 미리 감속),
+    // 5번 = 코바 정차 출발 · 회전 프로필(성향별 출발·가속 한도 포함).
+    {"KovaCurveSlowdown", {PERSISTENT, BOOL, "1"}},
+    {"KovaApproachSlowdown", {PERSISTENT, BOOL, "1"}},
+    {"KovaLaunchProfile", {PERSISTENT, BOOL, "1"}},
     // Kova low-speed lane centring learned shifts, JSON:
     // {version, carFingerprint, modelKey, s:[3], n:[3]}.
     {"KovaLaneCenteringLearned", {PERSISTENT, JSON}},

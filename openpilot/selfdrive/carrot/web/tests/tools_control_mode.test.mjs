@@ -20,7 +20,8 @@ function load({ stored = "1", fail = false } = {}) {
     getUIText: (key, fallback) => fallback,
     showAppToast: (message, options) => toasts.push({ message, ...options }),
     bulkGet: async (names) => {
-      assert.deepEqual([...names], ["ControlMode"]);
+      // ControlMode first, then the five Kova switches.
+      assert.deepEqual([...names].slice(0, 1), ["ControlMode"]);
       return { ControlMode: stored };
     },
     setParam: async (name, value, options) => {

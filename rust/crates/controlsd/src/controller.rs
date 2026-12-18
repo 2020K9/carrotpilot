@@ -464,7 +464,9 @@ impl Controls {
             self.curve_gain = crate::curve_gain::CurveGain::default();
             self.pocket_hold = crate::pocket_hold::PocketHold::default();
             if let Some(kova) = &mut self.kova {
-                kova.reset();
+                // The release save KovaPilot makes when latActive goes false:
+                // reset alone would drop the last learned values.
+                kova.release(params)?;
             }
         }
         let lat_limit_up = self

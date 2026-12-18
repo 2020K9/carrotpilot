@@ -49,6 +49,18 @@ impl Parameters for RuntimeParameters {
     fn float(&mut self, key: &'static str) -> Result<f64, Error> {
         Ok(float(&self.raw(key)?).unwrap_or(0.))
     }
+    fn text(&mut self, key: &'static str) -> Result<Option<String>, Error> {
+        Ok(self
+            .optional_raw(key)?
+            .filter(|bytes| !bytes.is_empty())
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+    }
+    fn boolean_or(&mut self, key: &'static str, default: bool) -> Result<bool, Error> {
+        Ok(match self.text(key)? {
+            None => default,
+            Some(value) => value.trim() != "0",
+        })
+    }
 }
 
 // A bounded persistent worker keeps Params fsync and external-write repairs off

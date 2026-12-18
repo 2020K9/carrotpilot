@@ -347,7 +347,26 @@ impl CurveLimiter {
         self.cap_mps
     }
 
-    pub fn update(&mut self, now_ns: i64, estimate: &CurveEstimate, cruise_mps: f64) -> Option<f64> {
+    /// Drops the cap, the recovery and the memory behind them (a long-control
+    /// reset): the next frame starts the curve limit from nothing instead of
+    /// keeping a cap the bend before the reset asked for.
+    pub fn reset(&mut self) {
+        self.cap_mps = None;
+        self.last_frame_ns = None;
+        self.last_geometry_ns = None;
+        self.relief.clear();
+        self.recovery = None;
+        self.recovery_started_ns = 0;
+        self.target_mps = None;
+        self.climbing = false;
+    }
+
+    pub fn update(
+        &mut self,
+        now_ns: i64,
+        estimate: &CurveEstimate,
+        cruise_mps: f64,
+    ) -> Option<f64> {
         if let Some(last) = self.last_frame_ns {
             if now_ns <= last {
                 return self.cap_mps;
@@ -372,8 +391,7 @@ impl CurveLimiter {
             .approach
             .map_or(cruise_mps, |a| a.approach_speed_mps);
         if estimate.complete
-            || (target < cruise_mps
-                && self.cap_mps.is_none_or(|cap| target <= cap))
+            || (target < cruise_mps && self.cap_mps.is_none_or(|cap| target <= cap))
         {
             self.last_geometry_ns = Some(now_ns);
         }
@@ -413,10 +431,7 @@ impl CurveLimiter {
                 }
             } else {
                 self.relief.clear();
-                if self
-                    .last_geometry_ns
-                    .is_some_and(|t| now_ns - t >= HOLD_NS)
-                {
+                if self.last_geometry_ns.is_some_and(|t| now_ns - t >= HOLD_NS) {
                     self.recover(now_ns, target);
                 } else if self.recovery.is_some() {
                     self.recovery = None;
@@ -466,7 +481,11 @@ mod tests {
     const DT: f64 = 0.05;
 
     /// A model path along a circular arc of `curvature` (1/m) from 0 to 6 s.
-    fn arc(curvature: f64, speed: f64, n: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
+    fn arc(
+        curvature: f64,
+        speed: f64,
+        n: usize,
+    ) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
         let mut t = Vec::new();
         let mut x = Vec::new();
         let mut y = Vec::new();
@@ -477,7 +496,9 @@ mod tests {
             let angle = curvature * speed * ti;
             t.push(ti);
             x.push((angle.sin() / curvature.max(1e-9)) * if curvature == 0. { 0. } else { 1. });
-            y.push((1. - angle.cos()) / curvature.max(1e-9) * if curvature == 0. { 0. } else { 1. });
+            y.push(
+                (1. - angle.cos()) / curvature.max(1e-9) * if curvature == 0. { 0. } else { 1. },
+            );
             v.push(speed);
             yaw.push(curvature * speed);
         }
@@ -509,6 +530,33 @@ mod tests {
         assert!(approach.approach_speed_mps < 25.);
         assert!(approach.approach_speed_mps >= approach.turn_speed_mps);
         assert!(estimate.complete);
+    }
+
+    #[test]
+    fn a_longitudinal_reset_drops_the_cap_and_its_recovery() {
+        let mut limiter = CurveLimiter::new(0.8);
+        let bend = CurveEstimate {
+            approach: Some(CurveApproach {
+                distance_m: 60.,
+                turn_speed_mps: 9.,
+                approach_speed_mps: 12.,
+                target_feasible: true,
+            }),
+            complete: true,
+        };
+        let now = 1_000_000_000;
+        assert_eq!(limiter.update(now, &bend, 25.), Some(12.));
+        assert_eq!(limiter.target_mps, Some(9.));
+        limiter.reset();
+        assert!(limiter.cap().is_none());
+        assert!(limiter.target_mps.is_none());
+        assert!(!limiter.climbing);
+        // A straight frame after the reset starts from nothing, not from 12.
+        let straight = CurveEstimate {
+            approach: None,
+            complete: true,
+        };
+        assert_eq!(limiter.update(now + 50_000_000, &straight, 25.), None);
     }
 
     #[test]

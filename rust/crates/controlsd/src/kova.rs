@@ -9,6 +9,11 @@
 //! the Rust controller: the model curvature base, the laneless smoothing, the
 //! curvature limits, the lateral PID/torque with the K9 tuning, PIF, the
 //! 당근 내비 lane-line speed, the HUD and the vehicle parameters.
+//!
+//! The two 당근웹 세부 스위치 of this half are read at the same start:
+//! `KovaLaneCentering` (the above 30 km/h centring) and
+//! `KovaLowSpeedCentering` (the below 30 km/h learner). Either one off stops
+//! only its own correction.
 
 use crate::config::Config;
 use crate::inputs::Inputs;
@@ -16,38 +21,108 @@ use crate::parameters::Parameters;
 use crate::Error;
 use openpilot_kova_control::centering::{Inputs as CenteringInputs, LaneCentering, LEARNED_PARAM};
 use openpilot_kova_control::{ControlMode, PARAM_KEY};
+use std::sync::mpsc::{sync_channel, SyncSender};
 
-/// The controller selected at this start (read once).
+/// Param text of the above 30 km/h centring switch (default on).
+pub const CENTERING_SWITCH: &str = "KovaLaneCentering";
+/// Param text of the below 30 km/h learner switch (default on).
+pub const LOW_SPEED_SWITCH: &str = "KovaLowSpeedCentering";
+
+/// Writes the learned low-speed values off the control loop: a Param put
+/// fsyncs, and a 100 Hz frame must not wait for the disk. The worker owns its
+/// own Params handle and the newest value wins.
+pub struct LearnedWriter {
+    sender: SyncSender<String>,
+}
+
+impl LearnedWriter {
+    /// A bounded queue: values come every minute (and at steering release), so
+    /// a full queue means the last one is still pending and can be dropped.
+    pub fn spawn(params: openpilot_params::Params) -> std::io::Result<Self> {
+        let (sender, receiver) = sync_channel::<String>(8);
+        std::thread::Builder::new()
+            .name("kova-learned".into())
+            .spawn(move || {
+                while let Ok(text) = receiver.recv() {
+                    let _ = params.put(LEARNED_PARAM, text.as_bytes());
+                }
+            })?;
+        Ok(Self { sender })
+    }
+
+    pub fn save(&self, text: &str) {
+        let _ = self.sender.try_send(text.to_owned());
+    }
+}
+
+/// The controller selected at this start (read once). A read error reads as
+/// the Rust default, like every other setting: one bad Param must not stop the
+/// controller from starting.
 pub fn control_mode(params: &mut impl Parameters) -> ControlMode {
-    ControlMode::from_param(i64::from(params.integer_or(PARAM_KEY, 1).unwrap_or(1)))
+    let text = params.string(PARAM_KEY).unwrap_or(None);
+    ControlMode::from_text(text.as_deref().unwrap_or("1"))
+}
+
+/// The model key the low-speed learner belongs to: the model that produces the
+/// path `controlsd` follows, never the torque model (`NNFFModelName`):
+///   * the JetLink engine's model (`JetlinkValidation` JSON `model_sha256`,
+///     the identity the phone validated) while the model comes over JetLink
+///     (`JetlinkMode` 1 or 2);
+///   * else the internal driving model drivingd runs
+///     (`InternalDrivingModelStatus` JSON `running`);
+///   * else `default`.
+///
+/// `LaneCentering::set_model` starts a learner from 0 when this key changes, so
+/// what was learned under one driving model is never restored under another.
+pub fn model_key(params: &mut impl Parameters) -> Result<String, Error> {
+    fn field(raw: Option<String>, name: &str) -> Option<String> {
+        let value: serde_json::Value = serde_json::from_str(raw?.trim()).ok()?;
+        let text = value.get(name)?.as_str()?.trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+    let jetlink = params.integer_or("JetlinkMode", 0).unwrap_or(0) > 0;
+    if jetlink {
+        if let Some(sha) = field(params.string("JetlinkValidation")?, "model_sha256") {
+            return Ok(format!(
+                "jetlink:{}",
+                sha.chars().take(16).collect::<String>()
+            ));
+        }
+    }
+    if let Some(running) = field(params.string("InternalDrivingModelStatus")?, "running") {
+        return Ok(format!("internal:{running}"));
+    }
+    Ok("default".to_owned())
 }
 
 pub struct Kova {
     lane: LaneCentering,
+    /// None on a test double (it writes through `put_string`) or when the
+    /// worker could not start.
+    writer: Option<LearnedWriter>,
 }
 
 impl Kova {
     /// `None` in Rust mode (the default): nothing of KovaPilot runs.
-    pub fn new(
-        config: &Config,
-        params: &mut impl Parameters,
-    ) -> Result<Option<Self>, Error> {
+    pub fn new(config: &Config, params: &mut impl Parameters) -> Result<Option<Self>, Error> {
         if !control_mode(params).is_kova() {
             return Ok(None);
         }
-        // KovaPilot ties the low-speed learner to the car and the driving model.
-        // controlsd has no model hash, so the model name Params (if set) is the
-        // key, else "default"; the car fingerprint is the CarParams one.
-        let model_key = params
-            .string("NNFFModelName")?
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| "default".to_owned());
+        // The two switches of this half, read once like ControlMode.
+        let centering = params.boolean_or(CENTERING_SWITCH, true)?;
+        let low = params.boolean_or(LOW_SPEED_SWITCH, true)?;
+        let key = model_key(params)?;
         let mut lane = LaneCentering::new(0.01);
-        lane.set_model(&config.fingerprint, &model_key);
-        if let Some(text) = params.string(LEARNED_PARAM)? {
-            lane.restore_learned(&text);
+        lane.set_model(&config.fingerprint, &key);
+        lane.set_centering_on(centering);
+        lane.set_low(low);
+        if low {
+            if let Some(text) = params.string(LEARNED_PARAM)? {
+                lane.restore_learned(&text);
+            }
         }
-        Ok(Some(Self { lane }))
+        let writer = params.learned_writer();
+        Ok(Some(Self { lane, writer }))
     }
 
     /// The curvature to add to the model's this frame.
@@ -86,20 +161,48 @@ impl Kova {
             path_y: &model.path_y,
             shape_ok,
         });
-        if let Some(text) = self.lane.take_pending_save() {
-            params.put_string(LEARNED_PARAM, &text)?;
-        }
+        let pending = self.lane.take_pending_save();
+        self.persist(pending, params)?;
         Ok(correction)
     }
 
-    /// Steering off (or lane-line / MEB mode): the centring resets as KovaPilot
-    /// does when latActive is off; what the low-speed learner learned stays.
+    /// Steering off (or lane-line / MEB mode): saves what the learner has now
+    /// — KovaPilot's save on release, which the plain `reset` would skip — and
+    /// resets the centring. The learned values stay.
+    pub fn release(&mut self, params: &mut impl Parameters) -> Result<(), Error> {
+        let pending = self.lane.store_tick(false);
+        self.persist(pending, params)?;
+        self.lane.reset();
+        Ok(())
+    }
+
+    /// Steering off without a save, for callers that only reset.
     pub fn reset(&mut self) {
         self.lane.reset();
     }
 
+    fn persist(&mut self, text: Option<String>, params: &mut impl Parameters) -> Result<(), Error> {
+        if let Some(text) = text {
+            match &self.writer {
+                Some(writer) => writer.save(&text),
+                None => params.put_string(LEARNED_PARAM, &text)?,
+            }
+        }
+        Ok(())
+    }
+
     pub fn state_name(&self) -> &'static str {
         self.lane.state.name()
+    }
+
+    /// `KovaLaneCentering` as applied at this start.
+    pub fn centering_on(&self) -> bool {
+        self.lane.centering_on()
+    }
+
+    /// `KovaLowSpeedCentering` as applied at this start.
+    pub fn low_on(&self) -> bool {
+        self.lane.low_active()
     }
 }
 
@@ -108,46 +211,49 @@ mod tests {
     use super::*;
     use crate::config::{Config, Tuning};
     use openpilot_kova_control::centering::State;
+    use std::collections::HashMap;
 
     struct Fake {
-        mode: i32,
-        model: Option<String>,
-        learned: Option<String>,
+        values: HashMap<&'static str, String>,
         saved: Option<String>,
     }
     impl Fake {
-        fn new(mode: i32) -> Self {
+        fn new(mode: &str) -> Self {
+            let mut values = HashMap::new();
+            values.insert(PARAM_KEY, mode.to_owned());
             Self {
-                mode,
-                model: None,
-                learned: None,
+                values,
                 saved: None,
             }
+        }
+        fn set(mut self, key: &'static str, value: &str) -> Self {
+            self.values.insert(key, value.to_owned());
+            self
         }
     }
     impl Parameters for Fake {
         fn integer(&mut self, _: &'static str) -> Result<i32, Error> {
-            Ok(self.mode)
+            Ok(0)
         }
         fn integer_or(&mut self, key: &'static str, default: i32) -> Result<i32, Error> {
-            if key == PARAM_KEY {
-                Ok(self.mode)
-            } else {
-                Ok(default)
-            }
+            Ok(self
+                .values
+                .get(key)
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(default))
         }
         fn float(&mut self, _: &'static str) -> Result<f64, Error> {
             Ok(0.)
         }
-        fn boolean(&mut self, _: &'static str) -> Result<bool, Error> {
-            Ok(false)
+        fn boolean(&mut self, key: &'static str) -> Result<bool, Error> {
+            Ok(self.values.get(key).map(String::as_str) == Some("1"))
         }
         fn string(&mut self, key: &'static str) -> Result<Option<String>, Error> {
-            Ok(match key {
-                "NNFFModelName" => self.model.clone(),
-                LEARNED_PARAM => self.learned.clone(),
-                _ => None,
-            })
+            Ok(self
+                .values
+                .get(key)
+                .cloned()
+                .filter(|value| !value.is_empty()))
         }
         fn put_integer(&mut self, _: &'static str, _: i32) -> Result<(), Error> {
             Ok(())
@@ -199,21 +305,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_control_mode_parameter_is_registered_and_defaults_to_rust() {
-        assert!(openpilot_params::metadata(PARAM_KEY).is_some());
-        assert!(openpilot_params::metadata(LEARNED_PARAM).is_some());
-        assert_eq!(openpilot_params::metadata(PARAM_KEY).unwrap().default, Some("1"));
-        let mut params = Fake::new(1);
-        assert_eq!(control_mode(&mut params), ControlMode::Rust);
-        assert!(Kova::new(&config(), &mut params).unwrap().is_none());
-        let mut params = Fake::new(2);
-        assert_eq!(control_mode(&mut params), ControlMode::Kova);
-        assert!(Kova::new(&config(), &mut params).unwrap().is_some());
-    }
-
-    #[test]
-    fn kova_mode_centres_the_lane_and_rust_mode_never_runs() {
+    fn fast_input() -> Inputs {
         let xs: Vec<f64> = (0..33)
             .map(|i| 192. * (i as f64 / 32.) * (i as f64 / 32.))
             .collect();
@@ -227,8 +319,47 @@ mod tests {
         input.model.path_y = xs.iter().map(|_| 0.).collect();
         input.model.left_prob = 0.9;
         input.model.right_prob = 0.9;
+        input
+    }
 
-        let mut params = Fake::new(2);
+    #[test]
+    fn the_control_mode_parameter_is_registered_and_defaults_to_rust() {
+        assert!(openpilot_params::metadata(PARAM_KEY).is_some());
+        assert!(openpilot_params::metadata(LEARNED_PARAM).is_some());
+        assert_eq!(
+            openpilot_params::metadata(PARAM_KEY).unwrap().default,
+            Some("1")
+        );
+        let mut params = Fake::new("1");
+        assert_eq!(control_mode(&mut params), ControlMode::Rust);
+        assert!(Kova::new(&config(), &mut params).unwrap().is_none());
+        let mut params = Fake::new("2");
+        assert_eq!(control_mode(&mut params), ControlMode::Kova);
+        assert!(Kova::new(&config(), &mut params).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_loose_or_corrupt_control_mode_reads_as_rust_like_the_web_shows_it() {
+        for text in ["2.0", "2junk", "02", "", "bogus"] {
+            let mut params = Fake::new(text);
+            assert_eq!(control_mode(&mut params), ControlMode::Rust, "{text}");
+            assert!(
+                Kova::new(&config(), &mut params).unwrap().is_none(),
+                "{text}"
+            );
+        }
+        // A missing key is the Rust default too.
+        let mut params = Fake {
+            values: HashMap::new(),
+            saved: None,
+        };
+        assert_eq!(control_mode(&mut params), ControlMode::Rust);
+    }
+
+    #[test]
+    fn kova_mode_centres_the_lane_and_rust_mode_never_runs() {
+        let input = fast_input();
+        let mut params = Fake::new("2");
         let mut kova = Kova::new(&config(), &mut params).unwrap().unwrap();
         let mut last = 0.;
         for _ in 0..300 {
@@ -238,12 +369,138 @@ mod tests {
         assert_eq!(kova.state_name(), "active");
         // steering off resets the centring
         assert_eq!(kova.update(&input, false, &mut params).unwrap(), 0.);
-        kova.reset();
+        kova.release(&mut params).unwrap();
         assert_eq!(kova.state_name(), "idle");
 
         // Rust mode: no Kova object at all.
-        let mut rust = Fake::new(1);
+        let mut rust = Fake::new("1");
         assert!(Kova::new(&config(), &mut rust).unwrap().is_none());
         assert_eq!(State::Off.name(), "off");
+    }
+
+    #[test]
+    fn the_two_switches_are_read_at_start_and_off_keeps_only_the_other_half() {
+        // Both default on: a missing key reads on.
+        let mut params = Fake::new("2");
+        let kova = Kova::new(&config(), &mut params).unwrap().unwrap();
+        assert!(kova.centering_on());
+        assert!(kova.low_on());
+        assert!(openpilot_params::metadata(CENTERING_SWITCH).is_some());
+        assert_eq!(
+            openpilot_params::metadata(CENTERING_SWITCH)
+                .unwrap()
+                .default,
+            Some("1")
+        );
+        assert_eq!(
+            openpilot_params::metadata(LOW_SPEED_SWITCH)
+                .unwrap()
+                .default,
+            Some("1")
+        );
+
+        // 차로 가운데 보정 off: above 30 km/h contributes nothing, the learner
+        // stays on.
+        let input = fast_input();
+        let mut params = Fake::new("2").set(CENTERING_SWITCH, "0");
+        let mut kova = Kova::new(&config(), &mut params).unwrap().unwrap();
+        assert!(!kova.centering_on());
+        assert!(kova.low_on());
+        let mut last = 0.;
+        for _ in 0..300 {
+            last = kova.update(&input, true, &mut params).unwrap();
+        }
+        assert_eq!(last, 0.);
+
+        // 저속 가운데 맞춤 off: only the above 30 km/h centring runs.
+        let mut params = Fake::new("2").set(LOW_SPEED_SWITCH, "0");
+        let mut kova = Kova::new(&config(), &mut params).unwrap().unwrap();
+        assert!(kova.centering_on());
+        assert!(!kova.low_on());
+        let mut last = 0.;
+        for _ in 0..300 {
+            last = kova.update(&input, true, &mut params).unwrap();
+        }
+        assert!(last > 0., "{last}");
+    }
+
+    #[test]
+    fn the_learned_key_is_the_driving_model_not_the_torque_model() {
+        // The torque model name is never the key.
+        let mut params = Fake::new("2").set("NNFFModelName", "k9-torque");
+        assert_eq!(model_key(&mut params).unwrap(), "default");
+
+        // drivingd's running internal model.
+        let mut params = Fake::new("2").set(
+            "InternalDrivingModelStatus",
+            r#"{"selected":"popv2","running":"popv2","error":null}"#,
+        );
+        assert_eq!(model_key(&mut params).unwrap(), "internal:popv2");
+
+        // Over JetLink the validated engine model wins (the same car can run a
+        // different Jetson model).
+        let mut params = Fake::new("2")
+            .set("JetlinkMode", "2")
+            .set(
+                "JetlinkValidation",
+                r#"{"model_sha256":"0123456789abcdef0123","identity":{}}"#,
+            )
+            .set("InternalDrivingModelStatus", r#"{"running":"cd210"}"#);
+        assert_eq!(model_key(&mut params).unwrap(), "jetlink:0123456789abcdef");
+        // Without a validation record the internal model is the best identity.
+        let mut params = Fake::new("2")
+            .set("JetlinkMode", "2")
+            .set("InternalDrivingModelStatus", r#"{"running":"cd210"}"#);
+        assert_eq!(model_key(&mut params).unwrap(), "internal:cd210");
+        // A broken status never fails the start.
+        let mut params = Fake::new("2").set("InternalDrivingModelStatus", "not json");
+        assert_eq!(model_key(&mut params).unwrap(), "default");
+    }
+
+    #[test]
+    fn a_learned_record_of_another_driving_model_is_not_restored() {
+        let record = r#"{"version":1,"carFingerprint":"KIA_K9","modelKey":"internal:cd210","s":[0.1,0.2,0.3],"n":[1,1,1]}"#;
+        let mut same = Fake::new("2")
+            .set("InternalDrivingModelStatus", r#"{"running":"cd210"}"#)
+            .set(LEARNED_PARAM, record);
+        let kova = Kova::new(&config(), &mut same).unwrap().unwrap();
+        assert_ne!(kova.lane.learner().s(), [0.; 3]);
+        let mut other = Fake::new("2")
+            .set("InternalDrivingModelStatus", r#"{"running":"popv2"}"#)
+            .set(LEARNED_PARAM, record);
+        let kova = Kova::new(&config(), &mut other).unwrap().unwrap();
+        assert_eq!(kova.lane.learner().s(), [0.; 3]);
+    }
+
+    #[test]
+    fn steering_release_saves_what_the_learner_has() {
+        // Slow straight lane, centre 0.2 m left of the car: the learner shifts.
+        let xs: Vec<f64> = (0..33)
+            .map(|i| 192. * (i as f64 / 32.) * (i as f64 / 32.))
+            .collect();
+        let mut input = Inputs::default();
+        input.car.speed = 20. / 3.6;
+        input.model.lane_x = xs.clone();
+        input.model.left_y = xs.iter().map(|_| -0.2 - 1.75).collect();
+        input.model.right_y = xs.iter().map(|_| -0.2 + 1.75).collect();
+        input.model.path_x = xs.clone();
+        input.model.path_y = xs.iter().map(|_| 0.).collect();
+        input.model.left_prob = 0.9;
+        input.model.right_prob = 0.9;
+
+        let mut params = Fake::new("2");
+        let mut kova = Kova::new(&config(), &mut params).unwrap().unwrap();
+        for _ in 0..(100 * 20) {
+            kova.update(&input, true, &mut params).unwrap();
+        }
+        // The release must save even though the 60 s save tick is not due.
+        params.saved = None;
+        kova.release(&mut params).unwrap();
+        let saved = params.saved.clone().expect("saved on release");
+        assert!(saved.contains("KIA_K9"), "{saved}");
+        assert!(saved.contains("\"s\""), "{saved}");
+        // And after the release the centring is idle, the values kept.
+        assert_eq!(kova.state_name(), "idle");
+        assert_ne!(kova.lane.learner().s(), [0.; 3]);
     }
 }

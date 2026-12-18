@@ -5,7 +5,14 @@
 //! `1` = the normal Rust controller (`ControlMode::Rust`, the default) and
 //! `2` = the Kova controller (`ControlMode::Kova`). Both controlsd and
 //! plannerd read it once when they start, so a choice made while parked takes
-//! effect from the next start.
+//! effect from the next start. Only the exact text `1` / `2` counts (after
+//! trimming): `2.0`, `2junk` or any other value is the Rust default, as the
+//! web page shows it (`ControlMode::from_text`).
+//!
+//! The five 당근웹 tools switches (`KovaLaneCentering`, `KovaLowSpeedCentering`,
+//! `KovaCurveSlowdown`, `KovaApproachSlowdown`, `KovaLaunchProfile`) are read
+//! at the same start and turn the matching Kova piece off independently; they
+//! matter only in Kova mode and leave the Rust controller untouched.
 //!
 //! The modules are a faithful line-by-line port of the KovaPilot sources named
 //! in each module header; they only compute numbers and never touch car
@@ -57,6 +64,17 @@ impl ControlMode {
     pub const fn is_kova(self) -> bool {
         matches!(self, Self::Kova)
     }
+
+    /// The stored Param text, read strictly: exactly `2` is Kova and
+    /// everything else (`1`, `2.0`, `2junk`, empty, a corrupt value) is the
+    /// Rust default, so a value the web page shows as Rust never runs Kova.
+    pub fn from_text(value: &str) -> Self {
+        if value.trim() == "2" {
+            Self::Kova
+        } else {
+            Self::Rust
+        }
+    }
 }
 
 #[cfg(test)]
@@ -75,5 +93,17 @@ mod tests {
         assert_eq!(ControlMode::Kova.as_param(), CONTROL_MODE_KOVA);
         assert!(!ControlMode::Rust.is_kova());
         assert!(ControlMode::Kova.is_kova());
+    }
+
+    #[test]
+    fn only_the_exact_text_two_selects_kova() {
+        assert_eq!(ControlMode::from_text("2"), ControlMode::Kova);
+        assert_eq!(ControlMode::from_text(" 2\n"), ControlMode::Kova);
+        assert_eq!(ControlMode::from_text("1"), ControlMode::Rust);
+        // The web page shows these as Rust (its values are exactly 1 / 2),
+        // so the daemons must not read them as Kova.
+        for value in ["2.0", "2junk", "02", "", "bogus", "-2"] {
+            assert_eq!(ControlMode::from_text(value), ControlMode::Rust, "{value}");
+        }
     }
 }

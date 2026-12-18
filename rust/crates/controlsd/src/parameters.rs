@@ -17,6 +17,21 @@ pub trait Parameters {
     fn put_string(&mut self, _key: &'static str, _value: &str) -> Result<(), Error> {
         Ok(())
     }
+    /// A stored on/off setting: `default` when the key was never written, off
+    /// for a stored `0`, on for anything else (the 당근웹 switches are written
+    /// as `1` / `0`).
+    fn boolean_or(&mut self, key: &'static str, default: bool) -> Result<bool, Error> {
+        Ok(match self.string(key)? {
+            None => default,
+            Some(value) => value.trim() != "0",
+        })
+    }
+    /// The off-loop writer for the learned lane centring, when this is a real
+    /// Params handle: a put fsyncs and must not run inside a control frame.
+    /// Test doubles keep None and store through `put_string`.
+    fn learned_writer(&mut self) -> Option<crate::kova::LearnedWriter> {
+        None
+    }
 }
 pub fn raw(params: &Params, key: &str) -> Result<Vec<u8>, Error> {
     match params.get(key) {
@@ -71,5 +86,8 @@ impl Parameters for Params {
             Ok(()) | Err(openpilot_params::Error::Io(_)) => Ok(()),
             Err(error) => Err(error.into()),
         }
+    }
+    fn learned_writer(&mut self) -> Option<crate::kova::LearnedWriter> {
+        crate::kova::LearnedWriter::spawn(self.clone()).ok()
     }
 }

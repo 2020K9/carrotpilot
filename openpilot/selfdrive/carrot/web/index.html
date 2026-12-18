@@ -354,6 +354,73 @@
                   <option id="controlModeOptionKova" value="2">코바</option>
                 </select>
               </label>
+              <div id="kovaControlDetails" class="kova-details" hidden>
+                <div id="kovaDetailsDesc" class="kova-details__note">코바 세부 스위치예요. 다음 시동부터 적용돼요.</div>
+                <label class="web-settings-row web-settings-row--toggle kova-switch-row" for="kovaLaneCenteringSwitch">
+                  <span class="web-settings-row__copy">
+                    <span class="web-settings-row__title-line">
+                      <span id="kovaLaneCenteringLabel" class="web-settings-row__title">차로 가운데 보정</span>
+                    </span>
+                    <span id="kovaLaneCenteringDesc" class="web-settings-row__desc">30km/h 이상 차로 가운데 맞춤</span>
+                  </span>
+                  <span class="c-switch c-switch--sm">
+                    <input class="c-switch__input" type="checkbox" id="kovaLaneCenteringSwitch" data-kova-switch="KovaLaneCentering" disabled />
+                    <span class="c-switch__track" aria-hidden="true"></span>
+                  </span>
+                </label>
+                <label class="web-settings-row web-settings-row--toggle kova-switch-row" for="kovaLowSpeedCenteringSwitch">
+                  <span class="web-settings-row__copy">
+                    <span class="web-settings-row__title-line">
+                      <span id="kovaLowSpeedCenteringLabel" class="web-settings-row__title">저속 가운데 맞춤</span>
+                    </span>
+                    <span id="kovaLowSpeedCenteringDesc" class="web-settings-row__desc">30km/h 미만 저속 자동 학습</span>
+                  </span>
+                  <span class="c-switch c-switch--sm">
+                    <input class="c-switch__input" type="checkbox" id="kovaLowSpeedCenteringSwitch" data-kova-switch="KovaLowSpeedCentering" disabled />
+                    <span class="c-switch__track" aria-hidden="true"></span>
+                  </span>
+                </label>
+                <label class="web-settings-row web-settings-row--toggle kova-switch-row" for="kovaCurveSlowdownSwitch">
+                  <span class="web-settings-row__copy">
+                    <span class="web-settings-row__title-line">
+                      <span id="kovaCurveSlowdownLabel" class="web-settings-row__title">코바 커브 감속</span>
+                    </span>
+                    <span id="kovaCurveSlowdownDesc" class="web-settings-row__desc">굽은 길 앞에서 미리 감속해요</span>
+                  </span>
+                  <span class="c-switch c-switch--sm">
+                    <input class="c-switch__input" type="checkbox" id="kovaCurveSlowdownSwitch" data-kova-switch="KovaCurveSlowdown" disabled />
+                    <span class="c-switch__track" aria-hidden="true"></span>
+                  </span>
+                </label>
+                <label class="web-settings-row web-settings-row--toggle kova-switch-row" for="kovaApproachSlowdownSwitch">
+                  <span class="web-settings-row__copy">
+                    <span class="web-settings-row__title-line">
+                      <span id="kovaApproachSlowdownLabel" class="web-settings-row__title">코바 조기 접근 감속</span>
+                    </span>
+                    <span id="kovaApproachSlowdownDesc" class="web-settings-row__desc">먼 앞차를 미리 감속해요</span>
+                  </span>
+                  <span class="c-switch c-switch--sm">
+                    <input class="c-switch__input" type="checkbox" id="kovaApproachSlowdownSwitch" data-kova-switch="KovaApproachSlowdown" disabled />
+                    <span class="c-switch__track" aria-hidden="true"></span>
+                  </span>
+                </label>
+                <label class="web-settings-row web-settings-row--toggle kova-switch-row" for="kovaLaunchProfileSwitch">
+                  <span class="web-settings-row__copy">
+                    <span class="web-settings-row__title-line">
+                      <span id="kovaLaunchProfileLabel" class="web-settings-row__title">코바 정차 출발 · 회전 프로필</span>
+                    </span>
+                    <span id="kovaLaunchProfileDesc" class="web-settings-row__desc">성향별 출발·가속 한도 포함</span>
+                  </span>
+                  <span class="c-switch c-switch--sm">
+                    <input class="c-switch__input" type="checkbox" id="kovaLaunchProfileSwitch" data-kova-switch="KovaLaunchProfile" disabled />
+                    <span class="c-switch__track" aria-hidden="true"></span>
+                  </span>
+                </label>
+                <div class="kova-details__actions">
+                  <button id="kovaLearnedResetButton" class="btn btn-secondary" type="button" disabled>저속 학습 초기화</button>
+                  <span id="kovaLearnedResetDesc" class="web-settings-row__desc">저속 학습값을 지워요. 다음 시동부터 처음부터 다시 배워요.</span>
+                </div>
+              </div>
             </div>
           </div>
         </div>

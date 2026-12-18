@@ -283,6 +283,12 @@ mod signal_refresh_tests {
         fn float(&mut self, _: &'static str) -> Result<f64, Error> {
             Ok(0.)
         }
+        fn text(&mut self, _: &'static str) -> Result<Option<String>, Error> {
+            Ok(None)
+        }
+        fn boolean_or(&mut self, _: &'static str, default: bool) -> Result<bool, Error> {
+            Ok(default)
+        }
     }
     #[test]
     fn lead_mutes_only_signal_notices_without_consuming_cooldown() {
@@ -398,6 +404,12 @@ mod stop_release_tests {
         }
         fn float(&mut self, _: &'static str) -> Result<f64, Error> {
             Ok(0.)
+        }
+        fn text(&mut self, _: &'static str) -> Result<Option<String>, Error> {
+            Ok(None)
+        }
+        fn boolean_or(&mut self, _: &'static str, default: bool) -> Result<bool, Error> {
+            Ok(default)
         }
     }
     fn observation<'a>(car: &'a CarState, model: &'a Model, radar: &'a Radar) -> Input<'a> {
