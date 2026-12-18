@@ -275,7 +275,7 @@
         "--bin",
         "openpilot-encoderd",
         "--features",
-        "openpilot-encoderd/native"
+        "openpilot-encoderd/visionipc-ion"
       ]
     },
     {
