@@ -202,7 +202,9 @@ out=$(run "$work/net" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0
       --network-wait 10 --network-interval 0.2 --log "$work/net.log" 2>/dev/null)
 dt=$(($(now_ms) - t0))
 check 'network up installs' 0 "${out##*exit=}"
-if [[ $dt -lt 1000 ]]; then pass=$((pass+1)); else
+# The no-wait condition is checked in the log below; this bound only catches
+# an actual 10 s wait. Keep it loose so slow ARM64 runners do not flake.
+if [[ $dt -lt 3000 ]]; then pass=$((pass+1)); else
   fail=$((fail+1)); echo "FAIL network up: waited ${dt} ms with the network already up"; fi
 check 'network up does not wait' 0 "$(grep -c 'waiting' "$work/net.log" 2>/dev/null)"
 
