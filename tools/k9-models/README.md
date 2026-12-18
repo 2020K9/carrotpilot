@@ -63,3 +63,12 @@ generated signed JSON over the null file. Never edit a signed manifest.
 Other selections continue to use the original K9 release. After a parked
 restart verify that the runtime reports the full Springbok hash as loaded
 and the engine is ready. A cached plan alone does not establish this.
+
+The `K9 JetLink host release` workflow (`.github/workflows/k9-jetlink-release.yml`,
+`springbok` job) runs this step for every host pin: it checks out the `rust`
+branch, downloads the host bundle named in `host_release.json` and the
+Springbok ONNX, runs the command above with the `K9_JETLINK_SIGNING_KEY`
+secret, creates the release, and commits the signed
+`springbok_host_release.json` back to `rust`. The `source_commit` of that
+manifest is the `rust` commit the job ran on, which also keeps it distinct
+from the host pin's source commit as the boot gate requires.
