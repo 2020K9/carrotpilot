@@ -10,18 +10,24 @@
 #
 #   bash rust/tools/device_prebuild.sh --head SHA [--root .] [--bin rust/bin]
 #        [--store DIR] [--os VERSION] [--base URL] [--log FILE]
+#        [--network-wait SECONDS] [--network-interval SECONDS]
 #
 # A set belongs to one commit, so a commit that has none is looked up among the
 # last few ancestors whose difference to it is only docs and device scripts:
 # those cannot change a binary. --bundle/--manifest read a local pair instead
 # of GitHub, so the same checks can be tested without a network.
 #
+# Right after boot wifi and DNS attach a moment behind this script, so the
+# lookup is retried every --network-interval seconds (default 1) for up to
+# --network-wait seconds (default 20) until GitHub answers at all. A network
+# that is already up answers the first request, so nothing is waited for.
+#
 # exit 0 installed, 3 not applicable, 4 manifest refused, 5 not published,
 # 6 download or digest failed, 7 ABI or dependency check failed.
 set -uo pipefail
 
 head= root=. bin=rust/bin store= os= base=https://github.com/2020K9/carrotpilot/releases/download
-log= bundle= manifest_file=
+log= bundle= manifest_file= network_wait=20 network_interval=1
 while [[ $# -gt 0 ]]; do
   case $1 in
     --head) head=$2; shift 2 ;;
@@ -33,11 +39,16 @@ while [[ $# -gt 0 ]]; do
     --log) log=$2; shift 2 ;;
     --bundle) bundle=$2; shift 2 ;;
     --manifest) manifest_file=$2; shift 2 ;;
+    --network-wait) network_wait=$2; shift 2 ;;
+    --network-interval) network_interval=$2; shift 2 ;;
     *) echo "unsupported option: $1" >&2; exit 2 ;;
   esac
 done
 [[ -n $head && -n $store ]] || { echo 'usage: device_prebuild.sh --head SHA --store DIR' >&2; exit 2; }
 [[ ${#head} == 40 && $head != *[!0-9a-f]* ]] || { echo 'invalid commit' >&2; exit 2; }
+[[ $network_wait =~ ^[0-9]+$ ]] || { echo 'invalid network wait' >&2; exit 2; }
+[[ $network_interval =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo 'invalid network interval' >&2; exit 2; }
+[[ $network_interval =~ ^0*(\.0+)?$ ]] && network_interval=1
 cd "$root" || { echo 'no checkout' >&2; exit 2; }
 mkdir -p "$store" || exit 3
 [[ -n $log ]] || log=/dev/null
@@ -109,15 +120,30 @@ try_commit() {
   if [[ -n $manifest_file && $commit == "$head" ]]; then
     cp -- "$manifest_file" "$manifest" || return 2
   else
-    # 404 is the normal answer for a commit that has no prebuild yet.
-    local code
-    code=$(curl -sS -fL --connect-timeout 5 --max-time 30 --speed-limit 200 --speed-time 20 \
-                -o "$manifest" -w '%{http_code}' "$base/$tag/$tag.json" 2>> "$log") ||
-      code=${code:-000}
+    # Boot starts this script before wifi and DNS have attached: curl then
+    # fails at once with "Could not resolve host" (http_code 000). That is not
+    # "no set published", so keep asking for up to $network_wait seconds,
+    # $network_interval apart, until GitHub answers. A network that is already
+    # up answers the first request and nothing is waited. 404 is the normal
+    # answer for a commit that has no prebuild yet.
+    local code wait_start=$SECONDS deadline waited wait_noted=
+    deadline=$((wait_start + network_wait))
+    while :; do
+      code=$(curl -sS -fL --connect-timeout 5 --max-time 30 --speed-limit 200 --speed-time 20 \
+                  -o "$manifest" -w '%{http_code}' "$base/$tag/$tag.json" 2>> "$log") ||
+        code=${code:-000}
+      [[ $code == 000 && $SECONDS -lt $deadline ]] || break
+      if [[ -z $wait_noted ]]; then
+        note "network is not up yet; waiting up to ${network_wait}s for the prebuild lookup"
+        wait_noted=1
+      fi
+      sleep "$network_interval"
+    done
+    waited=$((SECONDS - wait_start))
     case $code in
       200) ;;
       404) note "no set published for $short"; mark 5; return 1 ;;
-      000) note 'GitHub is unreachable'; mark 5; return 2 ;;
+      000) note "GitHub is unreachable after ${waited}s wait"; mark 5; return 2 ;;
       *) note "GitHub answered $code for $short"; mark 5; return 1 ;;
     esac
   fi

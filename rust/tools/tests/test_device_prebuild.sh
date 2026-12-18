@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Local checks for rust/tools/device_prebuild.sh: a fake checkout, a fake
-# manifest and a fake bundle, without a network or a comma. The real names,
-# count and order come from rust/ci/runtime/build-args.json.
+# manifest and a fake bundle, and a loopback release host on 127.0.0.1, without
+# a real network or a comma. The real names, count and order come from
+# rust/ci/runtime/build-args.json.
 #
 #   bash rust/tools/tests/test_device_prebuild.sh
 set -uo pipefail
@@ -75,8 +76,59 @@ run() { # repo args...
   echo "exit=$?"
 }
 
+now_ms() { python3 -c 'import time; print(int(time.monotonic() * 1000))'; }
+
+free_port() {
+  python3 - <<'PY'
+import socket
+s = socket.socket()
+s.bind(('127.0.0.1', 0))
+print(s.getsockname()[1])
+s.close()
+PY
+}
+
+server_pids=()
+kill_servers() {
+  local pid
+  for pid in "${server_pids[@]}"; do kill "$pid" 2>/dev/null; done
+  wait 2>/dev/null
+}
+
+# A local release host. With a delay it is a wifi link that attaches after the
+# script has already started asking, as right after boot.
+serve() { # root port delay_seconds
+  python3 - "$1" "$2" "$3" <<'PY' &
+import functools, http.server, sys, time
+root, port, delay = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+time.sleep(delay)
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+  def log_message(self, *args):
+    pass
+
+
+http.server.ThreadingHTTPServer.allow_reuse_address = True
+handler = functools.partial(Quiet, directory=root)
+with http.server.ThreadingHTTPServer(('127.0.0.1', port), handler) as srv:
+  srv.serve_forever()
+PY
+  server_pids+=("$!")
+}
+
+publish() { # repo servedir
+  local repo=$1 servedir=$2 head short
+  head=$(git -C "$repo" rev-parse HEAD)
+  short=${head:0:12}
+  make_bundle "$repo" "$work/$short-bundle.tar.gz" "$work/$short.json" 19.8-carrot-bt1 || return 1
+  mkdir -p "$servedir/rust-prebuilt-$short" &&
+    cp "$work/$short.json" "$servedir/rust-prebuilt-$short/rust-prebuilt-$short.json" &&
+    cp "$work/$short-bundle.tar.gz" "$servedir/rust-prebuilt-$short/"
+}
+
 work=$(mktemp -d) || exit 1
-trap 'rm -rf "$work"' EXIT
+trap 'kill_servers; rm -rf "$work"' EXIT
 
 # 1. A matching bundle installs and replaces the old binaries.
 make_repo "$work/ok"
@@ -125,9 +177,9 @@ check 'wrong digest' 4 "${out##*exit=}"
 [[ $("$work/ok/rust/bin/${names[0]}") == *-old* ]] && pass=$((pass+1)) || {
   fail=$((fail+1)); echo 'FAIL wrong digest: a binary was replaced anyway'; }
 
-# 6. A missing release (unreachable base) falls back.
+# 6. A missing release (unreachable base) falls back at once when no wait is asked.
 out=$(run "$work/ok" --head "$(git -C "$work/ok" rev-parse HEAD)" --os 19.8-carrot-bt1 \
-      --base "https://127.0.0.1:9/nowhere" 2>/dev/null)
+      --base "https://127.0.0.1:9/nowhere" --network-wait 0 2>/dev/null)
 check 'offline' 5 "${out##*exit=}"
 
 # 7. A dirty rust tree is left alone.
@@ -137,6 +189,49 @@ printf 'edit\n' >> "$work/ok/rust/local.txt"
 out=$(run "$work/ok" --head "$(git -C "$work/ok" rev-parse HEAD)" --os 19.8-carrot-bt1 \
       --bundle "$work/ok-bundle.tar.gz" --manifest "$work/ok.json")
 check 'dirty tree' 3 "${out##*exit=}"
+
+# 8. A network that is already up answers the first request: nothing is waited.
+make_repo "$work/net"
+publish "$work/net" "$work/srv"
+port=$(free_port)
+serve "$work/srv" "$port" 0
+sleep 1
+head=$(git -C "$work/net" rev-parse HEAD)
+t0=$(now_ms)
+out=$(run "$work/net" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
+      --network-wait 10 --network-interval 0.2 --log "$work/net.log" 2>/dev/null)
+dt=$(($(now_ms) - t0))
+check 'network up installs' 0 "${out##*exit=}"
+if [[ $dt -lt 1000 ]]; then pass=$((pass+1)); else
+  fail=$((fail+1)); echo "FAIL network up: waited ${dt} ms with the network already up"; fi
+check 'network up does not wait' 0 "$(grep -c 'waiting' "$work/net.log" 2>/dev/null)"
+
+# 9. A network that attaches a moment after the start is waited for and then used.
+make_repo "$work/late"
+publish "$work/late" "$work/srv-late"
+port=$(free_port)
+serve "$work/srv-late" "$port" 0.8
+head=$(git -C "$work/late" rev-parse HEAD)
+t0=$(now_ms)
+out=$(run "$work/late" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
+      --network-wait 12 --network-interval 0.2 --log "$work/late.log" 2>/dev/null)
+dt=$(($(now_ms) - t0))
+check 'late network installs' 0 "${out##*exit=}"
+check 'late network waits for it' 1 "$(grep -c 'waiting up to 12s' "$work/late.log" 2>/dev/null)"
+[[ -x $work/late/rust/bin/${names[0]} ]] && grep -q -- '-v2' "$work/late/rust/bin/${names[0]}" &&
+  pass=$((pass+1)) || { fail=$((fail+1)); echo 'FAIL late network: bundle was not installed'; }
+
+# 10. DNS/network that never comes up ends the wait and falls back.
+t0=$(now_ms)
+out=$(run "$work/net" --head "$(git -C "$work/net" rev-parse HEAD)" --os 19.8-carrot-bt1 \
+      --base "http://127.0.0.1:9/nowhere" --network-wait 2 --network-interval 0.25 \
+      --log "$work/down.log" 2>/dev/null)
+dt=$(($(now_ms) - t0))
+check 'network timeout falls back' 5 "${out##*exit=}"
+if [[ $dt -ge 1500 && $dt -lt 5000 ]]; then pass=$((pass+1)); else
+  fail=$((fail+1)); echo "FAIL network timeout: gave up after ${dt} ms with a 2 s wait"; fi
+check 'network timeout waits first' 1 "$(grep -c 'waiting up to 2s' "$work/down.log" 2>/dev/null)"
+check 'network timeout logged' 1 "$(grep -c 'unreachable after' "$work/down.log" 2>/dev/null)"
 
 echo "passed $pass, failed $fail"
 [[ $fail == 0 ]]

@@ -18,7 +18,8 @@ one archive and is done in about half a minute.
 - `rust/tools/device_prebuild.sh` — the device side, called by
   `rust/tools/device_build.sh` right before the local compile.
 - `rust/tools/tests/test_device_prebuild.sh` — the device side against a fake
-  checkout, manifest and bundle, with no network (10 checks).
+  checkout, manifest and bundle, with no network except a local release host
+  (20 checks).
 
 ## What the device checks before it trusts a download
 
@@ -40,6 +41,14 @@ non-zero code and the normal cargo build runs exactly as before.
 A download that stays below 1 MB/s for 20 s is abandoned: on such a link
 compiling locally is faster. Offline, a missing release or a hash mismatch cost
 a few seconds.
+
+Right after boot wifi and DNS attach a moment behind the build script, and
+`curl` fails at once with `Could not resolve host` (http code `000`). That is
+not "no release published", so the manifest lookup is retried every 1 s for up
+to 20 s (`--network-wait` / `--network-interval`) until GitHub answers. A
+network that is already up answers the first request and nothing is waited;
+after 20 s without an answer the script exits 5 and the local cargo build runs
+as before.
 
 ## Measured (2026-12-18, `rust` 00b9bac5, release `rust-prebuilt-00b9bac5d4da`)
 
