@@ -78,9 +78,9 @@ done
 work=$(mktemp -d "$store/prebuild.XXXXXXXX") || exit 3
 trap 'rm -rf -- "$work"' EXIT
 
-# This commit first, then the last few ancestors whose difference to it is only
-# documentation or device scripts: those cannot change a binary, so their set
-# is this checkout's set.
+# This commit first, then the last few ancestors whose difference to it does
+# not touch any Rust binary build inputs: those cannot change a binary, so
+# their set is this checkout's set.
 candidates=("$head")
 if [[ -z $manifest_file ]]; then
   while IFS= read -r older; do
@@ -89,12 +89,13 @@ if [[ -z $manifest_file ]]; then
     while IFS= read -r path; do
       [[ -n $path ]] || continue
       case $path in
-        docs/* | rust/tools/* | *.md) ;;
-        *) close=; break ;;
+        rust/crates/* | rust/Cargo.toml | rust/Cargo.lock | rust/build.rs | rust/ci/* | device-inputs/*)
+          close=; break ;;
+        *) ;;
       esac
     done < <(git diff --name-only "$older" "$head" 2>/dev/null)
     [[ -n $close ]] && candidates+=("$older")
-  done < <(git rev-list --max-count=6 "$head" 2>/dev/null | tail -n +2)
+  done < <(git rev-list --max-count=30 "$head" 2>/dev/null | tail -n +2)
 fi
 
 version_ge() { [[ $(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1) == "$2" ]]; }
