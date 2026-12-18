@@ -45,6 +45,9 @@ if [[ -n $hidden ]]; then
 fi
 
 store=${OPENPILOT_BUILD_STORE:-/data/openpilot-build}
+if [[ $os_version == 20.8-carrot-k9 ]]; then
+  store="$store/k9-20.8"
+fi
 mkdir -p "$store" || exit 1
 log=$store/build.log
 : > "$log"
@@ -134,6 +137,10 @@ install_update_helper() {
 }
 # Invalidate before any in-place writes. A reboot during installation must
 # never accept a mixed runtime, even if the checkout is rolled back.
+if [[ $os_version != host && $os_version != 19.8-carrot-bt1 && $os_version != 20.8-carrot-k9 ]]; then
+  start_ui
+  fail "Unsupported AGNOS $os_version. No OS update attempted."
+fi
 rm -f "$stamp" || fail 'Could not invalidate build stamp'
 install_update_helper
 start_ui
@@ -213,7 +220,7 @@ cp -R device-inputs/usbgpu-models/. rust/bin/usbgpu-assets/models/ \
   || fail 'Could not install eGPU model descriptors'
 # Selectable internal models ship as their own bundles so adding one does not
 # change the large runtime bundle. Optional: CD210 runs if one is missing.
-for internal in cheddar popv2; do
+for internal in cheddar popv2 scarab; do
   grep -q " $internal\.tar\.zst\." device-inputs/MANIFEST || continue
   internal_id=$(bundle_id "$internal")
   internal_stamp=rust/bin/.$internal

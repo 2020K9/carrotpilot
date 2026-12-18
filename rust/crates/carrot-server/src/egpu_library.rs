@@ -72,10 +72,11 @@ fn write_pick(library: &Library, key: &str, at: f64) -> Result<(), String> {
 /// drivingd reads it when it starts, so a change applies from the next drive.
 /// Keep in the order of drivingd's `internal_model::MODELS`.
 const INTERNAL_KEY: &str = "InternalDrivingModel";
-const INTERNAL_MODELS: [(&str, &str, &str); 3] = [
+const INTERNAL_MODELS: [(&str, &str, &str); 4] = [
     ("cd210", "CD210", "driving-models"),
     ("cheddar", "Cheddar", "driving-models-cheddar"),
     ("popv2", "POPv2", "driving-models-popv2"),
+    ("scarab", "Scarab", "driving-models-scarab"),
 ];
 
 fn internal_status(repository: &Path) -> serde_json::Value {
@@ -115,11 +116,14 @@ fn internal_status(repository: &Path) -> serde_json::Value {
     })
 }
 
-fn select_internal(key: &str) -> Result<(), String> {
+fn select_internal(repository: &Path, key: &str) -> Result<(), String> {
     let index = INTERNAL_MODELS
         .iter()
         .position(|(id, _, _)| *id == key)
         .ok_or("unknown internal model")?;
+    if key == "scarab" && !repository.join("rust/bin/driving-models-scarab/current.json").is_file() {
+        return Err("Scarab native bundle unavailable".to_owned());
+    }
     openpilot_params::Params::for_runtime()
         .and_then(|params| params.put(INTERNAL_KEY, index.to_string().as_bytes()))
         .map_err(|error| error.to_string())
@@ -182,7 +186,7 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
             return Ok(serde_json::json!({"ok": true, "library": status(&repository)}));
         }
         if body["action"] == "internal" {
-            select_internal(key)?;
+            select_internal(&repository, key)?;
             let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
             status["internal_model"] = internal_status(&repository);
             status["orin_model"] =

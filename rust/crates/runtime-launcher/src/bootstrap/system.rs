@@ -1,12 +1,6 @@
-use super::{pause, wait, Paths};
-use crate::{watchdog::Server, Error};
-use std::{
-    env, fs,
-    os::unix::fs::PermissionsExt,
-    process::Command,
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+use super::Paths;
+use crate::Error;
+use std::{env, fs, os::unix::fs::PermissionsExt, process::Command, sync::atomic::AtomicBool};
 
 fn available(name: &str) -> bool {
     env::split_paths(&env::var_os("PATH").unwrap_or_default()).any(|path| {
@@ -57,9 +51,17 @@ pub(super) fn enable_recovery_ssh(paths: &Paths) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
+pub(super) fn agnos(paths: &Paths, _stopped: &AtomicBool) -> Result<(), Error> {
     if !paths.system.join("AGNOS").is_file() {
         return Ok(());
+    }
+    // Never mark an unexpected slot successful or invoke the legacy manifest.
+    let version = fs::read_to_string(paths.system.join("VERSION"))?;
+    if !matches!(version.trim(), "20.8-carrot-k9" | "19.8-carrot-bt1") {
+        return Err(Error::Configuration(format!(
+            "Unsupported AGNOS {}. No OS update attempted.",
+            version.trim()
+        )));
     }
     if let Ok(entries) = fs::read_dir(paths.data.join("etc/NetworkManager/system-connections")) {
         for entry in entries.flatten() {
@@ -85,69 +87,5 @@ pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
         .args(["chmod", "660"])
         .args(&devices)
         .status();
-    let confirmation = env::var_os("AGNOS_UPDATE_CONFIRMATION_FILE")
-        .map_or_else(|| paths.data.join("agnos-update-confirmed"), Into::into);
-    if fs::read_to_string(paths.system.join("VERSION"))
-        .unwrap_or_default()
-        .trim_end_matches('\n')
-        == "19.8-carrot-bt1"
-    {
-        let _ = fs::remove_file(confirmation);
-        return Ok(());
-    }
-    let model =
-        fs::read(paths.system.join("sys/firmware/devicetree/base/model")).unwrap_or_default();
-    let model = String::from_utf8_lossy(&model)
-        .replace(['\0', '\r', '\n'], "")
-        .to_lowercase();
-    let model = model.strip_prefix("comma ").unwrap_or(&model);
-    let filename = if matches!(model, "c3" | "tici") {
-        "agnos-tici.json"
-    } else {
-        "agnos.json"
-    };
-    let manifest = paths
-        .repository
-        .join("openpilot/system/hardware/tici")
-        .join(filename);
-    let updater = paths.binary("openpilot-agnos");
-    let verify = Command::new(&updater)
-        .arg("--verify")
-        .arg(&manifest)
-        .spawn()?;
-    if Server(verify).finish(stopped)?.success() {
-        if stopped.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        if Command::new("sudo").arg("reboot").status()?.success() {
-            wait(stopped);
-            return Ok(());
-        }
-        return Err(Error::Configuration(
-            "verified AGNOS update is ready, but reboot failed".into(),
-        ));
-    }
-    let log = paths.data.join("agnos-updater-ui.log");
-    fs::write(&log, "")?;
-    for attempt in 1..=3 {
-        if stopped.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        println!(
-            "Starting AGNOS updater UI ({attempt}/3); log {}",
-            log.display()
-        );
-        let output = fs::OpenOptions::new().append(true).open(&log)?;
-        let child = Command::new(paths.binary("openpilot-agnos-updater"))
-            .arg(&updater)
-            .arg(&manifest)
-            .current_dir(&paths.repository)
-            .stdout(output.try_clone()?)
-            .stderr(output)
-            .spawn()?;
-        let status = Server(child).finish(stopped)?;
-        println!("AGNOS updater UI exited: {status}");
-        pause(Duration::from_secs(2), stopped);
-    }
-    Err(Error::Configuration("AGNOS automatic updater stopped three times; inspect agnos-updater-ui.log and use recovery port 6999".into()))
+    Ok(())
 }

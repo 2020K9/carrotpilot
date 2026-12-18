@@ -137,20 +137,33 @@ pub(super) fn acquire(paths: &Paths, stopped: &AtomicBool) -> Result<Option<File
     let started = Instant::now();
     let mut spinner = super::model::Spinner::new(paths);
     let mut shown = 0;
-    let deadline = started + Duration::from_secs(300);
+    let mut recovery_started = false;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(Some(file)),
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Error(error)) => return Err(error.into()),
         }
-        if stopped.load(Ordering::Relaxed) || Instant::now() >= deadline {
+        if stopped.load(Ordering::Relaxed) {
             return Ok(None);
         }
         let seconds = started.elapsed().as_secs();
         if seconds > shown {
             shown = seconds;
-            spinner.update(&format!("Waiting for repo lock: {seconds}/300s"));
+            if seconds == 1 || seconds % 30 == 0 {
+                super::log_lock(paths, &file, "repository", seconds);
+            }
+            if seconds >= 300 && !recovery_started {
+                super::boot_log(paths, "repository timeout; retrying with recovery on 6999");
+                super::recovery(paths);
+                recovery_started = true;
+            }
+            let label = if recovery_started {
+                "Retrying repo lock (6999)"
+            } else {
+                "Waiting for repo lock"
+            };
+            spinner.update(&format!("{label}: {seconds}s"));
         }
         pause(Duration::from_millis(50), stopped);
     }

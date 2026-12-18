@@ -1,0 +1,91 @@
+name: K9 openpilot v1.0 models
+on:
+  push:
+    branches: ['rust']
+    paths: ['.github/workflows/k9-models-v1.yml', 'tools/k9-models/**', 'rust/crates/jetlink/data/springbok_v1.json', 'tools/k9-models/retarget_springbok.py']
+permissions:
+  contents: read
+jobs:
+  models:
+    if: github.repository == '2020K9/carrotpilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            third_party/jetlink
+            rust/crates/jetlink
+            tools/k9-models
+            openpilot/selfdrive/carrot/web
+      - name: Verify picker and build Jetson ONNX
+        run: |
+          node --input-type=module --check < openpilot/selfdrive/carrot/web/js/generated/tools.js
+          node --input-type=module --check < openpilot/selfdrive/carrot/web/src/features/tools/model_library.js
+          python3 -m pip install -q onnx onnxruntime numpy
+          curl -fsSL --retry 3 -o /tmp/source.onnx 'https://media.githubusercontent.com/media/commaai/openpilot/8773a6b3f7a92479638e2e97829a10d067f61e27/openpilot/selfdrive/modeld/models/driving_supercombo.onnx'
+          python3 tools/k9-models/prepare_jetson.py /tmp/source.onnx dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scarab-v1-jetson-onnx
+          path: dist/
+          if-no-files-found: error
+  rust:
+    needs: models
+    if: github.repository == '2020K9/carrotpilot'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: scarab-v1-jetson-onnx
+          path: ${{ runner.temp }}/scarab
+      - name: ARM64 JetLink tests
+        run: |
+          set -eo pipefail
+          export CARGO_PROFILE_DEV_DEBUG=0
+          export K9_SCARAB_OUTPUT="$RUNNER_TEMP/scarab/outputs.f32"
+          root=$PWD
+          store=$RUNNER_TEMP/k9
+          sdk=$store/sdk
+          mkdir -p "$sdk"
+          cat device-inputs/sdk.tar.zst.* | zstd -dc | tar -xf - -C "$sdk"
+          cat device-inputs/assets.tar.zst.* | zstd -dc | tar -xf -
+          os_version=host
+          export LD_LIBRARY_PATH="$root/rust/bin/lib"
+          source rust/tools/device_toolchain.sh
+          cargo --config 'source.crates-io.replace-with="device-vendor"' \
+            --config "source.device-vendor.directory=\"$sdk/vendor\"" \
+            test --offline --manifest-path rust/Cargo.toml --locked -p openpilot-jetlink --lib -- jetson_pick scarab_v2 orin_v2_ready
+  springbok:
+    if: github.repository == '2020K9/carrotpilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            rust/crates/jetlink
+            tools/k9-models
+      - name: Verify pinned Springbok artifact and tinygrad graph
+        run: |
+          python3 -m pip install -q numpy nvidia-cuda-nvrtc-cu12 nvidia-cuda-runtime-cu12 'tinygrad @ git+https://github.com/tinygrad/tinygrad.git@9ae5c0bd3d41b172e156ad3298b7be17d9321afe'
+          base='https://media.githubusercontent.com/media/commaai/openpilot/8773a6b3f7a92479638e2e97829a10d067f61e27/openpilot/selfdrive/modeld/models'
+          mkdir -p /tmp/springbok
+          curl -fsSL --retry 3 -o /tmp/springbok/big_driving_tinygrad.pkl "$base/big_driving_tinygrad.pkl"
+          curl -fsSL --retry 3 -o /tmp/springbok/big_driving_warp_1344x760_tinygrad.pkl "$base/big_driving_warp_1344x760_tinygrad.pkl"
+          curl -fsSL --retry 3 -o /tmp/springbok/big_driving_warp_1928x1208_tinygrad.pkl "$base/big_driving_warp_1928x1208_tinygrad.pkl"
+          python3 tools/k9-models/verify_springbok.py /tmp/springbok/big_driving_tinygrad.pkl dist-springbok
+          export NVRTC_PATH="$(python3 -c 'import nvidia.cuda_nvrtc, pathlib; print(pathlib.Path(nvidia.cuda_nvrtc.__file__).parent/"lib/libnvrtc.so.12")')"
+          export CUDA_PATH="$(python3 -c 'import nvidia.cuda_runtime, pathlib; print(pathlib.Path(nvidia.cuda_runtime.__file__).parent)')"
+          python3 tools/k9-models/retarget_springbok.py --cross-compile /tmp/springbok/big_driving_tinygrad.pkl dist-springbok
+      - uses: actions/upload-artifact@v4
+        with:
+          name: springbok-v1-verification
+          path: dist-springbok/
+          if-no-files-found: error

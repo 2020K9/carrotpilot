@@ -20,6 +20,7 @@ function t(key) { return typeof getUIText === "function" ? getUIText(`model_libr
 function text(tag, value) { const e = document.createElement(tag); e.textContent = value; return e; }
 const ORIN_CHOICES = [
   ["default", null],
+  ["springbok-v1", "Springbok 1.0 (테스트용)", "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432"],
   ["n16", "N16 Nav", "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a"],
   ["n16-kr-v8", "N16 KR v8", "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e"],
   ["n16-kr-v9", "N16 KR v9", "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a"],
@@ -51,8 +52,9 @@ function hostModel(library, host) {
   if (!name) return "";
   const sha = host.sha256.toLowerCase();
   const known = library.models.find(model => model.jetson_sha256 === sha);
-  const noo = ORIN_CHOICES.some(([, , hash]) => hash === sha) || known?.noo;
-  return noo || known ? `${name} · ${t(noo ? "noo" : "no_noo")}` : name;
+  const orin = ORIN_CHOICES.find(([, , hash]) => hash === sha);
+  const noo = orin ? orin[0].startsWith("n16") : known?.noo;
+  return orin || known ? `${name} · ${t(noo ? "noo" : "no_noo")}` : name;
 }
 function progressText(preparation) {
   if (!preparation?.stage) return "";

@@ -21,7 +21,7 @@ pub const CD210: Model = Model {
 };
 
 /// Param value -> model. Values not listed select CD210.
-pub const MODELS: [Model; 3] = [
+pub const MODELS: [Model; 4] = [
     CD210,
     // carrot-wip 1a307a02e, ONNX 350a47ea…: recurrent state inside the graph.
     Model {
@@ -35,6 +35,11 @@ pub const MODELS: [Model; 3] = [
         id: "popv2",
         name: "POPv2",
         directory: "driving-models-popv2",
+    },
+    Model {
+        id: "scarab",
+        name: "Scarab",
+        directory: "driving-models-scarab",
     },
 ];
 
@@ -52,7 +57,11 @@ pub fn selected(value: i32) -> &'static Model {
 /// The model a loaded bundle actually runs, from its contract and checkpoint.
 #[must_use]
 pub fn identify(bundle: &Bundle) -> &'static Model {
-    if bundle
+    if bundle.descriptor.sources.get("onnx").map(String::as_str)
+        == Some("962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548")
+    {
+        &MODELS[3]
+    } else if bundle
         .descriptor
         .inputs
         .iter()
@@ -76,10 +85,27 @@ mod tests {
     use super::{selected, MODELS};
 
     #[test]
+    #[ignore = "requires an unpacked A630 catalog"]
+    fn scarab_catalog_matches_both_cameras() {
+        use openpilot_model_runtime::catalog::{Catalog, Kind};
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../bin/driving-models-scarab");
+        let catalog = Catalog::load(&root).unwrap();
+        for size in [[1344, 760], [1928, 1208]] {
+            let bundle = catalog.select(Kind::Driving, size).unwrap();
+            assert_eq!(super::identify(bundle), selected(3));
+            assert_eq!(bundle.backend, "qcom-cl");
+            assert_eq!(bundle.descriptor.metadata.output_slices["hidden_state"], [2066, 2578]);
+        }
+    }
+
+    #[test]
     fn param_values_map_to_models_and_unknown_values_to_cd210() {
         assert_eq!(selected(0).id, "cd210");
         assert_eq!(selected(1).id, "cheddar");
         assert_eq!(selected(2).id, "popv2");
+        assert_eq!(selected(3).id, "scarab");
+        assert_eq!(selected(3).directory, "driving-models-scarab");
         assert_eq!(selected(7).id, "cd210");
         assert_eq!(selected(-1).id, "cd210");
         assert_eq!(MODELS[0].directory, "driving-models");

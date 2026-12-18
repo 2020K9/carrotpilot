@@ -61,6 +61,9 @@ pub(super) fn prepare(paths: &Paths, stopped: &AtomicBool) -> Result<bool, Error
                 if seconds > shown {
                     shown = seconds;
                     spinner.update(&format!("Waiting for model update lock: {seconds}s"));
+                    if seconds == 1 || seconds % 30 == 0 {
+                        super::log_lock(paths, &lock, "model", seconds);
+                    }
                 }
                 pause(Duration::from_millis(50), stopped);
             }

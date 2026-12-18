@@ -88,7 +88,9 @@ pub fn compressed(
     drop(output);
     drop(source);
     if let Some(path) = cache {
-        unlink_if_present(&path)?;
+        if !partition.url.starts_with("cache:/") {
+            unlink_if_present(&path)?;
+        }
     }
     Ok(())
 }

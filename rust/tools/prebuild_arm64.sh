@@ -7,10 +7,11 @@
 #   bash rust/tools/prebuild_arm64.sh AGNOS_VERSION OUTPUT_DIR
 #
 # AGNOS_VERSION is the /VERSION of the rootfs the binaries must run on:
-#   19.8-carrot-bt1   rust branch
-#   20.8-carrot-k9    1.0러스트 branch
-# .github/workflows/rust-prebuild-arm64.yml picks it from the branch and
-# uploads OUTPUT_DIR to the release rust-prebuilt-<commit>.
+#   19.8-carrot-bt1   the comma now (default for a push)
+#   20.8-carrot-k9    the AGNOS 20.8 image (tools/agnos-k9), manual run only
+# .github/workflows/rust-prebuild-arm64.yml picks it (push builds 19.8; a
+# manual run can name 20.8) and uploads OUTPUT_DIR to the release
+# rust-prebuilt-<commit>.
 #
 # Nothing here is downloaded from the network: the toolchain, the vendored
 # crates, ffmpeg, opencv and the runtime libraries all come from the commit's

@@ -252,38 +252,12 @@ impl Updater<'_> {
                 current.as_deref().unwrap_or("None")
             ),
         )?;
-        if current.as_deref() == Some(&updated) {
-            return Ok(());
+        // The trial has no published flash manifest. Reject cross-OS updates.
+        if !matches!(current.as_deref(), Some("20.8-carrot-k9" | "19.8-carrot-bt1"))
+            || current.as_deref() != Some(updated.as_str())
+        {
+            return Err(Error::Contract("K9 trial cannot change AGNOS slots"));
         }
-        common::set_consistent_flag(paths, &paths.finalized(), false)?;
-        report::info(
-            self.context.logger,
-            &format!("Beginning background installation for AGNOS {updated}"),
-        )?;
-        self.params.alert("Offroad_NeosUpdate", true, None)?;
-        let mut manifest = paths
-            .merged()
-            .join("openpilot/system/hardware/tici/agnos.json");
-        match fs::read_to_string(paths.system("/sys/firmware/devicetree/base/model")) {
-            Ok(model) => {
-                let model = model.replace('\0', "").trim().to_lowercase();
-                let model = model.strip_prefix("comma ").unwrap_or(&model);
-                println!("[agnos] device model: {model}");
-                if matches!(model, "c3" | "tici") {
-                    manifest = paths
-                        .merged()
-                        .join("openpilot/system/hardware/tici/agnos-tici.json");
-                    println!("[agnos] manifest_path: {}", manifest.display());
-                }
-            }
-            Err(error) if error.kind() != std::io::ErrorKind::InvalidData => {
-                println!("[agnos] model read failed: {error}")
-            }
-            Err(error) => return Err(error.into()),
-        }
-        let slot = self.context.agnos.get_target_slot_number()?;
-        self.context.agnos.flash_agnos_update(&manifest, slot)?;
-        self.params.alert("Offroad_NeosUpdate", false, None)?;
         Ok(())
     }
 }

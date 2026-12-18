@@ -7,14 +7,16 @@
 #
 #   device_cleanup.sh now ROOT STORE   before openpilot starts (seconds):
 #       cargo outputs this build did not use, the updater's old checkouts
-#       and copies in safe_staging; then starts the part below.
+#       and copies in safe_staging; then records the commit for deferred cleanup.
+#   device_cleanup.sh ready ROOT STORE   after manager starts offroad services.
 #   device_cleanup.sh git ROOT STORE   in the background, little cores, idle
 #       I/O, under the repository lock: refs and history other than this
 #       branch, old reflogs and LFS objects, then a repack.
 set -uo pipefail
 mode=${1:-} root=${2:-} store=${3:-}
-[[ -n $mode && -d $root && -d $store ]] || { echo 'usage: device_cleanup.sh now|git|staging ROOT STORE' >&2; exit 2; }
+[[ -n $mode && -d $root && -d $store ]] || { echo 'usage: device_cleanup.sh now|ready|git|staging ROOT STORE' >&2; exit 2; }
 log=$store/cleanup.log
+pending=$store/git-cleanup.pending
 free_mb() { df -Pm "$root" | awk 'NR == 2 {print $4}'; }
 note() { echo "[$(date '+%F %T')] $*" >> "$log"; }
 remove() {
@@ -48,14 +50,19 @@ clean_staging() {
 trim_git() {
   local lock_path=${CARROT_REPO_LOCK_PATH:-/tmp/carrot_repo_update.lock} lock
   exec {lock}>"$lock_path" || return 0
-  # The launcher holds this lock until the manager is up; web updates take it too.
-  if ! flock -w 1800 "$lock"; then
-    note 'git: repository busy for 30 min; trim skipped'
+  # Never queue behind a new boot or checkout. Retry on the next ready event.
+  if ! flock -n "$lock"; then
+    note 'git: repository busy; trim deferred'
     return 0
   fi
   cd "$root" || return 0
   local head branch upstream ref before gitdir
   head=$(git rev-parse -q --verify 'HEAD^{commit}') || return 0
+  if [[ ! -f $pending || $(<"$pending") != "$head" ||
+        ! -f rust/.device-built || $(<rust/.device-built) != "$head" ]]; then
+    note 'git: checkout changed or cleanup already handled; trim skipped'
+    return 0
+  fi
   gitdir=$(git rev-parse --absolute-git-dir) || return 0
   branch=$(git symbolic-ref -q --short HEAD || true)
   upstream=
@@ -89,7 +96,8 @@ trim_git() {
       -c lfs.fetchrecentremoterefs=false -c lfs.pruneoffsetdays=0 lfs prune >> "$log" 2>&1
   fi
   git -c pack.threads=1 -c pack.windowMemory=128m -c core.bigFileThreshold=64m \
-    gc --prune=now --quiet >> "$log" 2>&1
+    gc --prune=now --quiet >> "$log" 2>&1 || { note 'git: gc failed'; return 0; }
+  rm -f -- "$pending"
   note "git: .git ${before} MB -> $(du -sm "$gitdir" | cut -f1) MB (kept ${branch:-detached HEAD} ${upstream})"
 }
 
@@ -102,9 +110,13 @@ case $mode in
       python3 -I "$root/rust/tools/device_sweep_target.py" "$store/target" "$store/artifacts.jsonl" >> "$log" 2>&1
     fi
     clean_staging
-    note "update cleanup: free ${started} MB -> $(free_mb) MB; history trim continues in the background"
-    # Detached from the launcher: the inherited boot lock (fd 9) is closed so
-    # the trim waits for that lock like any other repository user.
+    note "update cleanup: free ${started} MB -> $(free_mb) MB; history trim deferred until manager ready"
+    [[ -s $root/rust/.device-built ]] || exit 0
+    cp -- "$root/rust/.device-built" "$pending.$$" && mv -f -- "$pending.$$" "$pending" || exit 1
+    ;;
+  ready)
+    [[ -s $pending ]] || exit 0
+    note 'manager ready; scheduling history trim'
     setsid nohup taskset -c 0-3 nice -n 19 ionice -c 3 \
       bash "$0" git "$root" "$store" 9>&- < /dev/null >> "$log" 2>&1 &
     ;;

@@ -873,7 +873,7 @@ impl<T: Transport> Client<T> {
         if let Some(model) = &orin {
             let short = &model.spec.sha256[..12];
             if self.transport.version() == wire::Version::V2
-                && (hello["stateful_v2"] != true || hello["carrot_nav_u8_v1"] != true)
+                && (hello["stateful_v2"] != true || (model.spec.navigation() && hello["carrot_nav_u8_v1"] != true))
             {
                 crate::diag::log_dedup(
                     cache_dir.as_deref(),
@@ -1101,7 +1101,7 @@ impl<T: Transport> Client<T> {
             && orin.is_none()
         {
             return Err(Error::Contract(
-                "v2 navigation requires an Orin model selection",
+                "stateful v2 requires an Orin model selection",
             ));
         }
         if session.spec.sha256 != selected || bytes != 0 && session.spec.nbytes != bytes {
@@ -1990,6 +1990,68 @@ mod tests {
         }
     }
     #[test]
+    fn springbok_v2_uses_only_camera_and_twelve_scalars() {
+        check_v1_model("springbok-v1", "K9_SPRINGBOK_OUTPUT");
+    }
+    fn check_v1_model(key: &str, fixture: &str) {
+        let cache = tempfile::tempdir().unwrap();
+        crate::jetson_pick::save(cache.path(), key).unwrap();
+        let spec = crate::jetson_pick::resolve(cache.path())
+            .unwrap()
+            .unwrap()
+            .spec;
+        let sha = &spec.sha256;
+        let hello = json!({
+            "protocol": 2, "backend": "trt", "device": "NVIDIA Orin",
+            "carrot_host": "jetson", "loaded": sha, "stateful_v2": true,
+            "carrot_nav_u8_v1": false,
+        });
+        let output = match std::env::var_os(fixture) {
+            Some(path) => {
+                let bytes = std::fs::read(path).unwrap();
+                assert_eq!(bytes.len(), spec.output_count().unwrap() * 4);
+                bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect::<Vec<_>>()
+            }
+            None => vec![0.; spec.output_count().unwrap()],
+        };
+        let mut adapter = crate::adapter::Adapter::for_spec(&spec).unwrap();
+        adapter.parse(&output, Deadline::after(Duration::from_secs(1)).unwrap()).unwrap();
+        let mut wire = AppWire {
+            version: wire::Version::V2,
+            replies: [
+                json_reply(2, 1, hello),
+                json_reply(4, 2, json!({"state":"ready","sha256":sha,"spec":spec})),
+            ]
+            .into(),
+            sent: vec![],
+            closed: false,
+        };
+        for frame in 0..=10 {
+            wire.replies.push_back(reply(3 + frame, frame, 0, &output));
+        }
+        let mut client = Client::app(wire, cache.path().to_owned());
+        client.connect().unwrap();
+        let mut packed = vec![0.0_f32; client.session_contract().packed_count()];
+        packed[11] = 2.0;
+        assert_eq!(packed.len(), 12);
+        client
+            .infer(
+                10,
+                &vec![0; contract::WARPED_BYTES],
+                &packed,
+                Deadline::after(Duration::from_secs(1)).unwrap(),
+                true,
+            )
+            .unwrap();
+        let packet = client.transport.sent.last().unwrap();
+        let header =
+            Header::decode_version(packet[..32].try_into().unwrap(), wire::Version::V2).unwrap();
+        let payload = &packet[32..32 + header.length as usize];
+        assert_eq!(wire::word(payload, 4) & NAV_MAP_FLAG, 0);
+        assert_eq!(payload.len(), 8 + contract::WARPED_BYTES + 12 * 4);
+        assert_eq!(&payload[payload.len() - 4..], &2.0_f32.to_le_bytes());
+    }
+    #[test]
     fn orin_v2_ready_sends_compact_map_before_navigation() {
         let cache = tempfile::tempdir().unwrap();
         crate::jetson_pick::save(cache.path(), "n16-kr-v8").unwrap();
@@ -2370,7 +2432,8 @@ mod tests {
     #[test]
     fn unknown_orin_preference_falls_back_to_default_and_keeps_session() {
         let cache = tempfile::tempdir().unwrap();
-        std::fs::write(cache.path().join("orin-model"), "scarab-v1").unwrap();
+        // `scarab-v1` is normalised to default in `read`, so use a key no branch ships.
+        std::fs::write(cache.path().join("orin-model"), "n16-kr-v0").unwrap();
         let n16 = crate::jetson_pick::resolve_key("n16").unwrap().unwrap();
         let sha = n16.spec.sha256.clone();
         let hello = json!({
@@ -2398,11 +2461,11 @@ mod tests {
         assert_eq!(client.session_contract().spec.sha256, sha);
         assert_eq!(
             client.app.as_ref().unwrap().orin_key.as_deref(),
-            Some("scarab-v1")
+            Some("n16-kr-v0")
         );
         let log_text = std::fs::read_to_string(cache.path().join(crate::diag::LOG_FILE)).unwrap();
         assert!(
-            log_text.contains("unknown Orin model preference 'scarab-v1'"),
+            log_text.contains("unknown Orin model preference 'n16-kr-v0'"),
             "{log_text}"
         );
         assert!(log_text.contains("falling back to default"), "{log_text}");

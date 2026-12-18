@@ -1,0 +1,71 @@
+name: K9 AGNOS 20.8 ARM64
+on:
+  push:
+    branches: ['rust']
+    paths:
+      - '.github/workflows/agnos-k9-arm64.yml'
+      - 'tools/agnos-k9/**'
+      - 'rust/tools/device_toolchain.sh'
+      - 'rust/crates/agnos/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: k9-agnos-20-8-arm64
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == '2020K9/carrotpilot' && github.ref == 'refs/heads/rust'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Check build host and scripts
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          docker buildx version
+          df -h /
+          git diff --exit-code -- device-inputs/
+          (
+            cd device-inputs
+            while read -r digest file; do
+              pieces=("$file")
+              if [[ -f "$file.1" ]]; then pieces+=("$file.1"); fi
+              cat "${pieces[@]}" | sha256sum -c <(printf '%s  -\n' "$digest")
+              echo "$file OK"
+            done < MANIFEST
+            for group in sdk assets; do
+              cat "$group".tar.zst.* | zstd -t -
+            done
+          )
+          for file in tools/agnos-k9/*.sh; do bash -n "$file"; done
+          python3 -m py_compile tools/agnos-k9/*.py
+      - name: Prepare pinned kernel and userspace
+        run: bash tools/agnos-k9/prepare.sh "$RUNNER_TEMP/k9"
+      - name: Build C4 images and compile 11 Rust groups
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: bash tools/agnos-k9/build.sh "$RUNNER_TEMP/k9"
+      - name: Preserve unverified images for diagnostics
+        if: failure() && hashFiles('tools/agnos-k9/build.sh') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-only-k9-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/k9/builder/output/boot.img
+            ${{ runner.temp }}/k9/builder/output/system.img
+            ${{ runner.temp }}/k9/builder/output/SHA256SUMS
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Upload verified bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: agnos-20.8-carrot-k9-${{ github.sha }}
+          path: ${{ runner.temp }}/k9/builder/output/20.8-carrot-k9/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

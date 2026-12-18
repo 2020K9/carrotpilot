@@ -1,0 +1,24 @@
+{
+  "blocker": "AMD command stream has no PROGRAM AST for CUDA retargeting. Jetson uses the separate official ONNX pinned in springbok_onnx_v1.json.",
+  "format": "tinygrad-pickle",
+  "jetson_tensorrt_onnx": false,
+  "model": "Springbok",
+  "nbytes": 764648487,
+  "sha256": "165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0",
+  "source_commit": "8773a6b3f7a92479638e2e97829a10d067f61e27",
+  "source_path": "openpilot/selfdrive/modeld/models/big_driving_tinygrad.pkl",
+  "source_repo": "commaai/openpilot",
+  "tinygrad_commit": "9ae5c0bd3d41b172e156ad3298b7be17d9321afe",
+  "warp_files": {
+    "big_driving_warp_1344x760_tinygrad.pkl": {
+      "nbytes": 463324,
+      "sha256": "03e239d1ab9775c3e329a181199b0f9e5b0e905c0e891c67e86722827308c879"
+    },
+    "big_driving_warp_1928x1208_tinygrad.pkl": {
+      "nbytes": 463325,
+      "sha256": "1e8b4e7be07b2b3040a33c0abdd9798b55514ee9bae2069c9babdec506cdd360"
+    }
+  },
+  "jetson_cuda_retarget": false,
+  "jetson_onnx_spec": "springbok_onnx_v1.json"
+}

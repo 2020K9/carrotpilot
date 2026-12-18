@@ -7,7 +7,7 @@ name: Rust prebuild ARM64
 # run yet, failed, or built for another OS.
 on:
   push:
-    branches: ['rust', '1.0러스트']
+    branches: ['rust']
     # Only what changes the binaries: Rust sources, the workspace, the SDK and
     # runtime bundles. Device scripts and docs rebuild nothing.
     paths:
@@ -19,6 +19,14 @@ on:
       - 'rust/ci/**'
       - 'device-inputs/**'
   workflow_dispatch:
+    inputs:
+      os_version:
+        description: 'AGNOS /VERSION the binaries are built for'
+        type: choice
+        default: '19.8-carrot-bt1'
+        options:
+          - '19.8-carrot-bt1'
+          - '20.8-carrot-k9'
 permissions:
   contents: write
 concurrency:
@@ -31,8 +39,10 @@ jobs:
     timeout-minutes: 360
     env:
       # The rootfs the binaries must run on, the same string /VERSION holds on
-      # the device. 1.0러스트 is AGNOS 20.8 (tools/agnos-k9), rust is 19.8.
-      OS_VERSION: ${{ github.ref_name == '1.0러스트' && '20.8-carrot-k9' || '19.8-carrot-bt1' }}
+      # the device. The comma still runs 19.8-carrot-bt1, so every push builds
+      # that; once the AGNOS 20.8 image (tools/agnos-k9) is installed, a manual
+      # run with os_version=20.8-carrot-k9 builds for it.
+      OS_VERSION: ${{ inputs.os_version || '19.8-carrot-bt1' }}
       PREBUILD_JOBS: '3'
       GIT_LFS_SKIP_SMUDGE: '1'
     steps:

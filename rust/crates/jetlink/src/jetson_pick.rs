@@ -7,6 +7,10 @@ use std::{
 };
 
 const FILE: &str = "orin-model";
+pub const SPRINGBOK_URL: &str = "https://huggingface.co/commaai/openpilot_driving_models/resolve/64907183bd7315d3f263eed10e0339e611b4e1e0/96459b27-133d-440c-9c50-3eb0f95bcb58/32768/big_driving_supercombo.onnx";
+pub(crate) const SPRINGBOK_K9_URL: &str = "https://github.com/2020K9/carrotpilot/releases/download/k9-springbok-833d8f965c5db6dc/big_driving_supercombo.onnx";
+pub const SPRINGBOK_SHA: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
+pub const SCARAB_SHA: &str = "962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548";
 pub const N16_SHA: &str = "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a";
 pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e";
 pub const KR_V9_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
@@ -79,6 +83,19 @@ const MODELS: &[OrinModel] = &[
 ];
 
 pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
+    if spec.sha256 == SPRINGBOK_SHA {
+        let Ok(expected) = ModelSpec::parse(include_bytes!("../data/springbok_onnx_v1.json")) else {
+            return false;
+        };
+        return spec.sha256 == expected.sha256
+            && spec.input_shapes == expected.input_shapes
+            && spec.output_shapes == expected.output_shapes
+            && spec.nbytes == expected.nbytes
+            && spec.frame_skip == expected.frame_skip
+            && spec.checkpoint == expected.checkpoint
+            && spec.output_slices.len() == expected.output_slices.len()
+            && expected.output_slices.keys().all(|k| spec.range(k).ok() == expected.range(k).ok());
+    }
     spec.stateful() && spec.navigation() && MODELS.iter().any(|model| model.sha256 == spec.sha256)
 }
 
@@ -100,7 +117,7 @@ pub fn read(cache: &Path) -> std::io::Result<String> {
     match fs::read_to_string(cache.join(FILE)) {
         Ok(value) => {
             let trimmed = value.trim();
-            Ok(if trimmed.is_empty() {
+            Ok(if trimmed.is_empty() || trimmed == "scarab-v1" {
                 "default".into()
             } else {
                 trimmed.to_owned()
@@ -112,7 +129,10 @@ pub fn read(cache: &Path) -> std::io::Result<String> {
 }
 
 pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
-    if key != "default" && !MODELS.iter().any(|model| model.key == key) {
+    if key != "default"
+        && key != "springbok-v1"
+        && !MODELS.iter().any(|model| model.key == key)
+    {
         return Err(std::io::Error::new(
             ErrorKind::InvalidInput,
             "unknown Orin model",
@@ -137,6 +157,9 @@ pub fn resolve_key_logged(cache: Option<&Path>, key: &str) -> Result<Option<AppP
     if key == "default" {
         return Ok(None);
     }
+    if key == "springbok-v1" {
+        return springbok_pick();
+    }
     let Some(model) = MODELS.iter().find(|model| model.key == key) else {
         crate::diag::log_dedup(
             cache,
@@ -158,6 +181,30 @@ pub fn resolve_key_logged(cache: Option<&Path>, key: &str) -> Result<Option<AppP
 
 pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
     resolve_key_logged(Some(cache), &read(cache)?)
+}
+
+/// openpilot 1.0 Springbok: the model URL follows the K9-signed host release so
+/// a signed boot bundle and the ONNX it was built for cannot drift apart.
+fn springbok_pick() -> Result<Option<AppPick>, Error> {
+    let release: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../data/springbok_host_release.json"))?;
+    let url = if release.is_null() {
+        SPRINGBOK_URL
+    } else if release["model"]["sha256"] == SPRINGBOK_SHA
+        && release["model"]["url"] == SPRINGBOK_K9_URL
+    {
+        SPRINGBOK_K9_URL
+    } else {
+        return Err(Error::Contract("K9 Springbok model release mismatch"));
+    };
+    let spec = ModelSpec::parse(include_bytes!("../data/springbok_onnx_v1.json"))?;
+    Ok(Some(AppPick {
+        model: "springbok-v1".into(),
+        name: "Springbok 1.0".into(),
+        url: url.into(),
+        at: 1.,
+        spec,
+    }))
 }
 
 #[cfg(test)]
@@ -210,16 +257,27 @@ mod tests {
     #[test]
     fn unknown_model_preference_falls_back_to_default_with_warning() {
         let cache = tempfile::tempdir().unwrap();
-        std::fs::write(cache.path().join(FILE), "springbok-v1").unwrap();
-        assert_eq!(read(cache.path()).unwrap(), "springbok-v1");
+        // A key no branch ships; the dedup log window is process-wide, so this
+        // test keeps its own text apart from the client-level fallback test.
+        std::fs::write(cache.path().join(FILE), "n16-kr-vx").unwrap();
+        assert_eq!(read(cache.path()).unwrap(), "n16-kr-vx");
         assert!(resolve(cache.path()).unwrap().is_none());
         let log_text =
             std::fs::read_to_string(cache.path().join(crate::diag::LOG_FILE)).unwrap();
         assert!(
-            log_text.contains("unknown Orin model preference 'springbok-v1'"),
+            log_text.contains("unknown Orin model preference 'n16-kr-vx'"),
             "{log_text}"
         );
         assert!(log_text.contains("falling back to default"), "{log_text}");
+    }
+
+    #[test]
+    fn retired_orin_scarab_selection_returns_to_default() {
+        let cache = tempfile::tempdir().unwrap();
+        fs::write(cache.path().join(FILE), "scarab-v1").unwrap();
+        assert_eq!(read(cache.path()).unwrap(), "default");
+        assert!(resolve(cache.path()).unwrap().is_none());
+        assert!(save(cache.path(), "scarab-v1").is_err());
     }
 
     #[test]
