@@ -1,0 +1,79 @@
+//! KovaPilot (`janpoo6427/kovapilot`, `2020K9/kovapilot` `master-jh`) control
+//! laws ported to Rust so `carrotpilot` can run an alternative controller.
+//!
+//! The switch is the `ControlMode` Param (set from the 당근웹 도구 page):
+//! `1` = the normal Rust controller (`ControlMode::Rust`, the default) and
+//! `2` = the Kova controller (`ControlMode::Kova`). Both controlsd and
+//! plannerd read it once when they start, so a choice made while parked takes
+//! effect from the next start.
+//!
+//! The modules are a faithful line-by-line port of the KovaPilot sources named
+//! in each module header; they only compute numbers and never touch car
+//! interfaces. The steering torque/PID, curvature limits, 당근 내비, 3D HUD,
+//! Jetson model and K9 vehicle data stay the carrot ones in both modes.
+
+pub mod approach;
+pub mod centering;
+pub mod curve;
+pub mod follow_boost;
+pub mod free_accel;
+pub mod launch;
+pub mod personality;
+
+/// Param key that selects the controller (PERSISTENT, INT, default "1").
+pub const PARAM_KEY: &str = "ControlMode";
+
+/// Value stored for the Rust (default) controller.
+pub const CONTROL_MODE_RUST: i64 = 1;
+/// Value stored for the Kova controller.
+pub const CONTROL_MODE_KOVA: i64 = 2;
+
+/// The controller selected in the web Tools page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControlMode {
+    /// Existing Rust controller (default).
+    #[default]
+    Rust,
+    /// KovaPilot control laws (`openpilot-kova-control`).
+    Kova,
+}
+
+impl ControlMode {
+    /// Reads the stored `ControlMode` value. Anything other than 2 (the
+    /// default 1, a missing key, a corrupt value) is the Rust controller.
+    pub fn from_param(value: i64) -> Self {
+        if value == CONTROL_MODE_KOVA {
+            Self::Kova
+        } else {
+            Self::Rust
+        }
+    }
+    pub const fn as_param(self) -> i64 {
+        match self {
+            Self::Rust => CONTROL_MODE_RUST,
+            Self::Kova => CONTROL_MODE_KOVA,
+        }
+    }
+    pub const fn is_kova(self) -> bool {
+        matches!(self, Self::Kova)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ControlMode, CONTROL_MODE_KOVA, CONTROL_MODE_RUST};
+
+    #[test]
+    fn mode_one_is_rust_and_two_is_kova() {
+        assert_eq!(ControlMode::default(), ControlMode::Rust);
+        assert_eq!(ControlMode::from_param(1), ControlMode::Rust);
+        assert_eq!(ControlMode::from_param(2), ControlMode::Kova);
+        // A missing key reads 0 and a broken value reads anything: default Rust.
+        assert_eq!(ControlMode::from_param(0), ControlMode::Rust);
+        assert_eq!(ControlMode::from_param(-7), ControlMode::Rust);
+        assert_eq!(ControlMode::Rust.as_param(), CONTROL_MODE_RUST);
+        assert_eq!(ControlMode::Kova.as_param(), CONTROL_MODE_KOVA);
+        assert!(!ControlMode::Rust.is_kova());
+        assert!(ControlMode::Kova.is_kova());
+    }
+}

@@ -88,6 +88,8 @@ pub struct LongitudinalPlanner {
         crate::tesla_traffic_stop::Decision,
     )>,
     tesla_blended: bool,
+    /// Kova controller (Param ControlMode 2), None in Rust mode.
+    pub kova: Option<crate::kova::Kova>,
 }
 
 impl LongitudinalPlanner {
@@ -107,6 +109,7 @@ impl LongitudinalPlanner {
             noo_stop: Default::default(),
             noo: None,
             tesla_blended: false,
+            kova: None,
             vehicle,
             mpc: LongitudinalMpc::load(directory, crate::types::PlannerMode::Acc, dt)?,
             fcw: false,
@@ -201,6 +204,11 @@ impl LongitudinalPlanner {
                 self.track_frames[index] = 0;
             }
         }
+    }
+
+    /// Planner tick period (s), 0.05 s in the runtime.
+    pub fn dt(&self) -> f64 {
+        self.dt
     }
 
     fn set_speed_filter(&mut self, value: f64) {

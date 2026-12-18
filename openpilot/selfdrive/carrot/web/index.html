@@ -333,6 +333,33 @@
           <button id="btnToolsAssistant" class="btn" type="button" aria-haspopup="dialog"><span aria-hidden="true">&#9881;</span> <span id="toolsAssistantLabel">ChatGPT 설정 도우미</span></button>
         </div>
 
+        <hr class="divider">
+
+        <div class="section tools-group is-open" data-tools-group="control">
+          <button class="tools-group__toggle" type="button" aria-expanded="true" aria-controls="toolsGroupBodyControl">
+            <span id="controlModeTitle" class="section-title tools-group__title">제어 방식</span>
+            <span class="tools-group__chevron" aria-hidden="true"></span>
+          </button>
+          <div id="toolsGroupBodyControl" class="tools-group__body">
+            <div class="tools-group__bodyInner">
+              <label class="web-settings-row web-settings-row--select control-mode-row" for="controlModeSelect">
+                <span class="web-settings-row__copy">
+                  <span class="web-settings-row__title-line">
+                    <span id="controlModeLabel" class="web-settings-row__title">제어 방식</span>
+                  </span>
+                  <span id="controlModeDesc" class="web-settings-row__desc">다음 시동부터 적용돼요. 당근 내비·3D HUD·K9 제원은 그대로 유지돼요.</span>
+                </span>
+                <select id="controlModeSelect" class="web-settings-select" aria-label="제어 방식" disabled>
+                  <option id="controlModeOptionRust" value="1">러스트 (기본)</option>
+                  <option id="controlModeOptionKova" value="2">코바</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <hr class="divider">
+
         <div class="section tools-group is-open" data-tools-group="git">
           <button class="tools-group__toggle" type="button" aria-expanded="true" aria-controls="toolsGroupBodyGit">
             <span id="gitCommandsTitle" class="section-title tools-group__title">Git Commands</span>

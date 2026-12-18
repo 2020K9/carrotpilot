@@ -94,6 +94,8 @@ pub fn run(frames: Option<u64>, assets: &Path, numerics: &Path) -> Result<(), Er
     )?;
     let mut publisher = PubMaster::for_runtime(&["carControl", "controlsState"])?;
     let mut controls = Controls::new(config, interface, &mut params)?;
+    // Kova mode reads lane lines and the model path every frame too.
+    let kova_mode = controls.kova.is_some();
     let mut monitor = Monitor::default();
     let mut model = crate::inputs::Model::default();
     while !stop.load(Ordering::Relaxed) {
@@ -102,7 +104,8 @@ pub fn run(frames: Option<u64>, assets: &Path, numerics: &Path) -> Result<(), Er
             use crate::parameters::Parameters;
             model = crate::input_decode::decode_model(
                 &subscriber.state,
-                params.integer("LanelessCentering")? > 0
+                kova_mode
+                    || params.integer("LanelessCentering")? > 0
                     || params.integer("JetlinkLaneChangeBoost")? > 100
                     || params.integer("PocketLaneHold")? > 0,
             )?;

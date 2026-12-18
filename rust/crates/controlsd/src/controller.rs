@@ -56,6 +56,7 @@ pub struct Controls {
     pub vm: VehicleModel,
     pub longitudinal: Longitudinal,
     pub lateral: Lateral,
+    pub kova: Option<crate::kova::Kova>,
     pub suspend: Suspend,
     pub meb: Option<Pid>,
     pub curvature: f64,
@@ -122,12 +123,16 @@ impl Controls {
         let lateral = Lateral::new(&config, &interface, params)?;
         let vm = VehicleModel::new(config.physical.clone());
         let physical_hold = crate::physical_hold::HoldReader::new(&config);
+        // ControlMode is read once here: a change in the web Tools page applies
+        // from the next start. None in Rust mode (the default).
+        let kova = crate::kova::Kova::new(&config, params)?;
         Ok(Self {
             config,
             interface,
             vm,
             longitudinal,
             lateral,
+            kova,
             suspend: Suspend::default(),
             meb,
             curvature: 0.,
@@ -360,6 +365,15 @@ impl Controls {
             } else {
                 (lag()?, Some(tau))
             }
+        } else if let Some(kova) = &mut self.kova {
+            // Kova mode: the lane-centre correction of KovaPilot's lane
+            // centering (above 30 km/h + learned low-speed centring) is the only
+            // addition to the model's curvature; the K9 tuning, limits,
+            // smoothing and lateral PID/torque below stay the Rust ones.
+            let correction = kova.update(input, lateral, params)?;
+            let target = input.model.desired_curvature + correction;
+            let tau = drive::laneless_curvature_smooth_tau(cs.speed, target, self.desired)?;
+            (target, Some(tau))
         } else {
             let model = &input.model;
             let turn_or_lane = model.desire.iter().skip(1).take(4).sum::<f64>() >= 0.2;
@@ -449,6 +463,9 @@ impl Controls {
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
             self.curve_gain = crate::curve_gain::CurveGain::default();
             self.pocket_hold = crate::pocket_hold::PocketHold::default();
+            if let Some(kova) = &mut self.kova {
+                kova.reset();
+            }
         }
         let lat_limit_up = self
             .lat_limit

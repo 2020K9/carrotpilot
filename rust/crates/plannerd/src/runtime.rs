@@ -74,7 +74,16 @@ impl Planner {
         let mode = parameters.integer("EnableRadarTracks")?;
         let live_tracks = config.live_tracks(mode);
         let departure = LaneDeparture::default();
-        let longitudinal = LongitudinalPlanner::load(config.longitudinal, artifact, 0., 0., 0.05)?;
+        let mut longitudinal = LongitudinalPlanner::load(config.longitudinal, artifact, 0., 0., 0.05)?;
+        // ControlMode is read once here: a change in the web Tools page applies
+        // from the next start. None in Rust mode (the default).
+        if openpilot_kova_control::ControlMode::from_param(i64::from(
+            parameters.integer("ControlMode").unwrap_or(1),
+        ))
+        .is_kova()
+        {
+            longitudinal.kova = Some(crate::kova::Kova::new());
+        }
         let lateral = LateralPlanner::load(config.lateral, artifact, parameters)?;
         let fast = FastRadarOverlay::new(config.front_delay);
         let stopping = StoppingLeadFilter::default();

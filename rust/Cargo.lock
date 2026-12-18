@@ -2665,6 +2665,7 @@ dependencies = [
  "openpilot-calibrationd",
  "openpilot-cereal",
  "openpilot-control-policy",
+ "openpilot-kova-control",
  "openpilot-logging",
  "openpilot-managed-entry",
  "openpilot-messaging",
@@ -3000,6 +3001,13 @@ dependencies = [
  "cc",
  "cxx",
  "cxx-build",
+]
+
+[[package]]
+name = "openpilot-kova-control"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -3473,6 +3481,7 @@ dependencies = [
  "openpilot-calibrationd",
  "openpilot-cereal",
  "openpilot-control-policy",
+ "openpilot-kova-control",
  "openpilot-logging",
  "openpilot-managed-entry",
  "openpilot-messaging",

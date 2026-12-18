@@ -66,6 +66,12 @@ impl LongitudinalPlanner {
             !input.enabled
         }) || car.v_cruise == 255.
             || carrot.soft_hold_active != 0;
+        // Kova mode: the vision curve cap limits the cruise speed the MPC aims for.
+        if !reset && self.mpc.mode == PlannerMode::Acc {
+            if let Some(kova) = &mut self.kova {
+                cruise = kova.cap_cruise(input, cruise);
+            }
+        }
         if let Some(stop) = &mut self.tesla_stop {
             let decision = stop.update(
                 &input.tesla,
@@ -233,6 +239,12 @@ impl LongitudinalPlanner {
             },
             mono_clock,
         );
+        // Kova mode: early approach, cruise personality limits and the launch /
+        // turn profile lower the MPC target (stop-line and signal holds below win).
+        if let Some(mut kova) = self.kova.take() {
+            kova.apply(self, input, reset);
+            self.kova = Some(kova);
+        }
         if let Some(decision) = self.stop_line_decision.clone().filter(|d| d.active) {
             self.coasting_target = 0.;
             self.coasting.reset();

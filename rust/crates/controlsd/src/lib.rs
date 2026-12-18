@@ -9,6 +9,7 @@ mod hud;
 pub mod input_decode;
 pub mod inputs;
 pub mod interface;
+pub mod kova;
 pub mod lane_change_boost;
 pub mod lat_limit;
 pub mod lateral;

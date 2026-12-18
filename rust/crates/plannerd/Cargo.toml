@@ -27,6 +27,7 @@ openpilot-params = { path = "../params", optional = true }
 openpilot-cereal = { path = "../cereal" }
 openpilot-runtime-core = { path = "../runtime-core" }
 openpilot-control-policy = { path = "../control-policy", default-features = false }
+openpilot-kova-control = { path = "../kova-control" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"

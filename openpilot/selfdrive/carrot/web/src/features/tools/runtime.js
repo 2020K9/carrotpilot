@@ -1120,6 +1120,7 @@ function initToolsPage() {
   initToolsLogPanel();
   globalThis.CarrotEgpuModel?.init?.();
   globalThis.CarrotBluetooth?.init?.();
+  globalThis.CarrotToolsControlMode?.init?.();
 
   bindOnce("btnToolsCarSelect", () => {
     if (typeof window.openCarPickerFlow === "function") window.openCarPickerFlow();

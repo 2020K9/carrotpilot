@@ -246,6 +246,11 @@ function renderUIText() {
 
   // Tools
   setText("toolsTitle", s.tools);
+  setText("controlModeTitle", getUIText("control_mode_title", "제어 방식"));
+  setText("controlModeLabel", getUIText("control_mode_title", "제어 방식"));
+  setText("controlModeDesc", getUIText("control_mode_desc", "다음 시동부터 적용돼요. 당근 내비·3D HUD·K9 제원은 그대로 유지돼요."));
+  setText("controlModeOptionRust", getUIText("control_mode_rust", "러스트 (기본)"));
+  setText("controlModeOptionKova", getUIText("control_mode_kova", "코바"));
   setText("gitCommandsTitle", getUIText("git_commands", "Git Commands"));
   setText("userSystemTitle", getUIText("user_system", "User / System"));
   setText("toolsQuickLinkTitle", getUIText("quick_link", "Link"));

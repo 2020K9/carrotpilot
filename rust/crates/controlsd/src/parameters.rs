@@ -12,6 +12,11 @@ pub trait Parameters {
     fn string(&mut self, key: &'static str) -> Result<Option<String>, Error>;
     fn put_integer(&mut self, key: &'static str, value: i32) -> Result<(), Error>;
     fn put_boolean(&mut self, key: &'static str, value: bool) -> Result<(), Error>;
+    /// Stores a JSON/string value (Kova's learned lane centring). Test doubles
+    /// that do not need it keep the no-op default.
+    fn put_string(&mut self, _key: &'static str, _value: &str) -> Result<(), Error> {
+        Ok(())
+    }
 }
 pub fn raw(params: &Params, key: &str) -> Result<Vec<u8>, Error> {
     match params.get(key) {
@@ -57,6 +62,12 @@ impl Parameters for Params {
     }
     fn put_boolean(&mut self, key: &'static str, value: bool) -> Result<(), Error> {
         match self.put_bool(key, value) {
+            Ok(()) | Err(openpilot_params::Error::Io(_)) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+    fn put_string(&mut self, key: &'static str, value: &str) -> Result<(), Error> {
+        match self.put(key, value.as_bytes()) {
             Ok(()) | Err(openpilot_params::Error::Io(_)) => Ok(()),
             Err(error) => Err(error.into()),
         }

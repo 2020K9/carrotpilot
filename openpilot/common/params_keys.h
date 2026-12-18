@@ -391,6 +391,13 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // K9LatLimitUp (실험중 맨 위): 1 = carrot-dev curvature limits (control-policy
     // drive.rs). 0 / unreadable = the normal limits.
     {"K9LatLimitUp", {PERSISTENT, INT, "0"}},
+    // Kova controller (당근웹 도구 > 제어 방식): 1 = 러스트 (default), 2 = 코바.
+    // controlsd and plannerd read it once at start, so a change applies from the
+    // next start.
+    {"ControlMode", {PERSISTENT, INT, "1"}},
+    // Kova low-speed lane centring learned shifts, JSON:
+    // {version, carFingerprint, modelKey, s:[3], n:[3]}.
+    {"KovaLaneCenteringLearned", {PERSISTENT, JSON}},
 
     {"AdjustLaneOffset", {PERSISTENT, INT, "0"}},
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "0"}},

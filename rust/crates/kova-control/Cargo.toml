@@ -1,0 +1,13 @@
+[package]
+name = "openpilot-kova-control"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }

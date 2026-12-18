@@ -17,6 +17,7 @@ unsafe_code = "deny"
 openpilot-managed-entry = { path = "../managed-entry" }
 openpilot-runtime-core = { path = "../runtime-core" }
 openpilot-control-policy = { path = "../control-policy" }
+openpilot-kova-control = { path = "../kova-control" }
 openpilot-cereal = { path = "../cereal" }
 openpilot-messaging = { path = "../messaging", default-features = false }
 openpilot-params = { path = "../params" }

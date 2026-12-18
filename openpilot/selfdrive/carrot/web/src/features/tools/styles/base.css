@@ -409,3 +409,14 @@
   white-space: normal;
   overflow: auto;
 }
+
+/* 제어 방식 (Tools page: ControlMode select) */
+.control-mode-row {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.control-mode-row .web-settings-select {
+  width: min(220px, 46vw);
+  min-width: 150px;
+}
