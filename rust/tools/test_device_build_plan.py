@@ -261,6 +261,34 @@ class Device(unittest.TestCase):
     self.build(False, OMIT="openpilot-manager")
     self.assertFalse((self.root / "rust/bin/openpilot-card").exists())
 
+  def test_visionipc_ion_required_in_build_args(self):
+    repo_root = Path(__file__).resolve().parents[2]
+    build_args = json.loads((repo_root / "rust/ci/runtime/build-args.json").read_text())
+    built_pkgs = set()
+    enabled_ion = set()
+    for stage in build_args["stages"]:
+      args = stage["args"]
+      for i in range(0, len(args), 2):
+        if args[i] == "-p":
+          built_pkgs.add(args[i + 1])
+        elif args[i] == "--features":
+          for f in args[i + 1].split(","):
+            if f.endswith("/visionipc-ion"):
+              enabled_ion.add(f.split("/", 1)[0])
+
+    missing = []
+    for cargo_toml in sorted((repo_root / "rust/crates").glob("*/Cargo.toml")):
+      text = cargo_toml.read_text()
+      if "visionipc-ion =" not in text:
+        continue
+      m = re.search(r'^name\s*=\s*"([^"]+)"', text, re.M)
+      if not m:
+        continue
+      pkg = m.group(1)
+      if pkg in built_pkgs and pkg not in enabled_ion:
+        missing.append(pkg)
+    self.assertEqual(missing, [], f"visionipc-ion feature missing in build-args.json: {missing}")
+
 
 if __name__ == "__main__":
   unittest.main()
