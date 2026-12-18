@@ -23,7 +23,7 @@ on:
       os_version:
         description: 'AGNOS /VERSION the binaries are built for'
         type: choice
-        default: '19.8-carrot-bt1'
+        default: '20.8-carrot-k9'
         options:
           - '19.8-carrot-bt1'
           - '20.8-carrot-k9'
@@ -42,7 +42,7 @@ jobs:
       # the device. The comma still runs 19.8-carrot-bt1, so every push builds
       # that; once the AGNOS 20.8 image (tools/agnos-k9) is installed, a manual
       # run with os_version=20.8-carrot-k9 builds for it.
-      OS_VERSION: ${{ inputs.os_version || '19.8-carrot-bt1' }}
+      OS_VERSION: ${{ inputs.os_version || '20.8-carrot-k9' }}
       PREBUILD_JOBS: '3'
       GIT_LFS_SKIP_SMUDGE: '1'
     steps:
