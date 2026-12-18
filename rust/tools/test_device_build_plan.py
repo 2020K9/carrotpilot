@@ -262,6 +262,7 @@ class Device(unittest.TestCase):
     self.assertFalse((self.root / "rust/bin/openpilot-card").exists())
 
   def test_visionipc_ion_required_in_build_args(self):
+    import re
     repo_root = Path(__file__).resolve().parents[2]
     build_args = json.loads((repo_root / "rust/ci/runtime/build-args.json").read_text())
     built_pkgs = set()
