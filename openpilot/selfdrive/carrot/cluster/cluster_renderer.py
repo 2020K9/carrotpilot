@@ -8462,33 +8462,58 @@ class ClusterUiRenderer:
             out.append((K9L_SIGN_X - 42.0, cy - 42.0, K9L_SIGN_X + 42.0, cy + 42.0))
         return out
 
+    def _k9y_speed_text(self, state: ClusterUiState) -> str:
+        kph = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
+        return str(int(round(display_speed(clamp(kph, 0.0, MAX_SPEED_KPH), self.is_metric))))
+
+    def _k9y_top(self, state: ClusterUiState, signal_lights: tuple[bool, bool]) -> None:
+        x0 = K9L_SCENE_X0 + 24.0
+        signal_y = 30.0
+        speed_base = 140.0
+        kmh_base = 168.0
+        gear_base = 140.0
+        try:
+            s = K9R_SCENE_S if getattr(self, "k9_hud_res", False) else 1.0
+            dy = K9R_SCENE_DY if getattr(self, "k9_hud_res", False) else 0.0
+            rl.rl_push_matrix()
+            try:
+                if abs(s - 1.0) > 1e-6 or abs(dy) > 1e-6:
+                    rl.rl_translatef(K9L_SCENE_X0 * (1.0 - 1.0 / s), -dy / s, 0.0)
+                    rl.rl_scalef(1.0 / s, 1.0 / s, 1.0)
+                left_lit, right_lit = signal_lights
+                for lit, side in ((left_lit, -1.0), (right_lit, 1.0)):
+                    if not lit:
+                        continue
+                    ax = x0 + (30.0 if side > 0.0 else 0.0)
+                    tip = rl.Vector2(ax + side * 20.0, signal_y)
+                    a = rl.Vector2(ax, signal_y - 12.0)
+                    b = rl.Vector2(ax, signal_y + 12.0)
+                    self._k9_turzx_tri(tip, a, b, rl_color(K9_TURZX_SIGNAL))
+                text = self._k9y_speed_text(state)
+                self._k9l_text(text, x0, 0.0, K9L_SPEED_SIZE, K9L_VALUE, numeric=True, glow=True,
+                               base=speed_base)
+                self._k9l_text("km/h", x0, 0.0, K9_TURZX_SUB_SIZE, K9L_MUTED, numeric=True, track=0.06,
+                               base=kmh_base)
+                gear = str(getattr(state, "gear_text", "") or "").strip().upper() or "-"
+                gx = x0 + self._k9l_width(text, K9L_SPEED_SIZE, True) + 18.0
+                self._k9l_text(gear, gx, 0.0, K9L_GEAR_SIZE, K9L_ICE, numeric=True, glow=True,
+                               base=gear_base)
+                cruise = self._cruise_set_speed_text(state) if self._cruise_set_visible(state) else "-"
+                if cruise != "-":
+                    cx = gx + self._k9l_width(gear, K9L_GEAR_SIZE, True) + 18.0
+                    self._k9l_text(cruise, cx, 0.0, 26.0, self._cruise_set_color(state, self._current_theme()),
+                                   numeric=True, base=gear_base)
+            finally:
+                rl.rl_pop_matrix()
+        except Exception as exc:
+            try:
+                print("K9Y_TOP_SKIPPED", type(exc).__name__, flush=True)
+            except Exception:
+                pass
+
     def _k9l_draw_top(self, state: ClusterUiState, signal_lights: tuple[bool, bool]) -> None:
-        theme = self._current_theme()
         cy = K9L_TOP_CY
-        display_speed_kph = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
-        speed_value = int(round(display_speed(clamp(display_speed_kph, 0.0, MAX_SPEED_KPH), self.is_metric)))
-        self._k9l_text(str(speed_value), K9L_CX, 0.0, K9L_SPEED_SIZE, K9L_VALUE, anchor="center", numeric=True, glow=True,
-                       base=K9L_SPEED_BASE)
-        self._k9l_text("km/h", K9L_CX, 0.0, K9_TURZX_SUB_SIZE, K9L_MUTED, anchor="center", numeric=True, track=0.06,
-                       base=K9L_KMH_BASE)
-        gear = str(getattr(state, "gear_text", "") or "").strip().upper() or "-"
-        gx = K9L_CX - K9L_SIDE_DX
-        self._k9l_text(gear, gx, 0.0, K9L_GEAR_SIZE, K9L_ICE, anchor="center", numeric=True, glow=True, cap_cy=cy)
-        rl.draw_ring(rl.Vector2(gx, cy), 33.0, 34.2, 0.0, 360.0, 64, rl.Color(*K9L_CHAMPAGNE, 150))
-        mx = K9L_CX + K9L_SIDE_DX
-        self._k9l_text("MAX", mx, 0.0, 22.0, K9L_LABEL, anchor="center", numeric=True, track=K9L_TRACK, base=K9L_HEAD)
-        cruise = self._cruise_set_speed_text(state) if self._cruise_set_visible(state) else "-"
-        self._k9l_text(cruise, mx, 0.0, 36.0, self._cruise_set_color(state, theme) if cruise != "-" else K9L_DIM,
-                       anchor="center", numeric=True, base=K9L_SPEED_BASE)
-        left_lit, right_lit = signal_lights
-        for lit, side in ((left_lit, -1.0), (right_lit, 1.0)):
-            if not lit:
-                continue
-            ax = K9L_CX + side * 48.0  # ◀ km/h ▶
-            ay = K9L_KMH_BASE - 8.0
-            tip = rl.Vector2(ax + side * 24.0, ay)
-            a, b = rl.Vector2(ax, ay - 14.0), rl.Vector2(ax, ay + 14.0)
-            self._k9_turzx_tri(tip, a, b, rl_color(K9_TURZX_SIGNAL))
+        self._k9y_top(state, signal_lights)
         navi = getattr(state, "navi_live", None)
         self._k9l_draw_navi(state)
         speed = getattr(navi, "speed", None) if navi is not None else None
