@@ -23,6 +23,11 @@ on:
         description: '모델 자산 URL (jetson_model.json 핀의 sha/size가 바뀐 경우에만)'
         required: false
         default: ''
+      target:
+        description: 'both = 호스트 핀 + Springbok 핀, host = 호스트 핀만, springbok = Springbok 핀만'
+        type: choice
+        options: ['both', 'host', 'springbok']
+        default: 'both'
 permissions:
   contents: write
 concurrency:
@@ -30,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.repository == '2020K9/carrotpilot' && !contains(github.event.head_commit.message, '[skip ci]')
+    if: github.repository == '2020K9/carrotpilot' && !contains(github.event.head_commit.message, '[skip ci]') && inputs.target != 'springbok'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -228,5 +233,168 @@ jobs:
           retention-days: 5
           if-no-files-found: ignore
       - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/k9-signing.pem"
+  springbok:
+    needs: release
+    if: always() && github.repository == '2020K9/carrotpilot' && !contains(github.event.head_commit.message, '[skip ci]') && inputs.target != 'host' && (needs.release.result == 'success' || needs.release.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out the rust recipe branch
+        uses: actions/checkout@v4
+        with:
+          ref: rust
+          path: rust-src
+          fetch-depth: 1
+      - name: Require the K9 signing key for Springbok
+        env:
+          KEY: ${{ secrets.K9_JETLINK_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEY:-}" ]; then
+            echo "::error::K9_JETLINK_SIGNING_KEY secret이 없습니다. 폰 워커에서 등록한 뒤 다시 실행하세요."
+            exit 1
+          fi
+          umask 077
+          { printf '%s' "$KEY"; printf '\n'; } > "$RUNNER_TEMP/k9-signing.pem"
+          chmod 600 "$RUNNER_TEMP/k9-signing.pem"
+      - name: Install signing dependency for Springbok
+        run: python3 -m pip install --quiet pycryptodome
+      - name: Download the pinned host bundle and the Springbok model
+        working-directory: rust-src
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sb"
+          python3 - "$RUNNER_TEMP/sb" <<'PY'
+          import json, sys, urllib.request
+          out = sys.argv[1]
+          host = json.load(open('rust/crates/jetlink/data/host_release.json'))
+          spec = json.load(open('rust/crates/jetlink/data/springbok_onnx_v1.json'))
+          url = ('https://github.com/2020K9/carrotpilot/releases/download/k9-springbok-'
+                 + spec['sha256'][:16] + '/big_driving_supercombo.onnx')
+          print('host', host['source_commit'][:12], host['bundle']['size'], host['model']['sha256'][:12])
+          print('model', url, spec['nbytes'])
+          urllib.request.urlretrieve(host['bundle']['url'], out + '/base.tar.gz')
+          urllib.request.urlretrieve(url, out + '/springbok.onnx')
+          PY
+      - name: Build and sign the Springbok release
+        working-directory: rust-src
+        env:
+          OUT: ${{ runner.temp }}/sb/out
+        run: |
+          set -euo pipefail
+          python3 tools/k9-models/springbok_release.py \
+            --base-bundle "$RUNNER_TEMP/sb/base.tar.gz" \
+            --onnx "$RUNNER_TEMP/sb/springbok.onnx" \
+            --key "$RUNNER_TEMP/k9-signing.pem" \
+            --out "$OUT"
+      - name: Verify the Springbok manifest against the boot gate contract
+        working-directory: rust-src
+        env:
+          OUT: ${{ runner.temp }}/sb/out
+          BASE: ${{ runner.temp }}/sb/base.tar.gz
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, tarfile
+          sys.path.insert(0, os.path.join(os.getcwd(), 'tools/jetlink'))
+          import update_host
+          out = os.environ['OUT']
+          host = json.load(open('rust/crates/jetlink/data/host_release.json'))
+          spec = json.load(open('rust/crates/jetlink/data/springbok_onnx_v1.json'))
+          manifest = json.load(open(out + '/springbok_host_release.json'))
+          update_host.verify_signature(manifest)
+          update_host.validate_manifest(manifest)
+          assert manifest['storage_format'] == 1
+          assert manifest['source_commit'] != host['source_commit'], 'Springbok must differ from the host pin'
+          prefix = 'https://github.com/2020K9/carrotpilot/releases/download/'
+          assert manifest['bundle']['url'] == prefix + 'k9-jetlink-host-' + manifest['source_commit'] + '/precompiled-runtime.tar.gz'
+          assert manifest['model']['sha256'] == spec['sha256'] and manifest['model']['size'] == spec['nbytes']
+          assert manifest['model']['url'] == prefix + 'k9-springbok-' + spec['sha256'][:16] + '/big_driving_supercombo.onnx'
+          with tarfile.open(os.environ['BASE']) as archive:
+            base_names = {entry.name for entry in archive if entry.isfile()}
+          with tarfile.open(out + '/precompiled-runtime.tar.gz') as archive:
+            new_names = {entry.name for entry in archive if entry.isfile()}
+            assert new_names == base_names, 'Springbok bundle file list changed'
+            assert archive.extractfile('SOURCE_COMMIT').read().decode().strip() == manifest['source_commit']
+            for name in ('jetson_model.json', 'cinque_v2.json'):
+              pin = json.load(archive.extractfile('openpilot/selfdrive/modeld/jetlink/' + name))
+              assert (pin['sha256'], pin['nbytes']) == (manifest['model']['sha256'], manifest['model']['size'])
+          print('springbok manifest ok', manifest['source_commit'][:12],
+                manifest['bundle']['size'], 'bytes', manifest['model']['sha256'][:12])
+          PY
+      - name: Create the immutable Springbok release
+        working-directory: rust-src
+        env:
+          OUT: ${{ runner.temp }}/sb/out
+        run: |
+          set -euo pipefail
+          sha=$(python3 -c "import json;print(json.load(open('$OUT/springbok_host_release.json'))['source_commit'])")
+          size=$(python3 -c "import json;print(json.load(open('$OUT/springbok_host_release.json'))['bundle']['size'])")
+          digest=$(python3 -c "import json;print(json.load(open('$OUT/springbok_host_release.json'))['bundle']['sha256'])")
+          (cd "$OUT" && sha256sum precompiled-runtime.tar.gz > precompiled-runtime.tar.gz.sha256)
+          tag="k9-jetlink-host-$sha"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "릴리스 $tag 가 이미 있습니다. 자산은 그대로 둡니다."
+          else
+            gh release create "$tag" \
+              --target "$sha" \
+              --title "K9 JetLink Springbok $(printf '%.8s' "$sha") - 자동 서명 젯슨 묶음" \
+              --notes "K9 서명 Springbok 젯슨 런타임 묶음입니다. source_commit \`$sha\`, precompiled-runtime.tar.gz sha256 \`$digest\`, $size 바이트. 같은 릴리스의 springbok_host_release.json이 이 묶음의 서명 매니페스트이고, 콤마의 rust/crates/jetlink/data/springbok_host_release.json이 이 릴리스를 가리킵니다." \
+              "$OUT/precompiled-runtime.tar.gz" \
+              "$OUT/precompiled-runtime.tar.gz.sha256" \
+              "$OUT/springbok_host_release.json"
+          fi
+      - name: Point the rust Springbok pin at the new release
+        env:
+          OUT: ${{ runner.temp }}/sb/out
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, sys, time
+          repo, branch = '2020K9/carrotpilot', 'rust'
+          path = 'rust/crates/jetlink/data/springbok_host_release.json'
+          content = open(os.environ['OUT'] + '/springbok_host_release.json', 'rb').read()
+          manifest = json.loads(content)
+          message = ('chore(jetlink): %s Springbok 호스트 묶음 자동 서명 핀 [skip ci]\n\n'
+                     '- source_commit %s, precompiled-runtime.tar.gz %d bytes\n'
+                     '- GitHub Actions k9-jetlink-release(springbok) 실행이 만든 서명 매니페스트입니다.' %
+                     (manifest['source_commit'][:7], manifest['source_commit'], manifest['bundle']['size']))
+          def gh(*args, stdin=None):
+            run = subprocess.run(['gh', *args], input=stdin, capture_output=True, text=True)
+            if run.returncode:
+              sys.exit('::error::gh ' + ' '.join(args[:2]) + ' 실패: ' + (run.stderr or '').strip()[:300])
+            return run.stdout
+          for attempt in range(4):
+            tip = json.loads(gh('api', 'repos/%s/git/ref/heads/%s' % (repo, branch)))['object']['sha']
+            current = base64.b64decode(json.loads(
+              gh('api', 'repos/%s/contents/%s?ref=%s' % (repo, path, branch)))['content'])
+            if current == content:
+              print('Springbok 핀이 이미 최신입니다:', tip[:12])
+              sys.exit(0)
+            base_tree = json.loads(gh('api', 'repos/%s/git/commits/%s' % (repo, tip)))['tree']['sha']
+            blob = json.loads(gh('api', '--method', 'POST', 'repos/%s/git/blobs' % repo, '--input', '-',
+                                 stdin=json.dumps({'content': base64.b64encode(content).decode(),
+                                                   'encoding': 'base64'})))['sha']
+            tree = json.loads(gh('api', '--method', 'POST', 'repos/%s/git/trees' % repo, '--input', '-',
+                                 stdin=json.dumps({'base_tree': base_tree,
+                                                   'tree': [{'path': path, 'mode': '100644',
+                                                             'type': 'blob', 'sha': blob}]})))['sha']
+            commit = json.loads(gh('api', '--method', 'POST', 'repos/%s/git/commits' % repo, '--input', '-',
+                                   stdin=json.dumps({'message': message, 'tree': tree,
+                                                     'parents': [tip]})))['sha']
+            move = subprocess.run(['gh', 'api', '--method', 'PATCH',
+                                   'repos/%s/git/refs/heads/%s' % (repo, branch), '--input', '-'],
+                                  input=json.dumps({'sha': commit, 'force': False}),
+                                  capture_output=True, text=True)
+            if move.returncode == 0:
+              print('Springbok 핀을 rust에 올렸습니다:', commit[:12], '←', manifest['source_commit'][:12])
+              sys.exit(0)
+            print('참조 갱신 재시도 %d/4: %s' % (attempt + 1, (move.stderr or '').strip()[:160]))
+            time.sleep(5)
+          sys.exit('::error::Springbok 핀 커밋을 rust에 올리지 못했습니다.')
+          PY
+      - name: Remove the Springbok signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/k9-signing.pem"
