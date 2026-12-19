@@ -7,6 +7,31 @@ use std::time::{Duration, Instant};
 const DEFAULT_HOST: &[u8] = include_bytes!("../../data/host_release.json");
 const SPRINGBOK_HOST: &[u8] = include_bytes!("../../data/springbok_host_release.json");
 
+// Scheduling hint only. The boot gate still verifies the full signed manifest
+// and the runtime still has to provide the requested model. Unknown, changed,
+// USB-only and development pins retain the initial Wi-Fi wait.
+fn same_signed_release(hello: &Value, release: &[u8]) -> bool {
+    if hello["carrot_host"] != "jetson" {
+        return false;
+    }
+    let key = if hello["carrot_boot_update_v1"] == true {
+        "usb_source_commit"
+    } else {
+        "carrot_source_commit"
+    };
+    let Some(commit) = hello[key].as_str().filter(|commit| commit.len() == 40) else {
+        return false;
+    };
+    let Ok(pin) = serde_json::from_slice::<Value>(release) else {
+        return false;
+    };
+    pin.get("delivery").is_none()
+        && pin["signature"]
+            .as_str()
+            .is_some_and(|signature| !signature.is_empty())
+        && pin["source_commit"].as_str() == Some(commit)
+}
+
 // Only a published K9 release can change the boot pin. The Jetson verifies
 // the Ed25519 signature and both release assets before activation.
 fn boot_release<'a>(pick: &str, candidate: &'a [u8]) -> Result<&'a [u8], Error> {
@@ -46,6 +71,25 @@ fn boot_release<'a>(pick: &str, candidate: &'a [u8]) -> Result<&'a [u8], Error> 
 }
 
 impl<T: Transport> Client<T> {
+    /// True when the 4 s initial Wi-Fi profile wait is redundant: the Jetson
+    /// already reports the signed release this comma pins for it. No network is
+    /// needed to confirm that pin; provisioning keeps running in the worker and
+    /// is pumped during normal operation.
+    pub(super) fn wifi_initial_wait(&self, hello: &Value) -> bool {
+        let mut release = DEFAULT_HOST;
+        if self.transport.gadget() {
+            if let Some(app) = &self.app {
+                let Ok(pick) = crate::jetson_pick::read(&app.cache) else {
+                    return true;
+                };
+                let Ok(selected) = boot_release(&pick, SPRINGBOK_HOST) else {
+                    return true;
+                };
+                release = selected;
+            }
+        }
+        !same_signed_release(hello, release)
+    }
     pub(super) fn boot_update(&mut self, hello: &Value) -> Result<(), Error> {
         if hello["carrot_host"] != "jetson" || hello["carrot_boot_update_v1"] != true {
             return Ok(());
@@ -101,6 +145,97 @@ impl<T: Transport> Client<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wifi_wait_hint_only_for_existing_signed_jetson() {
+        let commit = "d".repeat(40);
+        let signed = |extra: Value| {
+            let mut pin = serde_json::json!({"source_commit": commit.clone(), "signature": "example"});
+            if let (Some(pin), Some(extra)) = (pin.as_object_mut(), extra.as_object()) {
+                pin.extend(extra.clone());
+            }
+            serde_json::to_vec(&pin).unwrap()
+        };
+        let release = signed(serde_json::json!({}));
+        for gate in [true, false] {
+            let field = if gate {
+                "usb_source_commit"
+            } else {
+                "carrot_source_commit"
+            };
+            let mut hello = serde_json::json!({
+                "carrot_host": "jetson",
+                "carrot_boot_update_v1": gate,
+            });
+            hello[field] = serde_json::json!(commit);
+            assert!(same_signed_release(&hello, &release));
+            let mut mac = hello.clone();
+            mac["carrot_host"] = serde_json::json!("mac");
+            assert!(!same_signed_release(&mac, &release));
+            let mut other = hello.clone();
+            other[field] = serde_json::json!("a".repeat(40));
+            assert!(!same_signed_release(&other, &release));
+            let mut missing = hello.clone();
+            missing[field] = Value::Null;
+            assert!(!same_signed_release(&missing, &release));
+            assert!(!same_signed_release(
+                &hello,
+                &signed(serde_json::json!({"delivery": "usb"}))
+            ));
+            assert!(!same_signed_release(
+                &hello,
+                &signed(serde_json::json!({"signature": ""}))
+            ));
+            let mut unsigned: Value = serde_json::from_slice(&release).unwrap();
+            unsigned.as_object_mut().unwrap().remove("signature");
+            assert!(!same_signed_release(
+                &hello,
+                &serde_json::to_vec(&unsigned).unwrap()
+            ));
+            assert!(!same_signed_release(&hello, b"{"));
+        }
+    }
+
+    struct IdleWire;
+    impl Transport for IdleWire {
+        fn send(&mut self, _: &[u8], _: Deadline) -> Result<(), Error> {
+            Ok(())
+        }
+        fn receive(&mut self, _: Deadline) -> Result<super::super::Message, Error> {
+            Err(Error::Closed)
+        }
+        fn close(&mut self) {}
+    }
+
+    #[test]
+    fn wifi_initial_wait_uses_the_selected_pinned_release() {
+        let cache = tempfile::tempdir().unwrap();
+        let client = Client::app(IdleWire, cache.path().to_owned());
+        let default_pin: Value = serde_json::from_slice(DEFAULT_HOST).unwrap();
+        let commit = default_pin["source_commit"].as_str().unwrap().to_owned();
+        let hello = serde_json::json!({
+            "carrot_host": "jetson",
+            "carrot_boot_update_v1": false,
+            "carrot_source_commit": commit,
+        });
+        assert!(!client.wifi_initial_wait(&hello));
+        let changed = serde_json::json!({
+            "carrot_host": "jetson",
+            "carrot_boot_update_v1": false,
+            "carrot_source_commit": "0".repeat(40),
+        });
+        assert!(client.wifi_initial_wait(&changed));
+        // A Springbok pick is pinned by springbok_host_release.json, not the default pin.
+        crate::jetson_pick::save(cache.path(), "springbok-v1").unwrap();
+        assert!(client.wifi_initial_wait(&hello));
+        let springbok: Value = serde_json::from_slice(SPRINGBOK_HOST).unwrap();
+        let springbok_hello = serde_json::json!({
+            "carrot_host": "jetson",
+            "carrot_boot_update_v1": false,
+            "carrot_source_commit": springbok["source_commit"],
+        });
+        assert!(!client.wifi_initial_wait(&springbok_hello));
+    }
 
     #[test]
     fn jetson_pick_boot_keeps_other_models_and_rejects_wrong_identity() {

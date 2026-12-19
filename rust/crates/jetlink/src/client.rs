@@ -789,7 +789,20 @@ impl<T: Transport> Client<T> {
         }
         if hello["carrot_wifi_v1"] == true {
             self.wifi = Some(crate::wifi::Publisher::spawn()?);
-            self.provision_wifi(true)?;
+            // No network is needed to confirm a matching signed pin. Keep
+            // provisioning in the worker and pump it during normal operation.
+            // Unknown, changed, USB-only and development pins retain the wait.
+            let started = std::time::Instant::now();
+            let wait_wifi = self.wifi_initial_wait(&hello);
+            self.provision_wifi(wait_wifi)?;
+            crate::diag::log(
+                self.app.as_ref().map(|app| app.cache.as_path()),
+                format!(
+                    "jetlink_boot wifi_wait={wait_wifi} seconds={:.3} gate={}",
+                    started.elapsed().as_secs_f64(),
+                    hello["carrot_boot_update_v1"] == true
+                ),
+            );
         }
         self.boot_update(&hello)?;
         self.start_hud(&hello);
