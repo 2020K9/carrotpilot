@@ -1,0 +1,86 @@
+"""The fast path must not select a release or engine: it only hints and prefetches the pinned Orin plan.
+PEAK USB kernel-module reuse from the upstream change is not taken in K9 carrot-wip (keeps the K9 driver)."""
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'third_party/jetlink'))
+from jetlink import plan_warmup
+from openpilot.selfdrive.modeld.jetlink import startup
+
+
+@pytest.mark.parametrize('gate', [True, False])
+def test_network_wait_hint_only_for_existing_signed_jetson(gate, monkeypatch):
+  commit = 'd'*40
+  selected = {'source_commit': commit, 'signature': 'example'}
+  monkeypatch.setattr(startup, 'selected_release', lambda *a, **kw: selected)
+  field = 'usb_source_commit' if gate else 'carrot_source_commit'
+  peer = {'carrot_host': 'jetson', startup.CAPABILITY: gate, field: commit}
+  assert startup.same_signed_release(peer)
+  assert not startup.same_signed_release(dict(peer, carrot_host='mac'))
+  assert not startup.same_signed_release({**peer, field: 'a'*40})
+  assert not startup.same_signed_release({**peer, field: None})
+  selected['delivery'] = 'usb'
+  assert not startup.same_signed_release(peer)
+  selected.pop('delivery')
+  selected.pop('signature')
+  assert not startup.same_signed_release(peer)
+
+
+def test_wi_fi_wait_is_deferred_only_for_a_matching_signed_release():
+  here = Path(__file__).resolve().parent
+  daemon = (here.parents[1] / 'openpilot/selfdrive/modeld/jetlink/daemon.py').read_text()
+  assert 'wait_wifi = not same_signed_release(peer)' in daemon
+  assert 'wifi.send(client, initial=wait_wifi)' in daemon
+  assert "time.sleep(.25 if handed_off and TRANSPORT_MODE == 'usb' else 2)" in daemon
+  boot_update = (here / 'boot_update.py').read_text()
+  assert 'while enabled() and not runtime_ready():\n    time.sleep(.1)' in boot_update
+
+
+@pytest.mark.skipif(not hasattr(os, 'O_NOFOLLOW'), reason='Linux Jetson')
+def test_unique_model_pin_only(tmp_path, monkeypatch):
+  calls = []
+  monkeypatch.setattr(plan_warmup, '_read', lambda path, seconds: calls.append(path))
+  pin = tmp_path/'pin'
+  folder = tmp_path/'engines'
+  folder.mkdir()
+  plan = folder/('a'*16+'.trt10.3.0.Orin-sm87.plan')
+  plan.touch()
+  for value in ('{', 'null', '{"sha256":"*"}', json.dumps({'sha256': 'b'*64})):
+    pin.write_text(value)
+    plan_warmup.warm(tmp_path, pin)
+  assert not calls
+  pin.write_text(json.dumps({'sha256': 'a'*64}))
+  plan_warmup.warm(tmp_path, pin)
+  assert not calls
+  (tmp_path/'last-loaded.json').write_text(json.dumps({'sha256': 'a'*64, 'backend': 'trt'}))
+  plan_warmup.warm(tmp_path, pin)
+  assert calls == [plan]
+  (folder/('a'*16+'.trt10.4.0.Orin-sm87.plan')).touch()
+  plan_warmup.warm(tmp_path, pin)
+  assert calls == [plan]
+
+
+@pytest.mark.skipif(not hasattr(os, 'O_NOFOLLOW'), reason='Linux Jetson')
+def test_read_bounded_cancelled_and_no_symlinks(tmp_path, monkeypatch, capsys):
+  stopped = threading.Event()
+  monkeypatch.setattr(plan_warmup, 'stop', stopped)
+  pin = tmp_path/'pin'
+  pin.write_text(json.dumps({'sha256': 'a'*64}))
+  (tmp_path/'last-loaded.json').write_text(json.dumps({'sha256': 'a'*64, 'backend': 'trt'}))
+  (tmp_path/'engines').mkdir()
+  plan = tmp_path/'engines'/('a'*16+'.trt10.3.0.Orin-sm87.plan')
+  plan.symlink_to(pin)
+  plan_warmup.warm(tmp_path, pin)
+  assert not capsys.readouterr().out
+  plan.unlink()
+  plan.write_bytes(b'hello')
+  plan_warmup.warm(tmp_path, pin)
+  assert 'prefetch_bytes=5 ' in capsys.readouterr().out
+  stopped.set()
+  plan_warmup.warm(tmp_path, pin)
+  assert 'prefetch_bytes=0 ' in capsys.readouterr().out

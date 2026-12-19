@@ -40,6 +40,13 @@ ExecStart=
 ExecStart=/opt/carrot-jetlink/venv/bin/python /opt/carrot-jetlink/current/tools/jetlink/boot_display.py
 """
 
+# 2026-12-19: 6-core Orin Nano Super core split. Inference 0-1, CPU displays (HUD, boot screen) 2-5.
+CPU_AFFINITY = {
+  'carrot-jetlink.service': '0 1',
+  'carrot-jetlink-hud.service': '2 3 4 5',
+  'carrot-jetlink-boot-display.service': '2 3 4 5',
+}
+
 PERFORMANCE_UNIT = """[Unit]
 Description=Read-only Jetson performance samples for route diagnostics
 PartOf=carrot-jetlink.service
@@ -187,6 +194,19 @@ def bootstrap(root, source, defer_this_boot=False):
     os.sync()
 
 
+def configure_cpu_affinity(root, systemd):
+  """Keep the 6-core Orin split on images whose base units predate it (2026-12-19).
+
+  Driving model inference (carrot-jetlink) keeps cores 0-1 and the Orin GPU; the CPU-rendered HUD
+  (Mesa llvmpipe) and the boot diagnostic screen use cores 2-5. The units of fresh installs carry the
+  same values; these drop-ins override an older installed unit on boot and after updates.
+  """
+  for unit, cpus in CPU_AFFINITY.items():
+    folder = systemd / (unit + '.d')
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'cpu-affinity.conf').write_text(f'[Service]\nCPUAffinity={cpus}\n')
+
+
 def configure(root, source):
   root = Path(root)
   bootstrap(root, source)
@@ -195,6 +215,7 @@ def configure(root, source):
     from power_setup import configure as configure_power
     configure_power(root, source)
   systemd = root / 'etc/systemd/system'
+  configure_cpu_affinity(root, systemd)
   command = '/opt/carrot-jetlink/venv/bin/python /opt/carrot-jetlink/updater/update_host.py'
   units = {
     'carrot-jetlink-update-apply.service': f'''[Unit]

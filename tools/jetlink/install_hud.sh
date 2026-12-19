@@ -30,6 +30,7 @@ Environment=OMP_NUM_THREADS=1
 Environment=LANG=C.UTF-8
 ExecStart=$ROOT/venv/bin/python $ROOT/carrot/tools/jetlink/hud.py
 Nice=19
+# 6-core Orin: CPU-rendered HUD (Mesa llvmpipe, LP_NUM_THREADS=4) uses cores 2-5; inference keeps 0-1.
 CPUAffinity=2 3 4 5
 Restart=always
 RestartSec=3

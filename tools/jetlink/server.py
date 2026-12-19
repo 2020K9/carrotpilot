@@ -7,8 +7,35 @@ import time
 
 CHECK_IMPORTS = '--check-imports' in sys.argv
 
+# 2026-12-19 (대감님 "gpu안쓰게할꺼야" · "처음부터 cpu로 쓰게해라"): Jetson Orin Nano Super has 6 cores.
+# Driving model inference (carrot-jetlink.service) keeps cores 0-1 and the Orin GPU to itself; the CPU
+# HUD (carrot-jetlink-hud.service, Mesa llvmpipe) is pinned to cores 2-5. systemd sets CPUAffinity in
+# the unit; this is the in-process fallback when an installed unit does not carry it yet.
+INFERENCE_CPUS = (0, 1)
+
+
+def pin_inference_cpus(cpus=INFERENCE_CPUS, get_affinity=None, set_affinity=None):
+  """Pin this process to the inference cores (0-1). Returns the applied core list, or None."""
+  get_affinity = get_affinity or getattr(os, 'sched_getaffinity', None)
+  set_affinity = set_affinity or getattr(os, 'sched_setaffinity', None)
+  if get_affinity is None or set_affinity is None:
+    print('Jetson inference CPU affinity unavailable on this platform', file=sys.stderr, flush=True)
+    return None
+  try:
+    chosen = sorted(set(cpus) & set(get_affinity(0)))
+    if not chosen:
+      raise OSError(f'none of cores {list(cpus)} available')
+    set_affinity(0, set(chosen))
+    print(f'Jetson inference CPU affinity: {chosen}', flush=True)
+    return chosen
+  except OSError as exc:
+    print(f'Jetson inference CPU affinity not set: {exc}', file=sys.stderr, flush=True)
+    return None
+
+
 if __name__ == '__main__' and not CHECK_IMPORTS:
   if Path('/etc/nv_tegra_release').is_file():
+    pin_inference_cpus()
     from k9_tailscale import start_as_root as k9_tailscale  # 2026-12-01: hand-installed Tailscale survives reboot
     k9_tailscale()
     from install_updates import migrate_running_release
@@ -16,12 +43,18 @@ if __name__ == '__main__' and not CHECK_IMPORTS:
     from k9_nf_cleanup import start_as_root as k9_nf_cleanup  # 2026-11-25: retired NaN tracer / logkeep leftovers
     k9_nf_cleanup()
   from boot_update import wait_for_runtime
+  print(f'jetlink_boot gate_wait_at={time.monotonic():.3f}', flush=True)
   wait_for_runtime()
+  print(f'jetlink_boot approved_at={time.monotonic():.3f}', flush=True)
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'third_party/jetlink'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == '__main__' and not CHECK_IMPORTS and Path('/etc/nv_tegra_release').is_file():
+  from jetlink import plan_warmup
+  if '--cache' in sys.argv and sys.argv.index('--cache')+1 < len(sys.argv):
+    plan_warmup.start(sys.argv[sys.argv.index('--cache')+1], ROOT/'openpilot/selfdrive/modeld/jetlink/jetson_model.json')
 from hud_protocol import HUD_CAPABILITY, HUD_MESSAGE, MAX_HUD_BYTES, HUD_PACKET, HEADER
 from hud_navi import CAPABILITY as NAVI_CAPABILITY, MESSAGE as NAVI_MESSAGE, HostForwarder
 from hud_navi import PUMP_CAPABILITY
@@ -312,7 +345,9 @@ if __name__ == '__main__':
     raise SystemExit(0)
   if Path('/etc/nv_tegra_release').is_file():
     from blink_driver import prepare_optional
+    print(f'jetlink_boot imports_at={time.monotonic():.3f}', flush=True)
     prepare_optional()
+    print(f'jetlink_boot adapters_at={time.monotonic():.3f}', flush=True)
     health_worker()
   server.Session = CarrotSession
   raise SystemExit(server.main())

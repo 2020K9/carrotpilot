@@ -49,6 +49,55 @@ def snapshot_status(now=None):
 # Jetson HUD: 10 FPS (K9HudNavdy 3 3D board and its FPS restart removed 11/21)
 K9_FPS_BASE = 10
 
+# 2026-12-19 (대감님 "gpu안쓰게할꺼야" · "처음부터 cpu로 쓰게해라"): the Jetson HUD always draws on the CPU
+# (Mesa llvmpipe) and never on the NVIDIA GPU; the Orin GPU is left to the driving model.
+# Jetson Xorg is the NVIDIA Tegra server, so the raylib/GLFW window used libGLX_nvidia (GPU) and its
+# draws shared the Orin GPU with the driving model. The same picture is drawn by Mesa llvmpipe
+# (software OpenGL, Ubuntu libglx-mesa0 + libgl1-mesa-dri) instead: the glvnd loader is told to use
+# the Mesa vendor and Mesa to stay in software. The shaders and draw calls stay identical.
+# Orin Nano Super has 6 cores: carrot-jetlink (inference) keeps 0-1, the HUD uses 2-5 and 4 llvmpipe threads.
+HUD_CPUS = (2, 3, 4, 5)
+MESA_GLX = ('/usr/lib/aarch64-linux-gnu/libGLX_mesa.so.0', '/usr/lib/x86_64-linux-gnu/libGLX_mesa.so.0',
+            '/usr/lib64/libGLX_mesa.so.0')
+MESA_SWRAST = ('/usr/lib/aarch64-linux-gnu/dri/swrast_dri.so', '/usr/lib/x86_64-linux-gnu/dri/swrast_dri.so',
+               '/usr/lib64/dri/swrast_dri.so')
+CPU_RENDER_ENV = {'__GLX_VENDOR_LIBRARY_NAME': 'mesa', 'LIBGL_ALWAYS_SOFTWARE': '1', 'GALLIUM_DRIVER': 'llvmpipe',
+                  'LP_NUM_THREADS': str(len(HUD_CPUS))}
+RENDERER = {'mode': None, 'affinity': None}
+
+
+def use_cpu_renderer(environ=os.environ, exists=os.path.exists):
+  """Select software (CPU) OpenGL before raylib loads libGL. Returns 'cpu', or 'gpu' when Mesa is missing."""
+  if any(exists(a) for a in MESA_GLX) and any(exists(b) for b in MESA_SWRAST):
+    environ.update(CPU_RENDER_ENV)
+    RENDERER['mode'] = 'cpu'
+    print(f'HUD renderer: cpu (Mesa llvmpipe, LP_NUM_THREADS={CPU_RENDER_ENV["LP_NUM_THREADS"]})', flush=True)
+  else:
+    print('HUD CPU renderer unavailable (Mesa libGLX_mesa/swrast_dri missing); drawing on the GPU', file=sys.stderr,
+          flush=True)
+    RENDERER['mode'] = 'gpu'
+  return RENDERER['mode']
+
+
+def pin_hud_cpus(cpus=HUD_CPUS, get_affinity=None, set_affinity=None):
+  """Pin the HUD to cores 2-5; the unit sets CPUAffinity too, this is the fallback when it does not."""
+  get_affinity = get_affinity or getattr(os, 'sched_getaffinity', None)
+  set_affinity = set_affinity or getattr(os, 'sched_setaffinity', None)
+  if get_affinity is None or set_affinity is None:
+    print('HUD CPU affinity unavailable on this platform', file=sys.stderr, flush=True)
+    return RENDERER['affinity']
+  try:
+    chosen = sorted(set(cpus) & set(get_affinity(0)))
+    if not chosen:
+      raise OSError(f'none of cores {list(cpus)} available')
+    set_affinity(0, set(chosen))
+    RENDERER['affinity'] = chosen
+    print(f'HUD CPU affinity: {chosen}', flush=True)
+  except OSError as exc:
+    print(f'HUD CPU affinity not set: {exc}', file=sys.stderr, flush=True)
+    RENDERER['affinity'] = None
+  return RENDERER['affinity']
+
 
 def require_usb_display(scan, expected):
   product = scan(expected)
@@ -238,6 +287,9 @@ class RemoteSubMaster:
 
 def main():
   MARKS.setdefault('hud_start', time.monotonic())
+  # Must happen before the first raylib/pyray import (hud_health -> cluster_renderer loads libGL).
+  pin_hud_cpus()
+  use_cpu_renderer()
   if '--help' not in sys.argv:
     from boot_update import wait_for_runtime
     wait_for_runtime()
@@ -351,7 +403,8 @@ def main():
         signal_color, signal_held, signal_online = remote_signals.status()
         display_metrics['signal_display'] = dict(enabled=remote_signals.enabled, color=signal_color,
                                                 held=signal_held, online=signal_online)
-        tmp.write_text(json.dumps({'updated': now, **display_metrics, 'snapshot': snapshot_status(now),
+        tmp.write_text(json.dumps({'updated': now, **display_metrics, 'renderer': RENDERER.get('mode'),
+                                  'hud_affinity': RENDERER.get('affinity'), 'snapshot': snapshot_status(now),
                                   'vehicle_network_address': VehicleNetworkAddress().address(),
                                   'vehicle_cpu': stats.cpu_core_percents,
                                   'vehicle_memory_percent': stats.memory_used_percent}))

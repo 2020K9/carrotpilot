@@ -86,5 +86,7 @@ def test_refresh_selects_committed_release_and_repairs_hud(base, tmp_path, monke
   assert (root/'var/spool/anacron').is_dir() and (root/'etc/openvpn').is_dir()
   assert 'WorkingDirectory=/var/log/carrot-jetlink-hud' in (
     root/'etc/systemd/system/carrot-jetlink-hud.service.d/log-directory.conf').read_text()
+  assert 'CPUAffinity=2 3 4 5' in (
+    root/'etc/systemd/system/carrot-jetlink-hud.service.d/cpu-affinity.conf').read_text()
   assert json.loads((setup/'IMAGE.json').read_text()) == marker
   audit_unprovisioned(root, setup)

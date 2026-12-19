@@ -24,7 +24,7 @@ from openpilot.selfdrive.modeld.jetlink.scheduling import UsbCompletionPriority
 from openpilot.selfdrive.modeld.jetlink.contracts import JETSON_SPEC, model_name
 from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loaded
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, wait_for_boot_update,
-                                                       RuntimeHandoff, ConnectionStartup)
+                                                       RuntimeHandoff, ConnectionStartup, same_signed_release)
 from jetlink.client import JetlinkClient
 from jetlink.transport.base import LinkError, LinkTimeout
 from jetlink.transport.ffs import FfsTransport
@@ -574,6 +574,7 @@ def main():
         transport = None
         usb_priority = UsbCompletionPriority()
         preparing = False
+        handed_off = False
         startup.begin(time.monotonic())
         try:
           publish('connecting', peer=peer, protocol=protocol.version)
@@ -652,10 +653,15 @@ def main():
           validate_speed(speed, TRANSPORT_MODE, peer=peer, selected=session_mode())
           ACTIVE_UDC = udc
           if peer.get(WIFI_CAPABILITY) is True:
+            # No network is needed to confirm a matching signed pin. Keep
+            # provisioning in the worker and pump it during normal operation.
+            # Unknown, changed, USB-only and development pins retain the wait.
+            started = time.monotonic()
+            wait_wifi = not same_signed_release(peer)
             wifi = WifiPublisher()
-            # Provision before ensure_engine: a new host may need Internet to
-            # fetch its first model. This is outside every model frame deadline.
-            wifi.send(client, initial=True)
+            wifi.send(client, initial=wait_wifi)
+            log.info('jetlink_boot wifi_wait=%s seconds=%.3f gate=%s', wait_wifi, time.monotonic()-started,
+                     peer.get(BOOT_UPDATE_CAPABILITY) is True)
           from tools.jetlink.host_reboot import Client as HostReboot  # noqa: TID251 -- shared standalone host protocol
           # Jetson reboot also while the Jetson is still loading/waiting (대감님 11/21 15:21): before this
           # only the ready loop forwarded the request, so a stuck Jetson answered "not connected".
@@ -695,6 +701,7 @@ def main():
           startup.ready_once = True
           serve_local(listener, client, peer, wifi)
         except RuntimeHandoff as exc:
+          handed_off = True
           log.info('%s', exc)
           publish('connecting', peer=peer, preparation={'stage': 'runtime-handoff'})
         except PreparationDeferred as exc:
@@ -741,7 +748,7 @@ def main():
             cable = owner = None
           peer = None
           SESSION_MODE = TRANSPORT_MODE
-        time.sleep(2)
+        time.sleep(.25 if handed_off and TRANSPORT_MODE == 'usb' else 2)
     finally:
       close_resources(cable, owner, listener)
       Path(SOCKET).unlink(missing_ok=True)

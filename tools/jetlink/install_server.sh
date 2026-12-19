@@ -28,6 +28,8 @@ Environment=PYTHONUNBUFFERED=1
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
 ExecStart=$ROOT/venv/bin/python $ROOT/carrot/tools/jetlink/server.py --backend trt --transport usb --cache $ROOT/cache --control-socket $ROOT/control.sock
+# 6-core Orin: driving model inference keeps cores 0-1; the CPU HUD (llvmpipe) uses 2-5.
+CPUAffinity=0 1
 Restart=always
 RestartSec=3
 TimeoutStopSec=15

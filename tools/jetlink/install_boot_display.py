@@ -43,7 +43,7 @@ ExecStart=/opt/carrot-jetlink/venv/bin/python /usr/local/lib/carrot-jetlink/boot
 Restart=always
 RestartSec=3
 Nice=19
-CPUAffinity=0 1
+CPUAffinity=2 3 4 5
 UMask=0077
 [Install]
 WantedBy=multi-user.target
