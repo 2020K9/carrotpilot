@@ -1,0 +1,55 @@
+name: Discord update watch
+
+# carrotpilot / 당근 / 러스트 / kovapilot 저장소의 새 커밋·새 브랜치를 확인해
+# 담당 디스코드 웹후크로 한국어 Embed를 보낸다.
+# 이전 피클 scheduled action(📢 carrotpilot 업데이트 디스코드 알림)의 GitHub Actions 판.
+# 상태는 ci-state 브랜치의 discord_watch.json에만 기록한다(감시 브랜치에 커밋 안 쌓임).
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "true면 디스코드로 보내지 않고 알림 JSON만 로그에 출력"
+        type: boolean
+        default: false
+      test_notify:
+        description: "true면 mine·carrot·rust·kova 웹후크로 연결 점검 메시지 1회 전송"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: discord-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: github.repository == '2020K9/carrotpilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch watch scripts from rust branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/discord-watch"
+          for file in watch_common.py discord_watch.py; do
+            gh api "repos/${GITHUB_REPOSITORY}/contents/.github/scripts/${file}?ref=rust" --jq .content \
+              | base64 -d > "$RUNNER_TEMP/discord-watch/${file}"
+          done
+          python3 -m py_compile "$RUNNER_TEMP/discord-watch/watch_common.py" "$RUNNER_TEMP/discord-watch/discord_watch.py"
+      - name: Run discord watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          TEST_NOTIFY: ${{ inputs.test_notify }}
+          DISCORD_WEBHOOK_MINE: ${{ secrets.DISCORD_WEBHOOK_MINE }}
+          DISCORD_WEBHOOK_CARROT: ${{ secrets.DISCORD_WEBHOOK_CARROT }}
+          DISCORD_WEBHOOK_RUST: ${{ secrets.DISCORD_WEBHOOK_RUST }}
+          DISCORD_WEBHOOK_KOVA: ${{ secrets.DISCORD_WEBHOOK_KOVA }}
+        run: python3 "$RUNNER_TEMP/discord-watch/discord_watch.py"
