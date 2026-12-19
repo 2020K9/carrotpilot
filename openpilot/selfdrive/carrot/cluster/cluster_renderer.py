@@ -7290,12 +7290,14 @@ class ClusterUiRenderer:
         self._k9_turzx_tri(p0, p2, p3, color)
 
     def _k9_turzx_band(self, left: list[tuple[float, float]], right: list[tuple[float, float]], color, fade: bool = False,
-                       end_m: float | None = None) -> None:
+                       end_m: float | None = None, extend_top: bool = False) -> None:
         if len(left) < 2 or len(right) < 2:
             return
         top = min(left[-1][0], right[-1][0], end_m if end_m is not None else 1e9)
         f = max(left[0][0], right[0][0], -K9_TURZX_ROAD_BACK_M - _K9_BACK[0])
-        prev = None
+        prev = prev2 = None
+        track = []
+        prev_f = f
         r, g, b = color[:3]
         a0 = color[3] if len(color) > 3 else 255
         while f <= top:
@@ -7308,17 +7310,41 @@ class ClusterUiRenderer:
             if prev is not None:
                 alpha = a0 if not fade else int(a0 * clamp(1.0 - f / max(1.0, top) * 0.75, 0.2, 1.0))
                 self._k9_turzx_quad(prev[0], prev[1], cur[1], cur[0], rl.Color(r, g, b, alpha))
-            prev = cur
+            prev2, prev = prev, cur
+            track.append(cur)
+            prev_f = f
             f += 3.0 if f < 0.0 else (1.5 if f < 20.0 else 3.0)
+        # 2026-12-19 (준이님 "hud맨위 줄까지 화면채워야할꺼아냐"): the far model road data stops below the screen
+        # top (140 m projects ~65 px down with the zoomed res camera); continue the last road cross-section to
+        # the scene top in the same straight perspective so the 3D road fills the top row (clipped by the scissor).
+        top_y = self._k9_scene_top_y() if extend_top and getattr(self, "_k9_exp1_cam", None) is not None else None
+        if top_y is not None and prev is not None and len(track) >= 2 and prev[0].y > top_y:
+            # slope from a stable baseline (>= 6 px lower), not the tiny last step alone
+            anchor = next((s for s in reversed(track[:-1]) if s[0].y - prev[0].y >= 6.0), prev2)
+            if anchor is not None:
+                def edge_at(p, q):
+                    dy = q.y - p.y
+                    return q.x + (q.x - p.x) * ((top_y - q.y) / dy) if dy < -1e-3 else None
+                lx, rx = edge_at(anchor[0], prev[0]), edge_at(anchor[1], prev[1])
+                if lx is not None and rx is not None:
+                    alpha = a0 if not fade else int(a0 * clamp(1.0 - prev_f / max(1.0, top) * 0.75, 0.2, 1.0))
+                    self._k9_turzx_quad(prev[0], prev[1], rl.Vector2(rx, top_y), rl.Vector2(lx, top_y),
+                                        rl.Color(r, g, b, alpha))
         return
 
+    def _k9_scene_top_y(self) -> float:
+        """design y at the top edge of the K9 road scene (the res scene is scaled by K9R_SCENE_S and moved down)."""
+        top = -(K9R_SCENE_DY / K9R_SCENE_S) if getattr(self, "k9_hud_res", False) else 0.0
+        return top - 0.3
+
     def _k9_turzx_line(self, pts: list[tuple[float, float]], color, width_m: float, glow: bool, dashed: bool,
-                       alpha: float = 1.0) -> None:
+                       alpha: float = 1.0, extend_top: bool = False) -> None:
         if len(pts) < 2:
             return
         r, g, b = color[:3]
         f = max(pts[0][0], -K9_TURZX_ROAD_BACK_M - _K9_BACK[0])
-        prev = None
+        prev = prev2 = None
+        track = []
         while f <= pts[-1][0]:
             lat = self._k9_turzx_lat_at(pts, f)
             if lat is None:
@@ -7335,8 +7361,27 @@ class ClusterUiRenderer:
                     rl.draw_line_ex(prev[0], cur[0], w * 4.0, rl.Color(r, g, b, int(55 * fade)))
                     rl.draw_line_ex(prev[0], cur[0], w * 2.2, rl.Color(r, g, b, int(95 * fade)))
                 rl.draw_line_ex(prev[0], cur[0], w, rl.Color(min(255, r + 60), min(255, g + 40), min(255, b), int(255 * fade)))
-            prev = cur
+            prev2, prev = prev, cur
+            track.append(cur)
             f += 3.0 if f < 0.0 else (1.5 if f < 20.0 else 2.5)
+        # 2026-12-19: continue road / lane lines to the scene top (see _k9_turzx_band).
+        top_y = self._k9_scene_top_y() if extend_top and getattr(self, "_k9_exp1_cam", None) is not None else None
+        if top_y is not None and prev is not None and len(track) >= 2 and prev[0].y > top_y:
+            anchor = next((p for p in reversed(track[:-1]) if p[0].y - prev[0].y >= 6.0), prev2)
+            if anchor is not None:
+                dy = prev[0].y - anchor[0].y
+                t = (top_y - prev[0].y) / dy if dy < -1e-3 else 0.0
+                if t > 0.0:
+                    end = rl.Vector2(prev[0].x + (prev[0].x - anchor[0].x) * t, top_y)
+                    fade = clamp(1.0 - pts[-1][0] / K9_TURZX_ROAD_MAX_M * 0.7, 0.25, 1.0) * alpha
+                    w = max(1.4, width_m * prev[1])
+                    if getattr(self, "_k9_cam_proj", None) is not None:
+                        w = min(w, K9_CAM_LINE_MAX_W)
+                    if glow:
+                        rl.draw_line_ex(prev[0], end, w * 7.0, rl.Color(r, g, b, int(22 * fade)))
+                        rl.draw_line_ex(prev[0], end, w * 4.0, rl.Color(r, g, b, int(55 * fade)))
+                        rl.draw_line_ex(prev[0], end, w * 2.2, rl.Color(r, g, b, int(95 * fade)))
+                    rl.draw_line_ex(prev[0], end, w, rl.Color(min(255, r + 60), min(255, g + 40), min(255, b), int(255 * fade)))
 
     def _k9_lanesm(self, key: str, pts: list[tuple[float, float]], conf: float | None = None) -> list[tuple[float, float]]:
         """K9 D road lines smoothed for drawing only (대감님 11/13 04:59 "D단 차선 흐물흐물"); see cluster_k9_lanesm"""
@@ -8276,13 +8321,14 @@ class ClusterUiRenderer:
             # translucent asphalt: the horizon light reflection of the background shows through it (wet road)
             lk = self.k9_look()
             if not on_cam:  # camera picture: the real road shows, no painted asphalt
-                self._k9_turzx_band(le, re_, lk.l_road)
-            self._k9_turzx_line(le, lk.l_kerb, 0.06, False, False, lk.l_kerb_a)  # kerbs
-            self._k9_turzx_line(re_, lk.l_kerb, 0.06, False, False, lk.l_kerb_a)
+                self._k9_turzx_band(le, re_, lk.l_road, extend_top=cam is not None)
+            self._k9_turzx_line(le, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=cam is not None)  # kerbs
+            self._k9_turzx_line(re_, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=cam is not None)
         for group in (lefts[:-1], rights[1:]):
             for _, lane, pts in group:
                 if getattr(lane, "visible", True):
-                    self._k9_turzx_line(pts, self.k9_look().l_adj, 0.11, False, True, self.k9_look().l_adj_a * self._k9_fade(lane))
+                    self._k9_turzx_line(pts, self.k9_look().l_adj, 0.11, False, True, self.k9_look().l_adj_a * self._k9_fade(lane),
+                                        extend_top=cam is not None)
         lead = self.k9_turzx_lead(state)
         path = self._k9_lanesm("path", self._k9_turzx_points(getattr(state, "model_path", ()), 90.0))
         end_m = None if lead is None else max(7.0, lead[0])
@@ -8333,9 +8379,11 @@ class ClusterUiRenderer:
                 continue
             a = 1.0 if conf is None or not math.isfinite(conf) else clamp(0.35 + conf * 0.65, 0.35, 1.0)
             if self.k9_navdy_on():
-                self._k9_turzx_line(item[2], K9_NAVDY_LINE, 0.09, False, False, a * 0.9 * self._k9_fade(item[1]))
+                self._k9_turzx_line(item[2], K9_NAVDY_LINE, 0.09, False, False, a * 0.9 * self._k9_fade(item[1]),
+                                    extend_top=cam is not None)
             else:
-                self._k9_turzx_line(item[2], K9L_LANE, 0.10, True, False, a * self._k9_fade(item[1]))
+                self._k9_turzx_line(item[2], K9L_LANE, 0.10, True, False, a * self._k9_fade(item[1]),
+                                    extend_top=cam is not None)
         # perspective fog: the far road dissolves into the horizon light
         if not on_cam:
             rl.draw_rectangle_gradient_v(int(sx0), int(hy + 1), int(sx1 - sx0), 90, rl.Color(*K9L_FOG, self.k9_look().l_fog_a),

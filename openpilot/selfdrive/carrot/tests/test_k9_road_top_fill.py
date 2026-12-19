@@ -1,0 +1,95 @@
+"""2026-12-19 (준이님 "hud맨위 줄까지 화면채워야할꺼아냐"): the K9 3D road reaches the screen top.
+The far model road data (140 m) stops below the top with the zoomed res camera, so the road band and the road / lane
+lines continue their last straight segment to the scene top. No GL display needed (raylib calls are stubbed)."""
+import sys
+from pathlib import Path
+
+import pytest
+
+CLUSTER = Path(__file__).resolve().parents[1] / "cluster"
+sys.path.insert(0, str(CLUSTER))
+import cluster_renderer as cr
+
+
+class _V:
+  def __init__(self, x, y=None):
+    if y is None:
+      x, y = x
+    self.x, self.y = float(x), float(y)
+
+
+class _Color:
+  def __init__(self, *a):
+    self.a = a
+
+
+class _RL:
+  def __init__(self):
+    self.lines = []
+
+  def Vector2(self, x, y):
+    return _V(x, y)
+
+  def Color(self, *a):
+    return _Color(*a)
+
+  def draw_line_ex(self, a, b, w, c):
+    self.lines.append((a.x, a.y, b.x, b.y, w, c.a))
+
+
+def _renderer(monkeypatch, *, res=True, cam=True):
+  rl = _RL()
+  monkeypatch.setattr(cr, "rl", rl)
+  r = cr.ClusterUiRenderer.__new__(cr.ClusterUiRenderer)
+  r.set_k9_hud_navdy(1)
+  r.set_k9_hud_menu(1)
+  r.set_k9_hud_res(res)
+  if cam:
+    r._k9_exp1_setup(type("S", (), {"camera_view_mode": None})())
+  else:
+    r._k9_exp1_cam = None
+  r._k9_cx, r._k9_geo, r._k9_cam_proj, r._k9_alpha = cr.K9L_CX, cr.K9L_ROAD_GEO, None, {}
+  return r, rl
+
+
+def _lane(fmax=120.0):
+  return [(float(f), -1.8 - 0.0005 * f * f) for f in range(0, int(fmax) + 1, 3)]
+
+
+def test_scene_top_is_screen_top_for_res():
+  r = cr.ClusterUiRenderer.__new__(cr.ClusterUiRenderer)
+  r.set_k9_hud_res(True)
+  top = r._k9_scene_top_y()
+  assert cr.K9R_SCENE_DY + cr.K9R_SCENE_S * top <= 0.0
+  assert cr.K9R_SCENE_DY + cr.K9R_SCENE_S * top >= -2.0
+  r.set_k9_hud_res(False)
+  assert r._k9_scene_top_y() == pytest.approx(-0.3)
+
+
+def test_lane_line_extends_to_scene_top(monkeypatch):
+  r, rl = _renderer(monkeypatch)
+  r._k9_turzx_line(_lane(), (255, 255, 255), 0.09, False, False, 1.0, extend_top=True)
+  top = r._k9_scene_top_y()
+  # the data end (120 m) projects below the top, so the last drawn segment goes up to the scene top
+  data_end_y = r.k9_turzx_road_project(120.0, cr.ClusterUiRenderer._k9_turzx_lat_at(_lane(), 120.0))[1]
+  assert data_end_y > top
+  assert rl.lines and rl.lines[-1][3] == pytest.approx(top)
+  assert rl.lines[-1][1] > top
+
+
+def test_road_band_extends_to_scene_top(monkeypatch):
+  r, rl = _renderer(monkeypatch)
+  quads = []
+  r._k9_turzx_quad = lambda p0, p1, p2, p3, c: quads.append((p0.y, p1.y, p2.y, p3.y, c.a))
+  right = [(f, 1.8 + 0.0005 * f * f) for f in range(0, 121, 3)]
+  r._k9_turzx_band(_lane(), right, (16, 30, 58, 178), extend_top=True)
+  top = r._k9_scene_top_y()
+  assert any(q[2] == pytest.approx(top) and q[3] == pytest.approx(top) for q in quads), quads[-2:]
+  assert all(q[0] > top and q[1] > top for q in quads[-1:])
+
+
+def test_no_extension_without_debug_camera(monkeypatch):
+  r, rl = _renderer(monkeypatch, cam=False)
+  r._k9_turzx_line(_lane(), (255, 255, 255), 0.09, False, False, 1.0, extend_top=True)
+  top = r._k9_scene_top_y()
+  assert not any(abs(b - top) < 1e-6 for _, _, b, _, _, _ in rl.lines)
