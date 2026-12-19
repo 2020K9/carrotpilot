@@ -251,17 +251,165 @@ if grep -q " recog\.tar\.zst\." device-inputs/MANIFEST; then
   fi
 fi
 
-# A runtime built from exactly this commit is a download, not a compile:
+# A runtime built from the commit is a download, not a compile:
 # rust/tools/device_prebuild.sh checks the manifest, every digest, the AGNOS
-# version and the libraries, and refuses anything it cannot vouch for. The
-# compile below stays the only fallback, so an offline comma, a commit without
-# a published set or a half-finished upload costs a few seconds and nothing else.
-if bash rust/tools/device_prebuild.sh --head "$head" --root "$root" --bin rust/bin \
-     --store "$store" --os "$os_version" --log "$log" 2>> "$log"; then
+# version and the libraries, and refuses anything it cannot vouch for. Before
+# it runs, the touch screen asks whether to take the prebuilt set or compile
+# here; a set that cannot be used offers retry, the previous published builds
+# and a local compile instead of silently compiling. Without a touch the same
+# automatic order runs (prebuilt, then compile), so an unattended comma never
+# waits on the screen.
+finish_prebuild() {
   save_head || fail 'Could not commit build stamp'
   status "Build complete in $(($(uptime_s) - started))s: prebuilt runtime installed"
   bash rust/tools/device_cleanup.sh now "$root" "$store" || status 'Update cleanup failed'
   exit 0
+}
+
+prebuild_once() {
+  bash rust/tools/device_prebuild.sh --head "$head" --root "$root" --bin rust/bin \
+    --store "$store" --os "$os_version" --log "$log" "$@" 2>> "$log"
+}
+
+# The choice window is the --choice mode of openpilot-text-window. A runtime
+# built before that mode existed rejects --choice at once, so the automatic
+# prebuild-then-compile order stays in place until this update is installed.
+choice_reply=
+ask_choice() {  # title detail options-json timeout default
+  local title=$1 detail=$2 options=$3 timeout=$4 default=$5
+  local spec=$store/choice.json answer=$store/choice-answer.json
+  choice_reply=
+  [[ -x rust/bin/openpilot-text-window ]] || return 1
+  python3 -I - "$spec" "$title" "$detail" "$options" "$timeout" "$default" <<'PY' >> "$log" 2>&1 || return 1
+import json, sys
+path, title, detail, options, timeout, default = sys.argv[1:7]
+with open(path, 'w', encoding='utf-8') as out:
+    json.dump({'title': title, 'detail': detail, 'options': json.loads(options),
+               'timeout_sec': int(timeout), 'default': default}, out, ensure_ascii=False)
+PY
+  rm -f "$answer"
+  stop_ui
+  # Let the previous raylib window release the display before the next one.
+  sleep 0.2
+  rust/bin/openpilot-text-window --source-root "$root" --choice "$spec" \
+    --answer "$answer" >> "$log" 2>&1
+  local rc=$?
+  start_ui
+  status "Choice: $title"
+  (( rc == 0 )) || return 1
+  [[ -s $answer ]] || return 1
+  choice_reply=$(python3 -I - "$answer" <<'PY' 2>> "$log"
+import json, sys
+try:
+    value = json.load(open(sys.argv[1], encoding='utf-8')).get('key')
+except (OSError, ValueError, AttributeError):
+    value = None
+if isinstance(value, str) and value:
+    print(value)
+PY
+) || return 1
+  [[ -n $choice_reply ]]
+}
+
+failure_detail=
+failure_text() {
+  case $1 in
+    3) failure_detail='지금 상태에서는 프리빌드를 설치할 수 없어요.' ;;
+    4) failure_detail='프리빌드 파일이 이 기기나 버전과 맞지 않아요.' ;;
+    5) failure_detail='이 커밋의 프리빌드가 아직 없거나\nGitHub에 연결할 수 없어요.' ;;
+    6) failure_detail='다운로드나 파일 검증에 실패했어요.' ;;
+    7) failure_detail='이 시스템(AGNOS)에서 실행할 수 없는 빌드예요.' ;;
+    *) failure_detail='프리빌드 설치에 실패했어요.' ;;
+  esac
+}
+
+pick_previous() {  # 0 installed, 1 back to the failure screen, 2 local build
+  local listing options rc
+  status 'Loading previous prebuilds'
+  listing=$(bash rust/tools/device_prebuild.sh --list --os "$os_version" --limit 4 2>> "$log") || listing=
+  if [[ -z $listing ]]; then
+    status 'Previous prebuild list unavailable'
+    failure_detail='이전 프리빌드 목록을 불러오지 못했어요.\n(GitHub 연결을 확인해 주세요)'
+    return 1
+  fi
+  options=$(printf '%s\n' "$listing" | python3 -I -c '
+import json, sys
+head = sys.argv[1]
+items = []
+for line in sys.stdin:
+    parts = line.rstrip("\n").split("\t")
+    if len(parts) >= 3 and parts[0] and parts[0] != head:
+        items.append({"key": "from:" + parts[0], "label": parts[0],
+                      "hint": parts[1] + " 빌드"})
+items = items[:5]
+items.append({"key": "local", "label": "로컬 빌드", "hint": "직접 컴파일 · 5~15분"})
+print(json.dumps(items, ensure_ascii=False))
+' "${head:0:12}" 2>> "$log") || options=
+  if [[ -z $options ]]; then
+    status 'Previous prebuild list unavailable'
+    failure_detail='이전 프리빌드 목록을 불러오지 못했어요.\n(GitHub 연결을 확인해 주세요)'
+    return 1
+  fi
+  ask_choice '이전 프리빌드 선택' '최근에 게시된 빌드예요.\n고르면 그 시점 빌드로 바로 실행해요.' \
+    "$options" 60 local || return 1
+  case $choice_reply in
+    from:*)
+      prebuild_once --from "${choice_reply#from:}"; rc=$?
+      (( rc == 0 )) && return 0
+      status "Previous prebuild not usable (exit $rc)"
+      failure_text "$rc"
+      failure_detail="$failure_detail"$'\n'"고른 빌드를 설치하지 못했어요."
+      return 1 ;;
+    local) return 2 ;;
+    *) return 1 ;;
+  esac
+}
+
+main_detail="새 버전 ${head:0:9} 을 받았어요.
+설치 방법을 골라 주세요.
+(누르지 않으면 프리빌드 → 로컬 빌드 순서로 진행해요)"
+main_options='[{"key":"prebuild","label":"프리빌드 설치","hint":"미리 빌드된 파일 받기 · 약 30초"},{"key":"local","label":"로컬 빌드","hint":"직접 컴파일 · 5~15분"}]'
+fail_options='[{"key":"retry","label":"다시 시도","hint":"같은 커밋 프리빌드 재시도"},{"key":"previous","label":"이전 프리빌드","hint":"최근 게시된 빌드 고르기"},{"key":"reselect","label":"다시 선택","hint":"프리빌드/로컬 처음부터"},{"key":"local","label":"로컬 빌드","hint":"직접 컴파일 · 5~15분"}]'
+
+mode=auto
+if ask_choice '업데이트 설치 방법' "$main_detail" "$main_options" 30 auto; then
+  mode=$choice_reply
+fi
+
+if [[ $mode == prebuild ]]; then
+  skip_try=
+  while :; do
+    if [[ -z $skip_try ]]; then
+      prebuild_once; rc=$?
+      (( rc == 0 )) && finish_prebuild
+      status "Prebuild not usable (exit $rc)"
+      failure_text "$rc"
+      failure_detail="$failure_detail"$'\n'"(자세한 내용은 build.log)"
+    fi
+    skip_try=
+    ask_choice '프리빌드를 설치하지 못했어요' "$failure_detail" "$fail_options" 60 local || break
+    case $choice_reply in
+      retry) ;;
+      reselect)
+        if ask_choice '업데이트 설치 방법' "$main_detail" "$main_options" 30 auto &&
+           [[ $choice_reply == prebuild ]]; then
+          continue
+        fi
+        break ;;
+      previous)
+        pick_previous; prc=$?
+        (( prc == 0 )) && finish_prebuild
+        (( prc == 2 )) && break
+        skip_try=1 ;;
+      *) break ;;
+    esac
+  done
+elif [[ $mode != local ]]; then
+  # No touch chose for us: prebuilt first, compile when it cannot be used.
+  prebuild_once
+  rc=$?
+  (( rc == 0 )) && finish_prebuild
+  status "Prebuild not usable (exit $rc)"
 fi
 
 # Same compiler, linker, feature flags, SDK paths and cargo profile as

@@ -16,10 +16,40 @@ one archive and is done in about half a minute.
   groups from `rust/ci/runtime/build-args.json`, and writes
   `rust-prebuilt-<commit>.tar.zst`, `.tar.gz` and `.json` (a manifest).
 - `rust/tools/device_prebuild.sh` — the device side, called by
-  `rust/tools/device_build.sh` right before the local compile.
+  `rust/tools/device_build.sh` right before the local compile. `--from COMMIT`
+  installs the set published for another commit (the previous-prebuild
+  choice) and `--list` prints the recent sets for the device's AGNOS.
 - `rust/tools/tests/test_device_prebuild.sh` — the device side against a fake
   checkout, manifest and bundle, with no network except a local release host
-  (20 checks).
+  (32 checks).
+
+## Choosing on the comma before the build
+
+After `git pull` the comma shows a touch screen before it builds anything
+(`device_build.sh` starts `openpilot-text-window --choice SPEC --answer OUT`,
+a mode of the existing `openpilot-text-window` binary, so the runtime stays at
+88 binaries):
+
+1. **업데이트 설치 방법** — `프리빌드 설치` or `로컬 빌드`. After 30 s without a
+   touch, or on a runtime built before this mode existed, the automatic order
+   runs: prebuilt first, local compile when it cannot be used.
+2. **프리빌드를 설치하지 못했어요** (shown only after a touch chose prebuilt) —
+   `다시 시도`, `이전 프리빌드` (recent `rust-prebuilt-*` releases for this
+   AGNOS from the GitHub releases API, installed with `--from`), `다시 선택`
+   (back to the first screen) or `로컬 빌드`. After 60 s it continues with the
+   local compile, so an unattended comma never waits on the screen.
+
+The chosen set is still validated as below; a previous set additionally has
+to name exactly this checkout's 88 binaries and its OS, digests and libraries
+must pass. The answer is written to a file the shell reads; the screen itself
+never decides anything.
+
+Signed Jetson host pins (`rust/crates/jetlink/data/host_release.json` and
+`springbok_host_release.json`) are written by auto-pin commits with `[skip ci]`
+and touch nothing else. `device_prebuild.sh` therefore skips over such commits
+when it looks for an ancestor's set. Those pins are compiled into `jetlinkd-rs`
+with `include_bytes!`, so a set from an older commit runs with that commit's
+pin until a set built for the newer commit is installed.
 
 ## What the device checks before it trusts a download
 

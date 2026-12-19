@@ -235,5 +235,75 @@ if [[ $dt -ge 1500 && $dt -lt 5000 ]]; then pass=$((pass+1)); else
 check 'network timeout waits first' 1 "$(grep -c 'waiting up to 2s' "$work/down.log" 2>/dev/null)"
 check 'network timeout logged' 1 "$(grep -c 'unreachable after' "$work/down.log" 2>/dev/null)"
 
+# 11. A [skip ci] signed host pin commit (data file only) reuses the last
+# commit that published a set; a real Rust source change still does not.
+make_repo "$work/pin"
+publish "$work/pin" "$work/srv-pin"
+port=$(free_port)
+serve "$work/srv-pin" "$port" 0
+sleep 0.5
+mkdir -p "$work/pin/rust/crates/jetlink/data"
+printf '{"format":1}\n' > "$work/pin/rust/crates/jetlink/data/host_release.json"
+git -C "$work/pin" add -A >/dev/null && git -C "$work/pin" commit -qm 'chore(jetlink): pin [skip ci]'
+head=$(git -C "$work/pin" rev-parse HEAD)
+out=$(run "$work/pin" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
+      --network-wait 5 --network-interval 0.2 --log "$work/pin.log" 2>/dev/null)
+check 'pin ancestor installs' 0 "${out##*exit=}"
+[[ $("$work/pin/rust/bin/${names[0]}" 2>/dev/null) == *-v2* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL pin ancestor: bundle was not installed'; }
+# A change to a crate source next to the pin data is not reused.
+mkdir -p "$work/pin/rust/crates/jetlink/src"
+printf '// code\n' > "$work/pin/rust/crates/jetlink/src/change.rs"
+git -C "$work/pin" add -A >/dev/null && git -C "$work/pin" commit -qm 'feat: code'
+head=$(git -C "$work/pin" rev-parse HEAD)
+out=$(run "$work/pin" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
+      --network-wait 1 --network-interval 0.2 --log "$work/pin2.log" 2>/dev/null)
+check 'code change is not reused' 5 "${out##*exit=}"
+
+# 12. --list prints the recent published sets for the device OS only.
+mkdir -p "$work/api"
+cat > "$work/api/releases" <<'JSON'
+[
+  {"tag_name": "rust-prebuilt-aaaaaaaaaaaa", "name": "Rust prebuilt aaaaaaaaaaaa (19.8-carrot-bt1)", "published_at": "2026-12-18T16:09:36Z"},
+  {"tag_name": "rust-prebuilt-bbbbbbbbbbbb", "name": "Rust prebuilt bbbbbbbbbbbb (20.8-carrot-k9)", "published_at": "2026-12-19T08:56:16Z"},
+  {"tag_name": "k9-jetlink-host-cccccccccccc", "name": "other release", "published_at": "2026-12-19T08:56:16Z"},
+  {"tag_name": "rust-prebuilt-dddddddddddd", "name": "Rust prebuilt dddddddddddd (19.8-carrot-bt1)", "published_at": "2026-12-17T22:46:54Z"}
+]
+JSON
+list_port=$(free_port)
+serve "$work/api" "$list_port" 0
+sleep 0.5
+out=$(bash "$target" --list --os 19.8-carrot-bt1 --limit 4 --api "http://127.0.0.1:$list_port/releases" 2>/dev/null)
+check 'list lines' 2 "$(grep -c . <<<"$out")"
+check 'list first' 1 "$(grep -c $'^aaaaaaaaaaaa\t2026-12-18\t' <<<"$out")"
+check 'list hides other os' 0 "$(grep -c bbbbbbbbbbbb <<<"$out")"
+check 'list hides other releases' 0 "$(grep -c cccccccccccc <<<"$out")"
+check 'list limit' 1 "$(bash "$target" --list --os 19.8-carrot-bt1 --limit 1 --api "http://127.0.0.1:$list_port/releases" 2>/dev/null | grep -c .)"
+bash "$target" --list --os 19.8-carrot-bt1 --api "http://127.0.0.1:9/nowhere" >/dev/null 2>&1
+check 'list unreachable' 5 "$?"
+
+# 13. --from installs the set of another commit for the same binaries.
+make_repo "$work/from"
+publish "$work/from" "$work/srv-from"
+from_port=$(free_port)
+serve "$work/srv-from" "$from_port" 0
+sleep 0.5
+first=$(git -C "$work/from" rev-parse HEAD)
+first_short=${first:0:12}
+mkdir -p "$work/from/rust/crates/common-test/src"
+printf '// moved on\n' > "$work/from/rust/crates/common-test/src/lib.rs"
+git -C "$work/from" add -A >/dev/null && git -C "$work/from" commit -qm 'later'
+head=$(git -C "$work/from" rev-parse HEAD)
+for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work/from/rust/bin/$name"; done
+chmod 755 "$work/from"/rust/bin/*
+out=$(run "$work/from" --head "$head" --from "$first_short" --os 19.8-carrot-bt1 \
+      --base "http://127.0.0.1:$from_port" --network-wait 2 --network-interval 0.2 --log "$work/from.log" 2>/dev/null)
+check 'previous set installs' 0 "${out##*exit=}"
+[[ $("$work/from/rust/bin/${names[0]}" 2>/dev/null) == *-v2* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL previous set: bundle was not installed'; }
+out=$(run "$work/from" --head "$head" --from ffffffffffff --os 19.8-carrot-bt1 \
+      --base "http://127.0.0.1:$from_port" --network-wait 1 --network-interval 0.2 --log "$work/from2.log" 2>/dev/null)
+check 'unknown previous set' 5 "${out##*exit=}"
+
 echo "passed $pass, failed $fail"
 [[ $fail == 0 ]]

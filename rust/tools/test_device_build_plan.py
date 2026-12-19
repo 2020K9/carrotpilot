@@ -181,7 +181,8 @@ class Device(unittest.TestCase):
     for path in ["rust/tools", "rust/ci/runtime", "rust/bin/usbgpu-assets/models",
                  "device-inputs/usbgpu-models", "store/sdk/rust/bin", "mock"]:
       (self.root / path).mkdir(parents=True)
-    for name in ["device_build.sh", "device_stage_update.sh", "device_build_plan.py"]:
+    for name in ["device_build.sh", "device_stage_update.sh", "device_build_plan.py",
+                 "device_toolchain.sh", "device_cxx.sh"]:
       shutil.copy(TOOLS / name, self.root / "rust/tools")
     shutil.copy(SOURCE / plan.CONFIG, self.root / plan.CONFIG)
     (self.root / "rust/tools/device_cleanup.sh").write_text("exit 0\n")
@@ -260,6 +261,42 @@ class Device(unittest.TestCase):
     self.assertFalse((self.root / "rust/bin/openpilot-card").exists())
     self.build(False, OMIT="openpilot-manager")
     self.assertFalse((self.root / "rust/bin/openpilot-card").exists())
+
+  def install_chooser(self):
+    # A chooser that takes the next key from the answers file, like a tap.
+    path = self.root / "rust/bin/openpilot-text-window"
+    path.write_text(
+      "#!/bin/sh\n"
+      "spec= answer=\n"
+      "while [ $# -gt 0 ]; do case $1 in --choice) spec=$2; shift 2;; --answer) answer=$2; shift 2;; *) shift;; esac; done\n"
+      "printf '%s\\n' \"$spec\" >> \"$CHOICE_LOG\"\n"
+      "key=$(head -n 1 \"$CHOICE_ANSWERS\")\n"
+      "tail -n +2 \"$CHOICE_ANSWERS\" > \"$CHOICE_ANSWERS.tmp\" && mv \"$CHOICE_ANSWERS.tmp\" \"$CHOICE_ANSWERS\"\n"
+      "printf '{\"key\":\"%s\",\"timeout\":false}\\n' \"$key\" > \"$answer\"\n")
+    path.chmod(0o755)
+
+  def test_choice_window_flow(self):
+    # The first build has no choice window yet: the automatic order runs.
+    self.assertEqual(self.build(), FULL)
+    log = self.root / "choice.log"
+    answers = self.root / "answers"
+    self.commit("rust/crates/common-test/src/lib.rs")
+    self.install_chooser()
+    answers.write_text("local\n")
+    self.assertEqual(self.build(CHOICE_LOG=str(log), CHOICE_ANSWERS=str(answers)),
+                     ["driving 6 1", "services 6 3"])
+    spec = json.loads((self.store / "choice.json").read_text())
+    self.assertEqual([option["key"] for option in spec["options"]], ["prebuild", "local"])
+    self.assertEqual(spec["default"], "auto")
+    self.assertEqual(len(log.read_text().splitlines()), 1)
+    # Choosing the prebuild fails (no publisher in this fixture), the failure
+    # screen leads to the previous list (empty here), then the local build.
+    self.commit("rust/crates/common-test/src/lib.rs")
+    self.install_chooser()
+    answers.write_text("prebuild\nprevious\nlocal\n")
+    self.assertEqual(self.build(CHOICE_LOG=str(log), CHOICE_ANSWERS=str(answers)),
+                     ["driving 6 1", "services 6 3"])
+    self.assertEqual(len(log.read_text().splitlines()), 4)
 
   def test_visionipc_ion_required_in_build_args(self):
     import re

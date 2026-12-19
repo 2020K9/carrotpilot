@@ -11,11 +11,17 @@
 #   bash rust/tools/device_prebuild.sh --head SHA [--root .] [--bin rust/bin]
 #        [--store DIR] [--os VERSION] [--base URL] [--log FILE]
 #        [--network-wait SECONDS] [--network-interval SECONDS]
+#   bash rust/tools/device_prebuild.sh --head SHA --from COMMIT [--root .] ...
+#   bash rust/tools/device_prebuild.sh --list [--os VERSION] [--limit N] [--api URL]
 #
 # A set belongs to one commit, so a commit that has none is looked up among the
 # last few ancestors whose difference to it is only docs and device scripts:
-# those cannot change a binary. --bundle/--manifest read a local pair instead
-# of GitHub, so the same checks can be tested without a network.
+# those cannot change a binary. --from COMMIT installs the set published for
+# another commit (the "previous prebuild" choice on the device); it still has
+# to name exactly this checkout's binaries, match the OS and pass every digest
+# and library check. --list prints the recent published sets for one OS as
+# `short<TAB>date<TAB>title` lines. --bundle/--manifest read a local pair
+# instead of GitHub, so the same checks can be tested without a network.
 #
 # Right after boot wifi and DNS attach a moment behind this script, so the
 # lookup is retried every --network-interval seconds (default 1) for up to
@@ -27,10 +33,12 @@
 set -uo pipefail
 
 head= root=. bin=rust/bin store= os= base=https://github.com/2020K9/carrotpilot/releases/download
-log= bundle= manifest_file= network_wait=20 network_interval=1
+log= bundle= manifest_file= network_wait=20 network_interval=1 from= list=0 limit=4
+api=https://api.github.com/repos/2020K9/carrotpilot/releases
 while [[ $# -gt 0 ]]; do
   case $1 in
     --head) head=$2; shift 2 ;;
+    --from) from=$2; shift 2 ;;
     --root) root=$2; shift 2 ;;
     --bin) bin=$2; shift 2 ;;
     --store) store=$2; shift 2 ;;
@@ -41,11 +49,59 @@ while [[ $# -gt 0 ]]; do
     --manifest) manifest_file=$2; shift 2 ;;
     --network-wait) network_wait=$2; shift 2 ;;
     --network-interval) network_interval=$2; shift 2 ;;
+    --list) list=1; shift ;;
+    --limit) limit=$2; shift 2 ;;
+    --api) api=$2; shift 2 ;;
     *) echo "unsupported option: $1" >&2; exit 2 ;;
   esac
 done
+# The release list for the device's choice screen. No checkout or store is
+# needed; a failure to reach GitHub is exit 5 and prints nothing.
+if (( list )); then
+  [[ $limit =~ ^[0-9]+$ && $limit -ge 1 ]] || { echo 'invalid limit' >&2; exit 2; }
+  command -v curl > /dev/null || exit 5
+  work=$(mktemp -d "${TMPDIR:-/tmp}/prebuild-list.XXXXXXXX") || exit 5
+  trap 'rm -rf -- "$work"' EXIT
+  code=$(curl -sS -fL --connect-timeout 5 --max-time 20 -o "$work/releases.json" \
+              -w '%{http_code}' "$api?per_page=50" 2>/dev/null) || code=${code:-000}
+  [[ $code == 200 ]] || exit 5
+  python3 - "$work/releases.json" "$os" "$limit" <<'PY'
+import json
+import sys
+
+path, os_version, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
+try:
+    data = json.load(open(path, encoding='utf-8'))
+except (OSError, ValueError):
+    sys.exit(5)
+if not isinstance(data, list):
+    sys.exit(5)
+rows = 0
+for item in data:
+    if not isinstance(item, dict) or item.get('draft'):
+        continue
+    tag = item.get('tag_name') or ''
+    name = item.get('name') or ''
+    if not tag.startswith('rust-prebuilt-'):
+        continue
+    short = tag[len('rust-prebuilt-'):]
+    if len(short) != 12 or any(c not in '0123456789abcdef' for c in short):
+        continue
+    if os_version not in ('', 'host', 'unknown') and f'({os_version})' not in name:
+        continue
+    date = (item.get('published_at') or item.get('created_at') or '')[:10]
+    print(f"{short}\t{date}\t{name.replace(chr(9), ' ')}")
+    rows += 1
+    if rows >= limit:
+        break
+PY
+  exit $?
+fi
 [[ -n $head && -n $store ]] || { echo 'usage: device_prebuild.sh --head SHA --store DIR' >&2; exit 2; }
 [[ ${#head} == 40 && $head != *[!0-9a-f]* ]] || { echo 'invalid commit' >&2; exit 2; }
+if [[ -n $from && ! $from =~ ^[0-9a-f]{7,40}$ ]]; then
+  echo 'invalid previous commit' >&2; exit 2
+fi
 [[ $network_wait =~ ^[0-9]+$ ]] || { echo 'invalid network wait' >&2; exit 2; }
 [[ $network_interval =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo 'invalid network interval' >&2; exit 2; }
 [[ $network_interval =~ ^0*(\.0+)?$ ]] && network_interval=1
@@ -82,13 +138,21 @@ trap 'rm -rf -- "$work"' EXIT
 # not touch any Rust binary build inputs: those cannot change a binary, so
 # their set is this checkout's set.
 candidates=("$head")
-if [[ -z $manifest_file ]]; then
+if [[ -n $from ]]; then
+  candidates=("$from")
+elif [[ -z $manifest_file ]]; then
   while IFS= read -r older; do
     [[ -n $older ]] || continue
     close=1
     while IFS= read -r path; do
       [[ -n $path ]] || continue
       case $path in
+        # Signed Jetson host pins: the auto-pin commits touch only these two
+        # data files and are pushed with [skip ci], so they never publish a
+        # set of their own. Everything else under rust/crates/ changes a
+        # binary.
+        rust/crates/jetlink/data/host_release.json | rust/crates/jetlink/data/springbok_host_release.json)
+          ;;
         rust/crates/* | rust/Cargo.toml | rust/Cargo.lock | rust/build.rs | rust/ci/* | device-inputs/*)
           close=; break ;;
         *) ;;
@@ -167,7 +231,13 @@ def fail(reason):
 
 if data.get('schema') != 1 or data.get('kind') != 'comma-rust-runtime':
   fail('unknown manifest format')
-if data.get('commit') != head:
+built_for = data.get('commit')
+if not isinstance(built_for, str) or not built_for:
+  fail('manifest names no commit')
+if len(head) == 40:
+  if built_for != head:
+    fail('built for another commit')
+elif not built_for.startswith(head):
   fail('built for another commit')
 if data.get('arch') != 'aarch64':
   fail('built for another architecture')
@@ -331,5 +401,9 @@ for commit in "${candidates[@]}"; do
     *) continue ;;
   esac
 done
-say "no usable set for ${head:0:12}"
+if [[ -n $from ]]; then
+  say "no usable set for ${from:0:12}"
+else
+  say "no usable set for ${head:0:12}"
+fi
 exit "${refuse_code:-5}"

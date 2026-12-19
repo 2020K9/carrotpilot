@@ -18,12 +18,32 @@ pub fn run(kind: Kind) -> Result<(), Error> {
     let mut args = std::env::args().skip(1);
     let mut root = std::env::current_dir()?;
     let mut text = None;
+    let mut choice = None;
+    let mut answer = None;
+    let mut choice_preview = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--source-root" => {
                 root = PathBuf::from(args.next().ok_or(Error::Contract("missing source root"))?)
             }
             "--text" => text = Some(args.next().ok_or(Error::Contract("missing text"))?),
+            "--choice" => {
+                choice = Some(PathBuf::from(
+                    args.next().ok_or(Error::Contract("missing choice spec"))?,
+                ))
+            }
+            "--answer" => {
+                answer = Some(PathBuf::from(
+                    args.next()
+                        .ok_or(Error::Contract("missing choice answer"))?,
+                ))
+            }
+            "--choice-preview" => {
+                choice_preview = Some(PathBuf::from(
+                    args.next()
+                        .ok_or(Error::Contract("missing choice preview"))?,
+                ))
+            }
             _ => {
                 if text.is_some() {
                     return Err(Error::Contract("unexpected UI argument"));
@@ -36,6 +56,16 @@ pub fn run(kind: Kind) -> Result<(), Error> {
         for _ in 0..3 {
             root.pop();
         }
+    }
+    if let Some(spec) = choice.as_deref() {
+        if let Some(output) = choice_preview.as_deref() {
+            return crate::choice::preview(&root, spec, output);
+        }
+        let answer = answer.ok_or(Error::Contract("missing choice answer"))?;
+        return crate::choice::run(&root, spec, &answer);
+    }
+    if choice_preview.is_some() || answer.is_some() {
+        return Err(Error::Contract("choice options require --choice"));
     }
     let (config, device) = Config::for_runtime()?;
     let pc = config.pc;

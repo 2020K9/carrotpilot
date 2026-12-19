@@ -55,6 +55,8 @@ pub mod renderer;
 
 #[cfg(feature = "native")]
 pub mod app;
+#[cfg(feature = "native")]
+pub mod choice;
 pub mod input;
 
 pub mod children;
