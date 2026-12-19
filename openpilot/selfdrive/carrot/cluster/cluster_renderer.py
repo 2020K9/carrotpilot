@@ -6083,20 +6083,10 @@ class ClusterUiRenderer:
         if width < 1.0:
             return None
         height = width * texture_height / texture_width
-        rear = world_to_screen_label_anchor(
-            rl.Vector3(vehicle.center.x + scene_shift_x_m - vehicle.forward_x * half_length,
-                       vehicle.center.y - vehicle.forward_y * half_length, base_z),
-            camera, self.width, self.height,
-        )
-        front = world_to_screen_label_anchor(
-            rl.Vector3(vehicle.center.x + scene_shift_x_m + vehicle.forward_x * half_length,
-                       vehicle.center.y + vehicle.forward_y * half_length, base_z),
-            camera, self.width, self.height,
-        )
+        # 2026-12-19 (준이님 "커브 시 내 차 정면 고정"): the ego cutout never tilts with the curve/steering.
+        # The projected rear/front of the (sloped) ego box used to give it roll_deg on bends; the car stays
+        # square to the screen (roll 0), the road and lane lines bend around it instead.
         roll_deg = 0.0
-        if rear is not None and front is not None and rear.y - front.y > 1.0:
-            roll_deg = clamp(math.degrees(math.atan2(front.x - rear.x, rear.y - front.y)),
-                             -EGO_CAR_ICON_MAX_ROLL_DEG, EGO_CAR_ICON_MAX_ROLL_DEG)
         return (min(xs) + max(xs)) * 0.5, max(ys), width, height, roll_deg
 
     def _draw_ego_car_sprite(self, vehicle: VehicleBox, camera, scene_shift_x_m: float) -> None:
@@ -6290,11 +6280,14 @@ class ClusterUiRenderer:
     def _draw_vehicle_model(self, vehicle: VehicleBox) -> None:
         if self._vehicle_model is None:
             return
-        yaw_deg = math.degrees(math.atan2(-vehicle.forward_x, vehicle.forward_y))
+        is_ego = not vehicle.source and not vehicle.primary and not vehicle.cut_in
+        # 2026-12-19 (준이님 "커브 시 내 차 정면 고정"): my car never turns with the curve/steering.
+        # Other cars still follow the road heading; the ego 3D model keeps yaw 0 (straight ahead) and the
+        # road, lane lines and other cars bend around it.
+        yaw_deg = 0.0 if is_ego else math.degrees(math.atan2(-vehicle.forward_x, vehicle.forward_y))
         position = rl.Vector3(vehicle.center.x, vehicle.center.y, 0.035)
         rotation_axis = rl.Vector3(0.0, 0.0, 1.0)
         scale = rl.Vector3(vehicle.width_m, vehicle.length_m, vehicle.height_m)
-        is_ego = not vehicle.source and not vehicle.primary and not vehicle.cut_in
         if not is_ego and not vehicle.primary and not vehicle.cut_in and self._uses_other_model(vehicle):
             # side-lane vehicles: slightly smaller than lead vehicles (radar-only position)
             scale = rl.Vector3(vehicle.width_m * SIDE_VEHICLE_MODEL_SCALE, vehicle.length_m * SIDE_VEHICLE_MODEL_SCALE,
@@ -7588,6 +7581,9 @@ class ClusterUiRenderer:
         cx, by = getattr(self, "_k9_cx", K9C_CX), geo[1]  # rear bumper at forward 0
         sprites = self._k9_navdy_sprites()
         if sprites and self.k9_navdy_on():  # 11/13 01:57 "차크기 왜케크냐": Navdy straight rear, light grey, ~0.6 lane (was the 140~150 px photo)
+            # 2026-12-19 (준이님 "커브 시 내 차 정면 고정"): my car is ALWAYS the straight car_12 sprite
+            # (K9_NAVDY_MID, yaw 0). Only the cars ahead pick a yawed sprite from the road heading; on a curve
+            # the road, lanes, path and other cars bend around the fixed straight ego instead of the ego turning.
             tex, sw, sh, ax, ay, _ = sprites[K9_NAVDY_MID]
             hy, ego_y, kx, _ = geo
             # 11/13 05:02 대감님 "d모드에 내차는어딧니?": the whole car well inside the card / screen (bottom edge
