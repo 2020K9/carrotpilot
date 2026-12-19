@@ -34,7 +34,7 @@
       "kind": "bundle",
       "source": "src/entries/tools.js",
       "path": "js/generated/tools.js",
-      "hash": "fabec2a14559c1472d545d672f1d3ff99ec6dc07e650785c5df17b79ede6dad0"
+      "hash": "184490e87f90aea9707f10aac3ed4a759c154cf0572d4eb30468f75fe84a3900"
     },
     {
       "id": "logs.runtime",

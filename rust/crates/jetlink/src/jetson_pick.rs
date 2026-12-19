@@ -1,5 +1,5 @@
 //! A separate Orin preference: never sent in an Android/Mac HELLO.
-use crate::{app_pick::AppPick, model_spec::ModelSpec, Error};
+use crate::{model_spec::ModelSpec, Error};
 use std::{
     fs,
     io::{ErrorKind, Write},
@@ -28,6 +28,16 @@ pub const KR_V9_URL: &str =
     "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v9/2cfe2d7873b56a2b.onnx";
 pub const LS2_NAV_V2_A0_URL: &str =
     "https://github.com/2020K9/carrotpilot/releases/download/ls2-nav-v2-a0/27760d1f4b506c40.onnx";
+
+/// The model the comma asks a Jetson Orin for.
+#[derive(Clone, Debug)]
+pub struct Pick {
+    pub model: String,
+    pub name: String,
+    /// The ONNX download for a Jetson that has not got the model.
+    pub url: String,
+    pub spec: ModelSpec,
+}
 
 struct OrinModel {
     key: &'static str,
@@ -146,14 +156,14 @@ pub fn save(cache: &Path, key: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn resolve_key(key: &str) -> Result<Option<AppPick>, Error> {
+pub fn resolve_key(key: &str) -> Result<Option<Pick>, Error> {
     resolve_key_logged(None, key)
 }
 
 /// Resolves a saved Orin preference. An unknown key (for example a model name
 /// written by another branch) is only a warning: the link falls back to
 /// `default` instead of ending the session with a contract error.
-pub fn resolve_key_logged(cache: Option<&Path>, key: &str) -> Result<Option<AppPick>, Error> {
+pub fn resolve_key_logged(cache: Option<&Path>, key: &str) -> Result<Option<Pick>, Error> {
     if key == "default" {
         return Ok(None);
     }
@@ -170,22 +180,21 @@ pub fn resolve_key_logged(cache: Option<&Path>, key: &str) -> Result<Option<AppP
     let mut spec = ModelSpec::parse(model.spec_json)?;
     spec.sha256 = model.sha256.into();
     spec.validate()?;
-    Ok(Some(AppPick {
+    Ok(Some(Pick {
         model: model.key.into(),
         name: model.name.into(),
         url: model.url.into(),
-        at: 1.,
         spec,
     }))
 }
 
-pub fn resolve(cache: &Path) -> Result<Option<AppPick>, Error> {
+pub fn resolve(cache: &Path) -> Result<Option<Pick>, Error> {
     resolve_key_logged(Some(cache), &read(cache)?)
 }
 
 /// openpilot 1.0 Springbok: the model URL follows the K9-signed host release so
 /// a signed boot bundle and the ONNX it was built for cannot drift apart.
-fn springbok_pick() -> Result<Option<AppPick>, Error> {
+fn springbok_pick() -> Result<Option<Pick>, Error> {
     let release: serde_json::Value =
         serde_json::from_slice(include_bytes!("../data/springbok_host_release.json"))?;
     let url = if release.is_null() {
@@ -198,11 +207,10 @@ fn springbok_pick() -> Result<Option<AppPick>, Error> {
         return Err(Error::Contract("K9 Springbok model release mismatch"));
     };
     let spec = ModelSpec::parse(include_bytes!("../data/springbok_onnx_v1.json"))?;
-    Ok(Some(AppPick {
+    Ok(Some(Pick {
         model: "springbok-v1".into(),
         name: "Springbok 1.0".into(),
         url: url.into(),
-        at: 1.,
         spec,
     }))
 }
