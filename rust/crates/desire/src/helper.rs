@@ -1400,8 +1400,11 @@ impl DesireHelper {
                             let clear = (side.lane_available || side.edge_available)
                                 && !side.side_object_detected
                                 && !bsd_active;
+                            // carrot-wip 61cd4b89f: a newly opened lane can
+                            // release ATC only when LaneLineCheck allows that
+                            // side (geometry availability includes the policy).
                             let line_release = ((atc_requested && driver_enabled)
-                                || (atc_only && auto_trigger))
+                                || (atc_only && auto_trigger && side.lane_change_available_geom))
                                 && clear;
                             if atc_only && last_lane(side) {
                                 self.auto_lane_change_enable = true;
