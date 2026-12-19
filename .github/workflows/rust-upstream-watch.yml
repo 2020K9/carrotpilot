@@ -1,0 +1,50 @@
+name: Rust upstream watch
+
+# 매일 04:30 KST(19:30 UTC) 상류 러스트 브랜치의 새 커밋을 확인해
+# - rust에 이미 반영된 커밋 / 새로 확인할 커밋을 구분하고
+# - 보존 목록(K9·젯슨) 파일을 건드리는지 표시하고
+# - git merge-tree로 체리픽 가능/충돌 여부를 미리 판정해 디스코드로 보고한다.
+# 이 워크플로는 확인·보고만 하며 rust에 푸시하지 않는다.
+# 상태는 ci-state 브랜치의 rust_upstream.json에 기록한다.
+
+on:
+  schedule:
+    - cron: "30 19 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "true면 디스코드로 보내지 않고 보고 JSON만 로그에 출력"
+        type: boolean
+        default: false
+      force:
+        description: "true면 이전 확인 SHA를 무시하고 각 상류 브랜치의 마지막 커밋을 다시 분석"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rust-upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == '2020K9/carrotpilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rust
+          fetch-depth: 1
+          lfs: false
+          persist-credentials: false
+      - name: Run rust upstream check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE: ${{ inputs.force }}
+          DISCORD_WEBHOOK_RUST: ${{ secrets.DISCORD_WEBHOOK_RUST }}
+          DISCORD_WEBHOOK_MINE: ${{ secrets.DISCORD_WEBHOOK_MINE }}
+        run: python3 .github/scripts/rust_upstream_check.py
