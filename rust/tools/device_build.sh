@@ -314,12 +314,12 @@ PY
 failure_detail=
 failure_text() {
   case $1 in
-    3) failure_detail='지금 상태에서는 프리빌드를 설치할 수 없어요.' ;;
-    4) failure_detail='프리빌드 파일이 이 기기나 버전과 맞지 않아요.' ;;
-    5) failure_detail='이 커밋의 프리빌드가 아직 없거나\nGitHub에 연결할 수 없어요.' ;;
-    6) failure_detail='다운로드나 파일 검증에 실패했어요.' ;;
-    7) failure_detail='이 시스템(AGNOS)에서 실행할 수 없는 빌드예요.' ;;
-    *) failure_detail='프리빌드 설치에 실패했어요.' ;;
+    3) failure_detail='Cannot install a prebuild in this state.' ;;
+    4) failure_detail='This prebuild does not match this device or OS version.' ;;
+    5) failure_detail='No prebuild for this commit yet, or GitHub is unreachable.' ;;
+    6) failure_detail='Download or file verification failed.' ;;
+    7) failure_detail='This build cannot run on this AGNOS system.' ;;
+    *) failure_detail='Prebuild install failed.' ;;
   esac
 }
 
@@ -329,7 +329,7 @@ pick_previous() {  # 0 installed, 1 back to the failure screen, 2 local build
   listing=$(bash rust/tools/device_prebuild.sh --list --os "$os_version" --limit 4 2>> "$log") || listing=
   if [[ -z $listing ]]; then
     status 'Previous prebuild list unavailable'
-    failure_detail='이전 프리빌드 목록을 불러오지 못했어요.\n(GitHub 연결을 확인해 주세요)'
+    failure_detail='Could not load the previous prebuild list.\n(Check the GitHub connection)'
     return 1
   fi
   options=$(printf '%s\n' "$listing" | python3 -I -c '
@@ -340,17 +340,17 @@ for line in sys.stdin:
     parts = line.rstrip("\n").split("\t")
     if len(parts) >= 3 and parts[0] and parts[0] != head:
         items.append({"key": "from:" + parts[0], "label": parts[0],
-                      "hint": parts[1] + " 빌드"})
+                      "hint": parts[1] + " build"})
 items = items[:5]
-items.append({"key": "local", "label": "로컬 빌드", "hint": "직접 컴파일 · 5~15분"})
+items.append({"key": "local", "label": "Local build", "hint": "Compile here - 5-15 min"})
 print(json.dumps(items, ensure_ascii=False))
 ' "${head:0:12}" 2>> "$log") || options=
   if [[ -z $options ]]; then
     status 'Previous prebuild list unavailable'
-    failure_detail='이전 프리빌드 목록을 불러오지 못했어요.\n(GitHub 연결을 확인해 주세요)'
+    failure_detail='Could not load the previous prebuild list.\n(Check the GitHub connection)'
     return 1
   fi
-  ask_choice '이전 프리빌드 선택' '최근에 게시된 빌드예요.\n고르면 그 시점 빌드로 바로 실행해요.' \
+  ask_choice 'Select previous prebuild' 'Recently published builds.\nPick one to run that build now.' \
     "$options" 60 local || return 1
   case $choice_reply in
     from:*)
@@ -358,21 +358,21 @@ print(json.dumps(items, ensure_ascii=False))
       (( rc == 0 )) && return 0
       status "Previous prebuild not usable (exit $rc)"
       failure_text "$rc"
-      failure_detail="$failure_detail"$'\n'"고른 빌드를 설치하지 못했어요."
+      failure_detail="$failure_detail"$'\n'"Could not install the selected build."
       return 1 ;;
     local) return 2 ;;
     *) return 1 ;;
   esac
 }
 
-main_detail="새 버전 ${head:0:9} 을 받았어요.
-설치 방법을 골라 주세요.
-(누르지 않으면 프리빌드 → 로컬 빌드 순서로 진행해요)"
-main_options='[{"key":"prebuild","label":"프리빌드 설치","hint":"미리 빌드된 파일 받기 · 약 30초"},{"key":"local","label":"로컬 빌드","hint":"직접 컴파일 · 5~15분"}]'
-fail_options='[{"key":"retry","label":"다시 시도","hint":"같은 커밋 프리빌드 재시도"},{"key":"previous","label":"이전 프리빌드","hint":"최근 게시된 빌드 고르기"},{"key":"reselect","label":"다시 선택","hint":"프리빌드/로컬 처음부터"},{"key":"local","label":"로컬 빌드","hint":"직접 컴파일 · 5~15분"}]'
+main_detail="New version ${head:0:9} is available.
+Choose how to install it.
+(No touch: prebuild first, then local build)"
+main_options='[{"key":"prebuild","label":"Install prebuild","hint":"Download prebuilt files - about 30s"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
+fail_options='[{"key":"retry","label":"Retry","hint":"Retry the prebuild for this commit"},{"key":"previous","label":"Previous prebuild","hint":"Pick a recently published build"},{"key":"reselect","label":"Choose again","hint":"Back to the prebuild/local choice"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
 
 mode=auto
-if ask_choice '업데이트 설치 방법' "$main_detail" "$main_options" 30 auto; then
+if ask_choice 'Update install method' "$main_detail" "$main_options" 30 auto; then
   mode=$choice_reply
 fi
 
@@ -384,14 +384,14 @@ if [[ $mode == prebuild ]]; then
       (( rc == 0 )) && finish_prebuild
       status "Prebuild not usable (exit $rc)"
       failure_text "$rc"
-      failure_detail="$failure_detail"$'\n'"(자세한 내용은 build.log)"
+      failure_detail="$failure_detail"$'\n'"(Details in build.log)"
     fi
     skip_try=
-    ask_choice '프리빌드를 설치하지 못했어요' "$failure_detail" "$fail_options" 60 local || break
+    ask_choice 'Prebuild install failed' "$failure_detail" "$fail_options" 60 local || break
     case $choice_reply in
       retry) ;;
       reselect)
-        if ask_choice '업데이트 설치 방법' "$main_detail" "$main_options" 30 auto &&
+        if ask_choice 'Update install method' "$main_detail" "$main_options" 30 auto &&
            [[ $choice_reply == prebuild ]]; then
           continue
         fi
@@ -489,7 +489,7 @@ compile() {
     case $line in
       *Compiling*)
         done=$((done + 1))
-        [[ -n $ui ]] && echo "$progress: ${line##*Compiling } · $done" >> "$status_file"
+        [[ -n $ui ]] && echo "$progress: ${line##*Compiling } - $done" >> "$status_file"
         ;;
     esac
   done < <(

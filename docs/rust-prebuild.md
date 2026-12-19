@@ -30,14 +30,18 @@ After `git pull` the comma shows a touch screen before it builds anything
 a mode of the existing `openpilot-text-window` binary, so the runtime stays at
 88 binaries):
 
-1. **업데이트 설치 방법** — `프리빌드 설치` or `로컬 빌드`. After 30 s without a
+1. **Update install method** — `Install prebuild` or `Local build`. After 30 s without a
    touch, or on a runtime built before this mode existed, the automatic order
    runs: prebuilt first, local compile when it cannot be used.
-2. **프리빌드를 설치하지 못했어요** (shown only after a touch chose prebuilt) —
-   `다시 시도`, `이전 프리빌드` (recent `rust-prebuilt-*` releases for this
-   AGNOS from the GitHub releases API, installed with `--from`), `다시 선택`
-   (back to the first screen) or `로컬 빌드`. After 60 s it continues with the
+2. **Prebuild install failed** (shown only after a touch chose prebuilt) —
+   `Retry`, `Previous prebuild` (recent `rust-prebuilt-*` releases for this
+   AGNOS from the GitHub releases API, installed with `--from`), `Choose again`
+   (back to the first screen) or `Local build`. After 60 s it continues with the
    local compile, so an unattended comma never waits on the screen.
+
+The choice window and the build spinner show ASCII English text only: the spinner
+loads Inter and Pretendard without the Korean display font, so Korean status
+text (for example a title in `spinner.status`) would be drawn as `????`.
 
 The chosen set is still validated as below; a previous set additionally has
 to name exactly this checkout's 88 binaries and its OS, digests and libraries

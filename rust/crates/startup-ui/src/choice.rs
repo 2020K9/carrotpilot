@@ -258,9 +258,11 @@ impl Window {
         renderer.set_exit_key(0);
         let scale = (f64::from(dimensions.0) / CANVAS.0).min(f64::from(dimensions.1) / CANVAS.1);
         let mut chars = BTreeSet::from_iter(32..127);
+        // The detail wrap truncates with an ellipsis when it runs past MAX_DETAIL_LINES.
+        chars.insert(0x2026);
         let texts = std::iter::once(spec.title.as_str())
             .chain(std::iter::once(spec.detail.as_str()))
-            .chain(["초 뒤 자동 선택: 진행 화면을 눌러 선택하세요"].into_iter())
+            .chain(["s left, auto select. Tap a choice on screen"].into_iter())
             .chain(
                 spec.options
                     .iter()
@@ -379,10 +381,10 @@ impl Window {
         }
         let footer = match remaining {
             Some(seconds) => match self.spec.default_label() {
-                Some(label) => format!("{seconds}초 뒤 자동 선택: {label}"),
-                None => format!("{seconds}초 뒤 자동 진행"),
+                Some(label) => format!("{seconds}s left, auto select: {label}"),
+                None => format!("{seconds}s left, auto continue"),
             },
-            None => "화면을 눌러 선택하세요".to_string(),
+            None => "Tap a choice on screen".to_string(),
         };
         let footer_size = (10.5 * scale) as f32;
         let footer_width = renderer
