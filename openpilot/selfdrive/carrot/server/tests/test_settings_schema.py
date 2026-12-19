@@ -934,3 +934,16 @@ def test_declared_nonzero_min_and_zero_labels_are_well_formed(params):
       assert item['min'] == item['default'] == 0
       assert 0 < item['nonzero_min'] <= item['max']
       assert set(item['zero_label']) == {'ko', 'en', 'zh'}
+
+
+def test_jetson_hud_fps_setting_is_exposed_in_hud_perf(settings, params):
+  # 2026-12-19 (준이님 "hud프레임도 당근웹에서 조정가능하게해"): Jetson USB HUD target frame rate.
+  by_name = {p['name']: p for p in params}
+  fps = by_name['JetsonHudFps']
+  assert (fps['min'], fps['max'], fps['default'], fps['unit']) == (5, 30, 10, 1)
+  assert fps['group'] == '외부 HUD'
+  assert '{"JetsonHudFps", {PERSISTENT, INT, "10"}}' in PARAMS_KEYS_PATH.read_text(encoding='utf-8')
+  display = next(category for category in settings['menu'] if category['id'] == 'DISPLAY')
+  hud = next(group for group in display['groups'] if group['id'] == 'DISP_HUD')
+  perf = next(group for group in hud['groups'] if group['id'] == 'HUD_PERF')
+  assert 'JetsonHudFps' in perf['params']

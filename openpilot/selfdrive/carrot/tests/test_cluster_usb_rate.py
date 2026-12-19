@@ -45,6 +45,17 @@ def test_desktop_diagnostic_fps_stays_explicit(monkeypatch):
   assert (fps, reader, controller, auto) == (30, None, 0, False)
 
 
+def test_jetson_hud_fps_reader_hook_drives_live_rate(monkeypatch):
+  # 2026-12-19: hud.py installs JETSON_HUD_FPS_READER (JetsonHudFps param from the comma snapshot).
+  scope, _ = load_policy(monkeypatch, device=False)
+  scope['JETSON_HUD_FPS_READER'] = lambda: types.SimpleNamespace(read=lambda: 15.0)
+  args = argparse.Namespace(fps=10, fps_from_cli=True, output='usb', input='live', usb_codec='jpeg',
+                            usb_h264_fps=30, usb_display_fps=None)
+  fps, source, reader, controller, auto = scope['resolve_usb_output_rate'](args)
+  assert (fps, source, controller, auto) == (15.0, 'JetsonHudFps', 15, True)
+  assert reader.read() == 15.0
+
+
 def test_missing_params_uses_ten_fps(monkeypatch):
   scope, _ = load_policy(monkeypatch)
   reader = scope['ClusterUsbFpsReader']()

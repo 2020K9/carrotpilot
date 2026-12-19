@@ -46,8 +46,34 @@ def snapshot_status(now=None):
           'bytes': SNAPSHOT_STATE.get('bytes', 0), 'error': SNAPSHOT_STATE.get('error'), 'rejected': dict(REJECTED)}
 
 
-# Jetson HUD: 10 FPS (K9HudNavdy 3 3D board and its FPS restart removed 11/21)
+# Jetson HUD: 10 FPS default (K9HudNavdy 3 3D board and its FPS restart removed 11/21).
+# 2026-12-19 (준이님 "hud프레임도 당근웹에서 조정가능하게해"): the carrot web setting JetsonHudFps
+# travels in the comma snapshot and drives the render loop's target_fps (5..30, default 10).
 K9_FPS_BASE = 10
+K9_FPS_MIN = 5
+K9_FPS_MAX = 30
+K9_FPS_PARAM = 'JetsonHudFps'
+
+
+class SnapshotFpsReader:
+  """Target HUD frame rate from the comma's JetsonHudFps Param (read from the snapshot every second)."""
+
+  def __init__(self, settings=None, default=K9_FPS_BASE, low=K9_FPS_MIN, high=K9_FPS_MAX):
+    self.settings = settings
+    self.default = default
+    self.low = low
+    self.high = high
+
+  def read(self):
+    value = self.default
+    if self.settings is not None:
+      try:
+        raw = int(self.settings.get_int(K9_FPS_PARAM))
+      except Exception:
+        raw = 0
+      if raw > 0:
+        value = max(self.low, min(self.high, raw))
+    return float(value)
 
 # 2026-12-19 (대감님 "gpu안쓰게할꺼야" · "처음부터 cpu로 쓰게해라"): the Jetson HUD always draws on the CPU
 # (Mesa llvmpipe) and never on the NVIDIA GPU; the Orin GPU is left to the driving model.
@@ -422,6 +448,8 @@ def main():
   if '--help' in sys.argv:
     cluster.main()
   else:
+    # 2026-12-19: carrot web JetsonHudFps -> snapshot -> main.py resolve_usb_output_rate / 1 s loop.
+    cluster.JETSON_HUD_FPS_READER = lambda: SnapshotFpsReader(settings)
     from display_owner import panel_owner
     with panel_owner(hud=True):
       cluster.main()

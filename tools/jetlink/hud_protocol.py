@@ -21,7 +21,7 @@ SERVICES = ('carState', 'carParams', 'modelV2', 'radarState', 'liveTracks', 'lon
 PARAMS = ('ClusterHud', 'ClusterHudDebug', 'ClusterHudBrightness', 'ClusterHudOrientation',
           'ClusterHudMirror', 'ClusterHudTheme', 'ClusterHudRadarInfo', 'ClusterHudRadarDisplay',
           'ClusterHudRadarSourceColor', 'ClusterHudCameraViewMode', 'ClusterHudPanelLayout',
-          'ClusterHudScreenMode', 'ShowPlotMode', 'LanguageSetting', 'IsMetric', 'ShowDateTime',
+          'ClusterHudScreenMode', 'JetsonHudFps', 'ShowPlotMode', 'LanguageSetting', 'IsMetric', 'ShowDateTime',
           'IsOnroad', 'CarParams', 'CalibrationParams', 'CustomSteerRatio', 'SteerActuatorDelay',
           'LateralAccelerationFactor', 'UsbGpuActive',
           # The K9 HUD (대감님 HUD) reads these on the vehicle; without them a Jetson panel falls back
@@ -104,7 +104,9 @@ LIVE_PARAMETERS_JSON = ('steerRatio',)
 EVENT_LIMITS = {'modelV2': 16 * 1024, 'navRoute': 40 * 1024, 'carrotNavi': 4 * 1024, 'liveTracks': 4 * 1024,
                 'lateralPlan': 2 * 1024}
 EVENT_LIMIT = 1024
-PARAM_LIMITS = {'CarParams': 512, 'CalibrationParams': 512, 'LiveDelay': 256, 'LiveTorqueParameters': 256,
+# 2026-12-19: the comma's rust snapshot sends CarParams whole (684 B base64); the old 512 B ceiling refused it
+# ('CarParams: 684 B > 512 B') and left the HUD without CarParams. 2048 B accepts it.
+PARAM_LIMITS = {'CarParams': 2048, 'CalibrationParams': 512, 'LiveDelay': 256, 'LiveTorqueParameters': 256,
                 'LiveParametersV2': 256}
 PARAM_LIMIT = 128
 SNAPSHOT_LIMIT = 96 * 1024

@@ -2665,10 +2665,17 @@ def resolve_usb_output_rate(args: argparse.Namespace):
     fps_source = "--fps" if args.fps_from_cli else "default"
     usb_fps_reader = None
     usb_output_enabled = args.output in ("usb", "both")
+    # 2026-12-19 (준이님): on the Jetson hud.py sets this factory; its reader returns the carrot web
+    # JetsonHudFps value from the comma snapshot (5..30, default 10). globals() keeps exec-scope tests safe.
+    jetson_fps_reader = globals().get("JETSON_HUD_FPS_READER")
     if TICI and args.input == "live" and usb_output_enabled:
         usb_fps_reader = ClusterUsbFpsReader()
         target_fps = usb_fps_reader.read()
         fps_source = "fixed USB policy"
+    elif jetson_fps_reader is not None and args.input == "live" and usb_output_enabled:
+        usb_fps_reader = jetson_fps_reader()
+        target_fps = usb_fps_reader.read()
+        fps_source = "JetsonHudFps"
     elif usb_output_enabled and args.usb_codec == "h264" and not args.fps_from_cli:
         target_fps = float(args.usb_h264_fps)
         fps_source = "--usb-h264-fps"

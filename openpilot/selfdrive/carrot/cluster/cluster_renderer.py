@@ -406,6 +406,11 @@ K9L_TPMS_HAIR = 354.0
 K9L_SPEED_BASE = 121.0
 K9L_KMH_BASE = 152.0
 K9L_TOP_CY = 84.0                      # gear ring, limit sign centre
+# 2026-12-19 (준이님): cruise set speed line under the big km/h speedometer; '--' when off / unset.
+K9L_SET_SPEED_BASE = 210.0
+K9L_SET_SPEED_LABEL_SIZE = 22.0
+K9L_SET_SPEED_SIZE = 36.0
+K9L_SET_SPEED_GAP = 10.0
 K9L_SIGN_X = K9L_SCENE_X0 + 114.0
 K9L_PERC_Y = 212.0                     # lane % (left) / lead (right) beside the far road, symmetric about K9L_CX
 K9L_PERC_GAP = 64.0
@@ -8448,18 +8453,15 @@ class ClusterUiRenderer:
         return out
 
     def _k9l_top_rects(self, state: ClusterUiState) -> list[tuple[float, float, float, float]]:
-        """speed + km/h, gear ring, MAX + set speed, limit sign: the top row a far road car would hide under"""
+        """speed + km/h + set speed, gear ring: the top row a far road car would hide under (limit sign removed 12/19)"""
         cy = K9L_TOP_CY
-        gx, mx = K9L_CX - K9L_SIDE_DX, K9L_CX + K9L_SIDE_DX
-        cruise = self._cruise_set_speed_text(state) if self._cruise_set_visible(state) else "-"
-        mw = max(self._k9l_width("MAX", 22.0, True), self._k9l_width(cruise, 36.0, True)) * 0.5 + 4.0
-        out = [self._k9l_speed_rect(state), (gx - 36.0, cy - 36.0, gx + 36.0, cy + 36.0),
-               (mx - mw, cy - 46.0, mx + mw, K9L_SPEED_BASE + 6.0)]
-        navi = getattr(state, "navi_live", None)
-        speed = getattr(navi, "speed", None) if navi is not None else None
-        section = speed is not None and speed.section_active and speed.section_speed_limit_kph
-        if (speed.section_speed_limit_kph if section else state.speed_limit_kph) is not None:
-            out.append((K9L_SIGN_X - 42.0, cy - 42.0, K9L_SIGN_X + 42.0, cy + 42.0))
+        gx = K9L_CX - K9L_SIDE_DX
+        out = [self._k9l_speed_rect(state), (gx - 36.0, cy - 36.0, gx + 36.0, cy + 36.0)]
+        cruise_text = self._cruise_set_speed_text(state)
+        cw = (self._k9l_width("SET", K9L_SET_SPEED_LABEL_SIZE, True, 0.06) + K9L_SET_SPEED_GAP +
+              self._k9l_width(cruise_text, K9L_SET_SPEED_SIZE, True))
+        x0 = K9L_SCENE_X0 + 24.0
+        out.append((x0, K9L_SET_SPEED_BASE - 36.0, x0 + cw, K9L_SET_SPEED_BASE + 6.0))
         return out
 
     def _k9y_speed_text(self, state: ClusterUiState) -> str:
@@ -8498,11 +8500,13 @@ class ClusterUiRenderer:
                 gx = x0 + self._k9l_width(text, K9L_SPEED_SIZE, True) + 18.0
                 self._k9l_text(gear, gx, 0.0, K9L_GEAR_SIZE, K9L_ICE, numeric=True, glow=True,
                                base=gear_base)
-                cruise = self._cruise_set_speed_text(state) if self._cruise_set_visible(state) else "-"
-                if cruise != "-":
-                    cx = gx + self._k9l_width(gear, K9L_GEAR_SIZE, True) + 18.0
-                    self._k9l_text(cruise, cx, 0.0, 26.0, self._cruise_set_color(state, self._current_theme()),
-                                   numeric=True, base=gear_base)
+                # 2026-12-19 (준이님): cruise set speed under the big km/h speedometer; '--' when off / unset.
+                cruise_text = self._cruise_set_speed_text(state)
+                cruise_color = self._cruise_set_color(state, self._current_theme())
+                label_w = self._k9l_text("SET", x0, 0.0, K9L_SET_SPEED_LABEL_SIZE, K9L_LABEL, numeric=True,
+                                         track=0.06, base=K9L_SET_SPEED_BASE)
+                self._k9l_text(cruise_text, x0 + label_w + K9L_SET_SPEED_GAP, 0.0, K9L_SET_SPEED_SIZE,
+                               cruise_color, numeric=True, base=K9L_SET_SPEED_BASE)
             finally:
                 rl.rl_pop_matrix()
         except Exception as exc:
@@ -8512,38 +8516,9 @@ class ClusterUiRenderer:
                 pass
 
     def _k9l_draw_top(self, state: ClusterUiState, signal_lights: tuple[bool, bool]) -> None:
-        cy = K9L_TOP_CY
+        # 2026-12-19 (준이님): the speed limit circle (red ring + limit number) that sat over the speed digits is removed.
         self._k9y_top(state, signal_lights)
-        navi = getattr(state, "navi_live", None)
         self._k9l_draw_navi(state)
-        speed = getattr(navi, "speed", None) if navi is not None else None
-        sign_cx, sign_cy, r = K9L_SIGN_X, cy, 36.0
-        section = speed is not None and speed.section_active and speed.section_speed_limit_kph
-        limit = speed.section_speed_limit_kph if section else state.speed_limit_kph
-        if limit is not None:
-            center = rl.Vector2(sign_cx, sign_cy)
-            rl.draw_circle_v(rl.Vector2(sign_cx, sign_cy + 3.0), r + 4.0, rl.Color(0, 0, 0, 120))
-            rl.draw_ring(center, r + 2.0, r + 3.2, 0.0, 360.0, 64, rl.Color(*K9L_CHAMPAGNE, 170))
-            rl.draw_circle_v(center, r, rl_color(RED))
-            rl.draw_circle_v(center, r - 7.0, rl.Color(246, 246, 244, 255))
-            text = str(int(round(display_speed(limit, self.is_metric))))
-            self._draw_text(text, sign_cx, sign_cy, 36.0 if len(text) <= 2 else 30.0, TEXT, anchor="center")
-            if section:
-                # one line under the sign, above the horizon light: 평균속도 | 구간 chip | remaining km
-                chip_cy = sign_cy + r + 21.0
-                self._rounded_rect(sign_cx - 28.0, chip_cy - 13.0, 56.0, 26.0, 6.0, (236, 240, 246), None)
-                self._draw_text("구간", sign_cx, chip_cy, 20.0, (20, 26, 40), anchor="center")
-                if speed.section_remaining_distance_m is not None:
-                    d = f"{speed.section_remaining_distance_m / 1000.0:.1f} km"
-                    self._k9l_text(d, sign_cx + 38.0, 0.0, 22.0, K9L_VALUE, numeric=True, cap_cy=chip_cy)
-                if speed.section_average_kph is not None:
-                    # 22:41: under the chip (left of the chip it ran into the swapped list on the left side)
-                    avg_cy = chip_cy + 30.0
-                    avg = f"{speed.section_average_kph:.0f}"
-                    lw = self._k9l_width("평균속도", 20.0) + 8.0
-                    ax0 = sign_cx - (lw + self._k9l_width(avg, 34.0, True)) * 0.5
-                    self._k9l_text("평균속도", ax0, 0.0, 20.0, K9L_LABEL, cap_cy=avg_cy)
-                    self._k9l_text(avg, ax0 + lw, 0.0, 34.0, K9L_ICE, numeric=True, cap_cy=avg_cy)
         # lane % (left) and lead (right) beside the far road, mirrored about the centre line; off the road cars (11/20)
         pos = getattr(self, "_k9l_perc_pos", None) or self._k9l_perc_layout(state)
         self._k9l_perc_pos = None
@@ -12297,24 +12272,7 @@ class ClusterUiRenderer:
                 anchor="center",
             )
 
-        if state.speed_limit_kph is not None or state.navi_debug is not None:
-            center = rl.Vector2(SPEED_LIMIT_SIGN_CENTER_X, SPEED_LIMIT_SIGN_CENTER_Y)
-            rl.draw_circle_v(center, SPEED_LIMIT_SIGN_RADIUS, rl_color(RED))
-            rl.draw_circle_v(center, SPEED_LIMIT_SIGN_RADIUS - SPEED_LIMIT_SIGN_RING_WIDTH, rl_color(WHITE))
-            limit_text = (
-                "--"
-                if state.speed_limit_kph is None
-                else str(int(round(display_speed(state.speed_limit_kph, self.is_metric))))
-            )
-            limit_font_size = 42 if len(limit_text) <= 2 else 36
-            self._draw_text(
-                limit_text,
-                SPEED_LIMIT_SIGN_CENTER_X,
-                SPEED_LIMIT_SIGN_CENTER_Y,
-                limit_font_size,
-                TEXT,
-                anchor="center",
-            )
+        # 2026-12-19 (준이님): no speed limit circle (red ring + limit number) on the classic speed block either.
 
     # ---- EV6 HUD patch v6: clean layout -------------------------------------------------
     def _clean_text_colors(self, theme):
