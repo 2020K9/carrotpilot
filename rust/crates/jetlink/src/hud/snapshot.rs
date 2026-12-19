@@ -46,7 +46,7 @@ pub const SERVICES: [&str; 26] = [
     "carrotNavi",
     "wideRoadCameraState",
 ];
-pub const PARAMS: [&str; 39] = [
+pub const PARAMS: [&str; 40] = [
     "ClusterHud",
     "ClusterHudDebug",
     "ClusterHudBrightness",
@@ -59,6 +59,9 @@ pub const PARAMS: [&str; 39] = [
     "ClusterHudCameraViewMode",
     "ClusterHudPanelLayout",
     "ClusterHudScreenMode",
+    // 2026-12-19 (준이님 "hud프레임도 당근웹에서 조정가능하게해"): carrot web JetsonHudFps
+    // (5..30, default 10) drives the Jetson HUD render loop through the snapshot.
+    "JetsonHudFps",
     "ShowPlotMode",
     "LanguageSetting",
     "IsMetric",

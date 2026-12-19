@@ -681,7 +681,8 @@
               "en": "Performance & Debug",
               "zh": "性能·调试",
               "params": [
-                "ClusterHudDebug"
+                "ClusterHudDebug",
+                "JetsonHudFps"
               ]
             }
           ]
@@ -5211,6 +5212,22 @@
       "min": 0,
       "max": 3,
       "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "외부 HUD",
+      "name": "JetsonHudFps",
+      "title": "젯슨 HUD FPS(10)",
+      "descr": "젯슨 USB HUD의 목표 프레임입니다. 5~30, 기본 10.\n변경하면 실행 중인 HUD에 1초 안에 적용됩니다.",
+      "egroup": "CLUSTER HUD",
+      "etitle": "Jetson HUD FPS(10)",
+      "edescr": "Target frame rate of the Jetson USB HUD. 5-30, default 10.\nChanges apply to the running HUD within 1 second.",
+      "cgroup": "外部 HUD",
+      "ctitle": "Jetson HUD FPS(10)",
+      "cdescr": "Jetson USB HUD 的目标帧率。5~30，默认 10。\n更改会在 1 秒内应用到正在运行的 HUD。",
+      "min": 5,
+      "max": 30,
+      "default": 10,
       "unit": 1
     },
     {

@@ -549,3 +549,16 @@ def test_every_setting_is_reachable_from_the_menu(settings, params):
 
   listed = {name for category in settings["menu"] for name in names(category)}
   assert [p["name"] for p in params if p["name"] not in listed] == []
+
+
+def test_jetson_hud_fps_setting_is_exposed_in_hud_perf(settings, params):
+  # 2026-12-19 (준이님 "hud프레임도 당근웹에서 조정가능하게해"): Jetson USB HUD target frame rate.
+  by_name = {p["name"]: p for p in params}
+  fps = by_name["JetsonHudFps"]
+  assert (fps["min"], fps["max"], fps["default"], fps["unit"]) == (5, 30, 10, 1)
+  assert fps["group"] == "외부 HUD"
+  assert '{"JetsonHudFps", {PERSISTENT, INT, "10"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  display = next(category for category in settings["menu"] if category["id"] == "DISPLAY")
+  hud = next(group for group in display["groups"] if group["id"] == "DISP_HUD")
+  perf = next(group for group in hud["groups"] if group["id"] == "HUD_PERF")
+  assert "JetsonHudFps" in perf["params"]
