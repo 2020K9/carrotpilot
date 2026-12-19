@@ -406,11 +406,6 @@ K9L_TPMS_HAIR = 354.0
 K9L_SPEED_BASE = 121.0
 K9L_KMH_BASE = 152.0
 K9L_TOP_CY = 84.0                      # gear ring, limit sign centre
-# 2026-12-19 (준이님): cruise set speed line under the big km/h speedometer; '--' when off / unset.
-K9L_SET_SPEED_BASE = 210.0
-K9L_SET_SPEED_LABEL_SIZE = 22.0
-K9L_SET_SPEED_SIZE = 36.0
-K9L_SET_SPEED_GAP = 10.0
 K9L_SIGN_X = K9L_SCENE_X0 + 114.0
 K9L_PERC_Y = 212.0                     # lane % (left) / lead (right) beside the far road, symmetric about K9L_CX
 K9L_PERC_GAP = 64.0
@@ -8501,15 +8496,10 @@ class ClusterUiRenderer:
         return out
 
     def _k9l_top_rects(self, state: ClusterUiState) -> list[tuple[float, float, float, float]]:
-        """speed + km/h + set speed, gear ring: the top row a far road car would hide under (limit sign removed 12/19)"""
+        """speed + km/h, gear ring: the top row a far road car would hide under (limit sign removed 12/19)"""
         cy = K9L_TOP_CY
         gx = K9L_CX - K9L_SIDE_DX
         out = [self._k9l_speed_rect(state), (gx - 36.0, cy - 36.0, gx + 36.0, cy + 36.0)]
-        cruise_text = self._cruise_set_speed_text(state)
-        cw = (self._k9l_width("SET", K9L_SET_SPEED_LABEL_SIZE, True, 0.06) + K9L_SET_SPEED_GAP +
-              self._k9l_width(cruise_text, K9L_SET_SPEED_SIZE, True))
-        x0 = K9L_SCENE_X0 + 24.0
-        out.append((x0, K9L_SET_SPEED_BASE - 36.0, x0 + cw, K9L_SET_SPEED_BASE + 6.0))
         return out
 
     def _k9y_speed_text(self, state: ClusterUiState) -> str:
@@ -8548,13 +8538,11 @@ class ClusterUiRenderer:
                 gx = x0 + self._k9l_width(text, K9L_SPEED_SIZE, True) + 18.0
                 self._k9l_text(gear, gx, 0.0, K9L_GEAR_SIZE, K9L_ICE, numeric=True, glow=True,
                                base=gear_base)
-                # 2026-12-19 (준이님): cruise set speed under the big km/h speedometer; '--' when off / unset.
-                cruise_text = self._cruise_set_speed_text(state)
-                cruise_color = self._cruise_set_color(state, self._current_theme())
-                label_w = self._k9l_text("SET", x0, 0.0, K9L_SET_SPEED_LABEL_SIZE, K9L_LABEL, numeric=True,
-                                         track=0.06, base=K9L_SET_SPEED_BASE)
-                self._k9l_text(cruise_text, x0 + label_w + K9L_SET_SPEED_GAP, 0.0, K9L_SET_SPEED_SIZE,
-                               cruise_color, numeric=True, base=K9L_SET_SPEED_BASE)
+                cruise = self._cruise_set_speed_text(state) if self._cruise_set_visible(state) else "-"
+                if cruise != "-":
+                    cx = gx + self._k9l_width(gear, K9L_GEAR_SIZE, True) + 18.0
+                    self._k9l_text(cruise, cx, 0.0, 26.0, self._cruise_set_color(state, self._current_theme()),
+                                   numeric=True, base=gear_base)
             finally:
                 rl.rl_pop_matrix()
         except Exception as exc:
