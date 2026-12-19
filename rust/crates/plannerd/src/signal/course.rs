@@ -95,15 +95,13 @@ fn evidence(
     frame: Option<&Frame>,
     target: f64,
     t: f64,
-    dt: f64,
+    new_model: bool,
     received: f64,
 ) -> Evidence {
     let c = v.carrot;
     let car = v.car;
     let ego = car.v_ego * 3.6;
-    let mut reason = if !(0. < dt && dt <= MAX_GAP_S) {
-        "model_gap"
-    } else if !frame.is_some_and(|f| f.actuate)
+    let mut reason = if !frame.is_some_and(|f| f.actuate)
         || c.config.traffic_light_mode == 0
         || c.signal_detection_suspended
         || c.driving_mode == DrivingMode::High
@@ -157,7 +155,7 @@ fn evidence(
             && ts.iter().chain(vs).all(|x| x.is_finite())
             && ys[32].is_finite()
             && ts.windows(2).all(|w| w[0] < w[1]);
-        if valid {
+        if valid && new_model {
             let [v0, v3, v5] = [0., 3., 5.].map(|x| interp(x, ts, vs) * 3.6);
             speeds = Some([v0, v3, v5]);
             y = Some(ys[32]);
@@ -166,7 +164,7 @@ fn evidence(
             } else if v0 - v3 < 2. || v0 - v5 < 4. {
                 reason = "model_recovered";
             }
-        } else {
+        } else if !valid {
             reason = "invalid_trajectory";
         }
     }
@@ -259,6 +257,7 @@ struct BendRun {
     last_match: Option<f64>,
     last_camera: Option<(String, i64, f64)>,
     last_model: u64,
+    last_tick: Option<f64>,
     limit: PrepareAccel,
     reason: &'static str,
 }
@@ -276,8 +275,15 @@ impl BendRun {
         let c = v.carrot;
         let frame = c.course_frame.as_ref();
         let ns = v.model_ns;
-        let dt = (ns as f64 - self.last_model as f64) * 1e-9;
+        let dt = now - self.last_tick.replace(now).unwrap_or(now);
+        let Some(delta) = ns.checked_sub(self.last_model) else {
+            return self.reject("model_gap");
+        };
         self.last_model = ns;
+        let new_model = delta != 0;
+        if ns == 0 || delta as f64 * 1e-9 > MAX_GAP_S || !(0. < dt && dt <= MAX_GAP_S) {
+            return self.reject("model_gap");
+        }
         if self.start.is_some_and(|s| now - s >= MAX_RUN - 1e-9) {
             return self.reject("time_limit");
         }
@@ -298,12 +304,12 @@ impl BendRun {
             return self.reject("handover");
         }
         let t = ns as f64 * 1e-9;
-        let e = evidence(v, frame, target, t, dt, now);
+        let e = evidence(v, frame, target, t, new_model, now);
         if !e.reason.is_empty() {
             if self.start.is_none() || !e.brief_mismatch(t, self.last_match, v.car.v_ego * 3.6) {
                 return self.reject(e.reason);
             }
-        } else {
+        } else if new_model {
             self.last_match = Some(t);
         }
         let obs = frame.and_then(|f| f.observation.as_ref());
@@ -324,7 +330,13 @@ impl BendRun {
         }
         self.last_camera = Some(cam);
         if self.start.is_none() {
-            if !e.enter || !e.bend || target <= -0.5 {
+            if target <= -0.5 {
+                return self.reject("entry");
+            }
+            if !new_model {
+                return None;
+            }
+            if !e.enter || !e.bend {
                 return self.reject("entry");
             }
             let since = *self.since.get_or_insert(t);
@@ -517,6 +529,10 @@ mod tests {
                 yaw_deg_s: Some(0.),
                 fresh: true,
             });
+            self.tick(target, blocked, 0.)
+        }
+
+        fn tick(&mut self, target: f64, blocked: bool, offset: f64) -> f64 {
             let view = View {
                 carrot: &self.carrot,
                 car: &self.car,
@@ -537,7 +553,7 @@ mod tests {
                 &view,
                 target,
                 previous,
-                self.clock + 0.01,
+                self.clock + 0.01 + offset,
                 blocked,
             );
             self.previous = Some(out);
@@ -631,5 +647,63 @@ mod tests {
             assert!(out >= 0.3 - MAX_REDUCTION - 1e-9);
         }
         assert!((out - (0.3 - MAX_REDUCTION)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn planner_twice_model_rate() {
+        let mut r = rig();
+        for _ in 0..11 {
+            assert_eq!(r.step(0., false), 0.);
+            assert_eq!(r.tick(0., false, 0.025), 0.);
+        }
+        for i in 1..=120 {
+            let out = if i % 2 == 1 {
+                r.step(0., false)
+            } else {
+                r.tick(0., false, 0.025)
+            };
+            assert!((out + (i as f64 * 0.00625).min(0.5)).abs() < 1e-8);
+        }
+        assert_eq!(r.step(0., false), 0.);
+        assert_eq!(
+            r.session.take_events().last().unwrap()["reason"],
+            "time_limit"
+        );
+    }
+
+    #[test]
+    fn duplicate_checks_safety_and_switch() {
+        for case in 0..8 {
+            let mut r = rig();
+            activate(&mut r);
+            match case {
+                0 => r.car.brake_pressed = true,
+                1 => r.car.gas_pressed = true,
+                2 => r.car.left_blinker = true,
+                3 => r.carrot.course_frame = None,
+                4 => r.switch = false,
+                5 => r.car.v_ego = f64::NAN,
+                6 => r.model.velocity.x.clear(),
+                _ => (),
+            }
+            assert_eq!(r.tick(0., case == 7, 0.025), 0.);
+            assert!(r.session.rearm_after.is_some());
+        }
+    }
+
+    #[test]
+    fn frozen_or_reversed_model_ends_run() {
+        for reverse in [false, true] {
+            let mut r = rig();
+            activate(&mut r);
+            for i in 1..=5 {
+                assert!(r.tick(0., false, i as f64 * 0.025) < 0.);
+            }
+            if reverse {
+                r.clock -= 0.01;
+            }
+            assert_eq!(r.tick(0., false, if reverse { 0.15 } else { 0.155 }), 0.);
+            assert!(r.session.rearm_after.is_some());
+        }
     }
 }

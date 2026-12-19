@@ -256,9 +256,8 @@ fi
 # version and the libraries, and refuses anything it cannot vouch for. Before
 # it runs, the touch screen asks whether to take the prebuilt set or compile
 # here; a set that cannot be used offers retry, the previous published builds
-# and a local compile instead of silently compiling. Without a touch the same
-# automatic order runs (prebuilt, then compile), so an unattended comma never
-# waits on the screen.
+# and a local compile instead of silently compiling. Without a touch only a
+# compatible prebuilt set can be installed.
 finish_prebuild() {
   save_head || fail 'Could not commit build stamp'
   status "Build complete in $(($(uptime_s) - started))s: prebuilt runtime installed"
@@ -272,8 +271,8 @@ prebuild_once() {
 }
 
 # The choice window is the --choice mode of openpilot-text-window. A runtime
-# built before that mode existed rejects --choice at once, so the automatic
-# prebuild-then-compile order stays in place until this update is installed.
+# built before that mode existed rejects --choice at once, so only a
+# compatible prebuild can be installed unattended.
 choice_reply=
 ask_choice() {  # title detail options-json timeout default
   local title=$1 detail=$2 options=$3 timeout=$4 default=$5
@@ -301,7 +300,8 @@ PY
   choice_reply=$(python3 -I - "$answer" <<'PY' 2>> "$log"
 import json, sys
 try:
-    value = json.load(open(sys.argv[1], encoding='utf-8')).get('key')
+    reply = json.load(open(sys.argv[1], encoding='utf-8'))
+    value = reply.get('key') if reply.get('timeout') is False else None
 except (OSError, ValueError, AttributeError):
     value = None
 if isinstance(value, str) and value:
@@ -351,7 +351,7 @@ print(json.dumps(items, ensure_ascii=False))
     return 1
   fi
   ask_choice 'Select previous prebuild' 'Recently published builds.\nPick one to run that build now.' \
-    "$options" 60 local || return 1
+    "$options" 60 cancel || return 1
   case $choice_reply in
     from:*)
       prebuild_once --from "${choice_reply#from:}"; rc=$?
@@ -367,50 +367,39 @@ print(json.dumps(items, ensure_ascii=False))
 
 main_detail="New version ${head:0:9} is available.
 Choose how to install it.
-(No touch: prebuild first, then local build)"
+(No touch: try prebuild only)"
 main_options='[{"key":"prebuild","label":"Install prebuild","hint":"Download prebuilt files - about 30s"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
 fail_options='[{"key":"retry","label":"Retry","hint":"Retry the prebuild for this commit"},{"key":"previous","label":"Previous prebuild","hint":"Pick a recently published build"},{"key":"reselect","label":"Choose again","hint":"Back to the prebuild/local choice"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
 
-mode=auto
+mode=prebuild
 if ask_choice 'Update install method' "$main_detail" "$main_options" 30 auto; then
   mode=$choice_reply
 fi
 
-if [[ $mode == prebuild ]]; then
-  skip_try=
-  while :; do
-    if [[ -z $skip_try ]]; then
-      prebuild_once; rc=$?
-      (( rc == 0 )) && finish_prebuild
-      status "Prebuild not usable (exit $rc)"
-      failure_text "$rc"
-      failure_detail="$failure_detail"$'\n'"(Details in build.log)"
-    fi
-    skip_try=
-    ask_choice 'Prebuild install failed' "$failure_detail" "$fail_options" 60 local || break
-    case $choice_reply in
-      retry) ;;
-      reselect)
-        if ask_choice 'Update install method' "$main_detail" "$main_options" 30 auto &&
-           [[ $choice_reply == prebuild ]]; then
-          continue
-        fi
-        break ;;
-      previous)
-        pick_previous; prc=$?
-        (( prc == 0 )) && finish_prebuild
-        (( prc == 2 )) && break
-        skip_try=1 ;;
-      *) break ;;
-    esac
-  done
-elif [[ $mode != local ]]; then
-  # No touch chose for us: prebuilt first, compile when it cannot be used.
-  prebuild_once
-  rc=$?
-  (( rc == 0 )) && finish_prebuild
-  status "Prebuild not usable (exit $rc)"
-fi
+while [[ $mode != local ]]; do
+  if [[ $mode == prebuild ]]; then
+    prebuild_once; rc=$?
+    (( rc == 0 )) && finish_prebuild
+    status "Prebuild not usable (exit $rc)"
+    failure_text "$rc"
+  fi
+  ask_choice 'Prebuild install failed' "$failure_detail" "$fail_options" 60 cancel ||
+    fail 'Local build requires explicit approval.'
+  case $choice_reply in
+    retry) mode=prebuild ;;
+    local) mode=local ;;
+    reselect)
+      ask_choice 'Update install method' "$main_detail" "$main_options" 30 auto ||
+        fail 'No install method selected.'
+      mode=$choice_reply ;;
+    previous)
+      pick_previous; prc=$?
+      (( prc == 0 )) && finish_prebuild
+      mode=menu
+      (( prc == 2 )) && mode=local ;;
+    *) fail 'No install method selected.' ;;
+  esac
+done
 
 # Same compiler, linker, feature flags, SDK paths and cargo profile as
 # rust/tools/prebuild_arm64.sh uses on the ARM64 runner, so a prebuilt set and

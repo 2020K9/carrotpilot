@@ -169,14 +169,31 @@ def lines(path, items):
   path.write_text("".join(item + "\n" for item in items))
 
 
+def pins_match(folder):
+  # jetlinkd embeds both signed manifests with include_bytes!.
+  try:
+    binary = (folder / "jetlinkd-rs").read_bytes()
+    for name in ("host_release.json", "springbok_host_release.json"):
+      pin = (Path("rust/crates/jetlink/data") / name).read_bytes()
+      if not pin or pin not in binary:
+        return False
+    return True
+  except OSError:
+    return False
+
+
 def main():
+  if sys.argv[1] == "pins":
+    return int(not pins_match(Path(sys.argv[2])))
   action, old, head = sys.argv[1:4]
   data = config()
   if action == "skip":
     names = [b for s in data["stages"] for b in values(s["args"], "--bin")]
-    return int(not (ready(BIN, names) and changed(old, head) == []))
+    return int(not (ready(BIN, names) and changed(old, head) == [] and pins_match(BIN)))
   directory, output = map(Path, sys.argv[4:6])
   paths = None if action == "full" else changed(old, head)
+  if paths is not None and not pins_match(BIN):
+    paths = None
   mode, stages, bins = plan(data, paths, output, BIN)
   common = data["common"]
   if common[:2] != ["cargo", "build"] or "--locked" not in common:

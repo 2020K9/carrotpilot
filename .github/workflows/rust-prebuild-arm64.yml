@@ -8,16 +8,8 @@ name: Rust prebuild ARM64
 on:
   push:
     branches: ['rust']
-    # Only what changes the binaries: Rust sources, the workspace, the SDK and
-    # runtime bundles. Device scripts and docs rebuild nothing.
-    paths:
-      - '.github/workflows/rust-prebuild-arm64.yml'
-      - 'rust/crates/**'
-      - 'rust/Cargo.toml'
-      - 'rust/Cargo.lock'
-      - 'rust/build.rs'
-      - 'rust/ci/**'
-      - 'device-inputs/**'
+    paths-ignore:
+      - 'docs/**'
   workflow_dispatch:
     inputs:
       os_version:
@@ -38,10 +30,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     env:
-      # The rootfs the binaries must run on, the same string /VERSION holds on
-      # the device. The comma still runs 19.8-carrot-bt1, so every push builds
-      # that; once the AGNOS 20.8 image (tools/agnos-k9) is installed, a manual
-      # run with os_version=20.8-carrot-k9 builds for it.
+      # Push builds target K9. Manual runs can also select the older rootfs.
       OS_VERSION: ${{ inputs.os_version || '20.8-carrot-k9' }}
       PREBUILD_JOBS: '3'
       GIT_LFS_SKIP_SMUDGE: '1'

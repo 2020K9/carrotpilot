@@ -162,6 +162,10 @@ for name in bins:
     target.unlink(missing_ok=True)
     continue
   target.write_text("#!/bin/sh\nexit 0\n")
+  if name == "jetlinkd-rs":
+    with target.open("ab") as out:
+      for pin in Path("rust/crates/jetlink/data").glob("*host_release.json"):
+        out.write(pin.read_bytes())
   target.chmod(0o755)
 if os.getenv("DROP") and packages == ["openpilot-carrot-server"]:
   (folder / "openpilot-manager").unlink(missing_ok=True)
@@ -195,6 +199,9 @@ class Device(unittest.TestCase):
       tool.write_text(body)
       tool.chmod(0o755)
     self.git("init", "-q")
+    for name in ("host_release", "springbok_host_release"):
+      self.commit(f"rust/crates/jetlink/data/{name}.json")
+      (self.root / f"rust/crates/jetlink/data/{name}.json").write_text(name + "\n")
     self.commit("rust/crates/common-test/src/lib.rs")
 
   def git(self, *args):
@@ -211,6 +218,11 @@ class Device(unittest.TestCase):
     self.git("commit", "-qm", "fixture")
 
   def build(self, success=True, **env):
+    if "CHOICE_ANSWERS" not in env:
+      self.install_chooser()
+      answers = self.root / "default_answers"
+      answers.write_text("local\n")
+      env.update(CHOICE_LOG=str(self.root / "default_log"), CHOICE_ANSWERS=str(answers))
     self.calls.write_text("")
     result = subprocess.run(["bash", "rust/tools/device_build.sh"], cwd=self.root,
                             env=dict(os.environ, OPENPILOT_BUILD_STORE=str(self.store),
@@ -275,8 +287,23 @@ class Device(unittest.TestCase):
       "printf '{\"key\":\"%s\",\"timeout\":false}\\n' \"$key\" > \"$answer\"\n")
     path.chmod(0o755)
 
+  def test_stamp_cannot_hide_stale_pins(self):
+    self.assertEqual(self.build(), FULL)
+    (self.root / "rust/bin/jetlinkd-rs").write_text("stale")
+    self.assertEqual(self.build(), FULL)
+    self.commit("rust/crates/jetlink/data/host_release.json")
+    self.assertEqual(self.build(), FULL)
+
+  def test_no_consent(self):
+    self.install_chooser()
+    answers = self.root / "answers"
+    answers.write_text("prebuild\nlocal\n")
+    chooser = self.root / "rust/bin/openpilot-text-window"
+    chooser.write_text(chooser.read_text().replace("false", "true"))
+    self.assertEqual(self.build(False, CHOICE_LOG=str(self.root / "log"), CHOICE_ANSWERS=str(answers)), [])
+
   def test_choice_window_flow(self):
-    # The first build has no choice window yet: the automatic order runs.
+
     self.assertEqual(self.build(), FULL)
     log = self.root / "choice.log"
     answers = self.root / "answers"

@@ -27,6 +27,10 @@ make_repo() { # dir
   local dir=$1
   rm -rf "$dir" && mkdir -p "$dir/rust/bin/lib" "$dir/rust/ci/runtime" || return 1
   git -C "$dir" init -q
+  mkdir -p "$dir/rust/crates/jetlink/data"
+  for pin in host_release springbok_host_release; do
+    echo "manifest-$pin-end" > "$dir/rust/crates/jetlink/data/$pin.json"
+  done
   : > "$dir/rust/bin/.assets"
   mkdir -p "$dir/rust/ci/runtime"
   cp "$here/../ci/runtime/build-args.json" "$dir/rust/ci/runtime/build-args.json"
@@ -47,6 +51,9 @@ make_bundle() { # repo dir bundle manifest os
     printf '#!/bin/sh\necho %s-v2\n' "$name" > "$stage/rust/bin/$name"
     chmod 755 "$stage/rust/bin/$name"
   done
+  if [[ -z ${omit_pins:-} ]]; then
+    cat "$repo"/rust/crates/jetlink/data/*.json >> "$stage/rust/bin/jetlinkd-rs"
+  fi
   tar -C "$stage" -czf "$bundle" $(cd "$stage" && ls rust/bin/*) || return 1
   python3 - "$stage" "$bundle" "$manifest" "$os" "$(git -C "$repo" rev-parse HEAD)" <<'PY'
 import hashlib, json, pathlib, sys
@@ -235,30 +242,31 @@ if [[ $dt -ge 1500 && $dt -lt 5000 ]]; then pass=$((pass+1)); else
 check 'network timeout waits first' 1 "$(grep -c 'waiting up to 2s' "$work/down.log" 2>/dev/null)"
 check 'network timeout logged' 1 "$(grep -c 'unreachable after' "$work/down.log" 2>/dev/null)"
 
-# 11. A [skip ci] signed host pin commit (data file only) reuses the last
-# commit that published a set; a real Rust source change still does not.
+# 11. A matching manifest digest cannot compensate for a stale embedded pin.
 make_repo "$work/pin"
-publish "$work/pin" "$work/srv-pin"
-port=$(free_port)
-serve "$work/srv-pin" "$port" 0
-sleep 0.5
-mkdir -p "$work/pin/rust/crates/jetlink/data"
-printf '{"format":1}\n' > "$work/pin/rust/crates/jetlink/data/host_release.json"
-git -C "$work/pin" add -A >/dev/null && git -C "$work/pin" commit -qm 'chore(jetlink): pin [skip ci]'
-head=$(git -C "$work/pin" rev-parse HEAD)
-out=$(run "$work/pin" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
-      --network-wait 5 --network-interval 0.2 --log "$work/pin.log" 2>/dev/null)
-check 'pin ancestor installs' 0 "${out##*exit=}"
-[[ $("$work/pin/rust/bin/${names[0]}" 2>/dev/null) == *-v2* ]] && pass=$((pass+1)) || {
-  fail=$((fail+1)); echo 'FAIL pin ancestor: bundle was not installed'; }
-# A change to a crate source next to the pin data is not reused.
-mkdir -p "$work/pin/rust/crates/jetlink/src"
-printf '// code\n' > "$work/pin/rust/crates/jetlink/src/change.rs"
-git -C "$work/pin" add -A >/dev/null && git -C "$work/pin" commit -qm 'feat: code'
-head=$(git -C "$work/pin" rev-parse HEAD)
-out=$(run "$work/pin" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
-      --network-wait 1 --network-interval 0.2 --log "$work/pin2.log" 2>/dev/null)
-check 'code change is not reused' 5 "${out##*exit=}"
+omit_pins=1 make_bundle "$work/pin" "$work/stale.tar.gz" "$work/stale.json" 19.8-carrot-bt1
+out=$(run "$work/pin" --head "$(git -C "$work/pin" rev-parse HEAD)" --os 19.8-carrot-bt1 \
+      --bundle "$work/stale.tar.gz" --manifest "$work/stale.json")
+check 'wrong embedded pins' 4 "${out##*exit=}"
+
+for path in rust/crates/jetlink/data/{host_release,springbok_host_release}.json \
+            openpilot/cereal/log.capnp rust/vendor/a.rs rust/tools/prebuild_arm64.sh rust/crates/a/build.rs docs/readme.md; do
+  repo="$work/test-${path##*/}"
+  make_repo "$repo"
+  publish "$repo" "$repo-server"
+  port=$(free_port)
+  serve "$repo-server" "$port" 0
+  sleep 0.3
+  mkdir -p "$repo/$(dirname "$path")"
+  echo changed >> "$repo/$path"
+  git -C "$repo" add "$path" && git -C "$repo" commit -qm change
+  head=$(git -C "$repo" rev-parse HEAD)
+  out=$(run "$repo" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
+        --network-wait 2 --network-interval 0.2 --log "$repo.log" 2>/dev/null)
+  expected=5
+  [[ $path == docs/* ]] && expected=0
+  check "$path ancestor" "$expected" "${out##*exit=}"
+done
 
 # 12. --list prints the recent published sets for the device OS only.
 mkdir -p "$work/api"
@@ -298,9 +306,7 @@ for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work
 chmod 755 "$work/from"/rust/bin/*
 out=$(run "$work/from" --head "$head" --from "$first_short" --os 19.8-carrot-bt1 \
       --base "http://127.0.0.1:$from_port" --network-wait 2 --network-interval 0.2 --log "$work/from.log" 2>/dev/null)
-check 'previous set installs' 0 "${out##*exit=}"
-[[ $("$work/from/rust/bin/${names[0]}" 2>/dev/null) == *-v2* ]] && pass=$((pass+1)) || {
-  fail=$((fail+1)); echo 'FAIL previous set: bundle was not installed'; }
+check 'previous set with changed inputs refused' 5 "${out##*exit=}"
 out=$(run "$work/from" --head "$head" --from ffffffffffff --os 19.8-carrot-bt1 \
       --base "http://127.0.0.1:$from_port" --network-wait 1 --network-interval 0.2 --log "$work/from2.log" 2>/dev/null)
 check 'unknown previous set' 5 "${out##*exit=}"

@@ -15,7 +15,7 @@
 #   bash rust/tools/device_prebuild.sh --list [--os VERSION] [--limit N] [--api URL]
 #
 # A set belongs to one commit, so a commit that has none is looked up among the
-# last few ancestors whose difference to it is only docs and device scripts:
+# last few ancestors whose difference to it is only docs:
 # those cannot change a binary. --from COMMIT installs the set published for
 # another commit (the "previous prebuild" choice on the device); it still has
 # to name exactly this checkout's binaries, match the OS and pass every digest
@@ -105,6 +105,7 @@ fi
 [[ $network_wait =~ ^[0-9]+$ ]] || { echo 'invalid network wait' >&2; exit 2; }
 [[ $network_interval =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo 'invalid network interval' >&2; exit 2; }
 [[ $network_interval =~ ^0*(\.0+)?$ ]] && network_interval=1
+planner=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/device_build_plan.py
 cd "$root" || { echo 'no checkout' >&2; exit 2; }
 mkdir -p "$store" || exit 3
 [[ -n $log ]] || log=/dev/null
@@ -121,8 +122,8 @@ elapsed() { echo $(($(cut -d. -f1 /proc/uptime) - ${started:-0})); }
 # comma is running something no release was built from.
 [[ -d $bin && ! -L $bin ]] || refuse 3 'no runtime directory to install into'
 [[ -f $bin/.assets ]] || refuse 3 'runtime files are not unpacked yet'
-[[ -z $(git status --porcelain --untracked-files=no -- rust/ 2>/dev/null) ]] ||
-  refuse 3 'the rust tree has local changes'
+git diff --quiet HEAD -- . ':(exclude)docs/**' ||
+  refuse 3 'the checkout has local changes'
 [[ $(git rev-parse HEAD 2>/dev/null) == "$head" ]] || refuse 3 'the checkout moved'
 
 for tool in sha256sum python3 tar; do
@@ -137,28 +138,16 @@ trap 'rm -rf -- "$work"' EXIT
 # This commit first, then the last few ancestors whose difference to it does
 # not touch any Rust binary build inputs: those cannot change a binary, so
 # their set is this checkout's set.
+compatible() {
+  git diff --quiet --no-renames "$1" "$head" -- . ':(exclude)docs/**'
+}
 candidates=("$head")
 if [[ -n $from ]]; then
+  compatible "$from" || refuse 5 'previous build inputs differ or cannot be verified'
   candidates=("$from")
 elif [[ -z $manifest_file ]]; then
   while IFS= read -r older; do
-    [[ -n $older ]] || continue
-    close=1
-    while IFS= read -r path; do
-      [[ -n $path ]] || continue
-      case $path in
-        # Signed Jetson host pins: the auto-pin commits touch only these two
-        # data files and are pushed with [skip ci], so they never publish a
-        # set of their own. Everything else under rust/crates/ changes a
-        # binary.
-        rust/crates/jetlink/data/host_release.json | rust/crates/jetlink/data/springbok_host_release.json)
-          ;;
-        rust/crates/* | rust/Cargo.toml | rust/Cargo.lock | rust/build.rs | rust/ci/* | device-inputs/*)
-          close=; break ;;
-        *) ;;
-      esac
-    done < <(git diff --name-only "$older" "$head" 2>/dev/null)
-    [[ -n $close ]] && candidates+=("$older")
+    compatible "$older" && candidates+=("$older")
   done < <(git rev-list --max-count=30 "$head" 2>/dev/null | tail -n +2)
 fi
 
@@ -369,6 +358,12 @@ PY
     [[ $(sha256sum "$tree/$path" | cut -d' ' -f1) == "$sha" ]] || { note "wrong digest: $path"; mark 4; return 1; }
     [[ -x $tree/$path ]] || chmod 755 "$tree/$path"
   done < "$plan/files.tsv"
+
+  if ! python3 -I "$planner" pins "$tree/rust/bin"; then
+    note "embedded Jetson host pin mismatch"
+    mark 4
+    return 1
+  fi
 
   # The device is the only place where every library exists, so this is the one
   # real dependency check: a binary that cannot resolve a library here would not
