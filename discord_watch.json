@@ -1,13 +1,12 @@
 {
  "version": 1,
- "updated_at": "2026-12-20T09:59:37+09:00",
+ "updated_at": "2026-12-20T10:45:46+09:00",
  "repos": {
   "2020K9/carrotpilot": {
-   "carrot-wip": "39edfe4b2457eab1115229d8961058719d490f1e",
-   "ci-state": "4d87a04e85c96a41967440c25224c8c7ebf38cd7",
+   "carrot-wip": "744f00f5a23f36006fc73306cf6d4113b59a3520",
    "review/cv3d-cpu-output-20261210": "9eb829b152a3f9912a1372f06da72eaff047e503",
    "review/cv3d-rgb24-safety-20261210": "864e79ad953880b6e0de2cd4265599b909e54e85",
-   "rust": "36f15052a08dee4ff49038fee5cfd0378c7a7263",
+   "rust": "cb44aec661cc665c732c96bc22b120979ea721c3",
    "rust-t6w5-split": "db95b50b84797b288f13361ee9d2042d0645502e"
   },
   "ajouatom/openpilot": {
@@ -16,8 +15,8 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "156a75d7624f562c9973f84c80c7bb4f27d390b6",
-   "happymaj11r/carrot-wip-model_selector": "db8af07ccdcc1409975e80e079c96a6f687f651f",
+   "carrot-wip": "fdd40af758aefb2218912cb26193efb62370586e",
+   "happymaj11r/carrot-wip-model_selector": "2b298319c26780496213d2398d1bff0b709da2f9",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
@@ -44,6 +43,7 @@
    "claude/egpu-nonblocking": "28fd7f2c909045f9d5fafabefab5e19e7f9fa502",
    "claude/egpu-nonblocking-md": "2114923553622150ed8772ba80239a58c9161d45",
    "claude/hda1-front-radar-side-cluster": "d254179f8806c5fe984034726a60424356fee669",
+   "claude/jetlink-extra-inputs": "a11ca9b75e68fbc74835fa4fb794685c4c562759",
    "claude/jetlink-unlink-library": "e6543b256217e81e4bd14ad39fed5ccce1e66e78",
    "claude/jetson-hud-dev": "8a0db928b93e5ecb7d31d9c436aecb2c25ce040b",
    "claude/jetson-orin-pick-dev": "4280a3e473aed5c3a99b4d34bd8f7f807d3ab57d",
@@ -125,7 +125,8 @@
    "prebuilt/carrot-rust-dev": "3c761bdac2ed8600cafd31e3779f7806274ea9db",
    "prebuilt/md": "e86b7f66ac10d3810db270475e463ac8cbe68d73",
    "prebuilt/md-1219": "2c6728c653d457cdd2525a427f625346200a6f74",
-   "prebuilt/md-extra-inputs": "1e0c1296cd5def8e1e6379635566c9b179a111ce"
+   "prebuilt/md-extra-inputs": "1e0c1296cd5def8e1e6379635566c9b179a111ce",
+   "prebuilt/rust-dev-extra-inputs": "6eaf8b0c5bf02e92dcd680c928747a2e4b6e5066"
   },
   "janpoo6427/kovapilot": {
    "checker/c4-installer-1201": "ead4ed834a0be948d0b9ce2dc969292516a4d889",
@@ -170,6 +171,59 @@
    "master-jh-v1.0": "b53797dec022852245717dada25d232061bfeb36",
    "master-tesla-hw45": "807c00be9c967a03a0acf71a359cc211d5542785",
    "senior/lab-stock-info": "6508509bae360280f8202e4db81ef9d7759564e5"
+  }
+ },
+ "prebuild": {
+  "updated_at": "2026-12-20T10:45:46+09:00",
+  "runs": {
+   "50545933265": {
+    "notified": "completed",
+    "conclusion": "success",
+    "sha": "36f15052a08dee4ff49038fee5cfd0378c7a7263",
+    "updated_at": "2026-12-19T22:32:19Z"
+   },
+   "50488318992": {
+    "notified": "completed",
+    "conclusion": "success",
+    "sha": "dbca1f892e3962233977cfd2a90026af195791ce",
+    "updated_at": "2026-12-19T13:06:07Z"
+   },
+   "50479215533": {
+    "notified": "completed",
+    "conclusion": "success",
+    "sha": "81b5dd801acb71d8a4455c43349092670c2710ab",
+    "updated_at": "2026-12-19T11:27:22Z"
+   },
+   "50473302146": {
+    "notified": "completed",
+    "conclusion": "success",
+    "sha": "036b2e30d2bbfc131f58af8448201102a51aa4a5",
+    "updated_at": "2026-12-19T10:13:46Z"
+   },
+   "50470999395": {
+    "notified": "completed",
+    "conclusion": "success",
+    "sha": "55b46b1c212e4ef02f2d0bfea16ba935abb241b9",
+    "updated_at": "2026-12-19T09:54:16Z"
+   },
+   "50468696808": {
+    "notified": "completed",
+    "conclusion": "success",
+    "sha": "d1f4ecbe988328448cb0c8e9d3ae965a5112e510",
+    "updated_at": "2026-12-19T09:28:41Z"
+   },
+   "50465296367": {
+    "notified": "completed",
+    "conclusion": "success",
+    "sha": "fb7ab47feb8d8ec8512732bb99bd438a0ec32354",
+    "updated_at": "2026-12-19T08:56:21Z"
+   },
+   "50451728720": {
+    "notified": "completed",
+    "conclusion": "success",
+    "sha": "f5403e7dcd1e1330f24354ac4c4b87df27873abd",
+    "updated_at": "2026-12-19T06:26:07Z"
+   }
   }
  }
 }
