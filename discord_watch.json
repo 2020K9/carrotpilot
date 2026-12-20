@@ -1,12 +1,12 @@
 {
  "version": 1,
- "updated_at": "2026-12-20T15:26:34+09:00",
+ "updated_at": "2026-12-20T15:31:41+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "849205eb4db486b153ae828ae79a49f8b0fddae1",
    "review/cv3d-cpu-output-20261210": "9eb829b152a3f9912a1372f06da72eaff047e503",
    "review/cv3d-rgb24-safety-20261210": "864e79ad953880b6e0de2cd4265599b909e54e85",
-   "rust": "eb78e8752009fd09b37b5e0a19d4b5c19d329c46",
+   "rust": "d5730566274692c2ce49b5a4d7aaafc1f9986510",
    "rust-t6w5-split": "db95b50b84797b288f13361ee9d2042d0645502e"
   },
   "ajouatom/openpilot": {
@@ -15,7 +15,7 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "a44c8c6b78ba21fd2a8194d5f37cdad6d176ff5a",
+   "carrot-wip": "1f44dad61dc39af1be5c3e3146a5085703d6a2f9",
    "happymaj11r/carrot-wip-model_selector": "30f1d0685928417b560267e76db7a028dbf202e4",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
@@ -177,8 +177,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-20T15:26:34+09:00",
+  "updated_at": "2026-12-20T15:31:41+09:00",
   "runs": {
+   "50591537377": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "d5730566274692c2ce49b5a4d7aaafc1f9986510",
+    "updated_at": "2026-12-20T06:31:27Z"
+   },
    "50591039695": {
     "notified": "started",
     "conclusion": "",
