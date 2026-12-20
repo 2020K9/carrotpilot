@@ -221,8 +221,8 @@ def jetlink_roundtrip_ms(params=None) -> float | None:
 
 
 def jetlink_nav_model_running(params=None) -> bool:
-    """12/02 NOO: the Jetson nav model runs now (comma: modeld's fresh Jetlink status; a Jetson panel: the comma value
-    carried in its snapshot, params.jetlink_nav_model_active)."""
+    """12/02 NOO: a Jetson model runs now (comma: modeld's fresh Jetlink status; a Jetson panel: the comma value
+    carried in its snapshot, params.jetlink_nav_model_active). Springbok 1.0 (nav_model=false) also counts."""
     try:
         if callable(getattr(params, "jetlink_nav_model_active", None)):
             return params.jetlink_nav_model_active() is True

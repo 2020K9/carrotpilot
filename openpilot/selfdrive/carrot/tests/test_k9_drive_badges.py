@@ -23,12 +23,15 @@ NOW = 500.0
 
 # --- rules ---------------------------------------------------------------------------------------------------------
 
-def test_nav_model_running_needs_active_nav_model_and_fresh_status():
+def test_nav_model_running_needs_active_fresh_jetson_model():
   ok = {"active": True, "nav_model": True, "updated": NOW - 1.0, "sha256": "01effc67"}
   assert b.nav_model_running(ok, NOW)
+  springbok = {"active": True, "nav_model": False, "updated": NOW - 1.0, "model": "Springbok 1.0"}
+  assert b.nav_model_running(springbok, NOW)                           # 20.8: Springbok 1.0 has no nav_map input
   assert not b.nav_model_running(dict(ok, active=False), NOW)          # comma's own model ran
-  assert not b.nav_model_running(dict(ok, nav_model=False), NOW)       # LS / md-v3: no route input
+  assert not b.nav_model_running(dict(springbok, active=False), NOW)
   assert not b.nav_model_running(dict(ok, updated=NOW - 3.0), NOW)     # modeld status stale
+  assert not b.nav_model_running(dict(springbok, updated=NOW - 3.0), NOW)
   assert not b.nav_model_running({}, NOW) and not b.nav_model_running(None, NOW)
 
 
@@ -63,7 +66,7 @@ def test_atc_speed_acting_only_when_it_limits_while_engaged():
 
 # --- live source ---------------------------------------------------------------------------------------------------
 
-def _source(*, nav_model=True, lat=True, enabled=True, nav_alive=True, route=((1.0, 2.0),), atc="none",
+def _source(*, model_on=True, lat=True, enabled=True, nav_alive=True, route=((1.0, 2.0),), atc="none",
             source_name="road", desired=250):
   import cluster_live
   src = object.__new__(cluster_live.OpenpilotLiveSource)
@@ -78,7 +81,7 @@ def _source(*, nav_model=True, lat=True, enabled=True, nav_alive=True, route=((1
   src._service_data = lambda s: data.get(s)
   src._service_alive = lambda s: alive.get(s, False)
   src._service_valid = lambda s: True
-  src._k9_nav_model_on = nav_model
+  src._k9_nav_model_on = model_on
   return src, data["carrotMan"]
 
 
@@ -101,13 +104,47 @@ def test_live_menu_on_not_acting():
 
 
 def test_live_off():
-  assert _badges(nav_model=False, atc="none") == (False, False)
+  assert _badges(model_on=False, atc="none") == (False, False)
+
+
+def test_noo_lights_with_springbok_model_running():
+  # 20.8: Springbok 1.0 runs (nav_model=false in modeld status) + route inputs live + openpilot steering -> NOO green
+  assert _badges() == (True, False)
+  assert _badges(atc="turn left") == (True, True)
 
 
 def test_jetson_panel_reads_comma_judgement():
   import cluster_live
   assert cluster_live.jetlink_nav_model_running(SimpleNamespace(jetlink_nav_model_active=lambda: True)) is True
   assert cluster_live.jetlink_nav_model_running(SimpleNamespace(jetlink_nav_model_active=lambda: False)) is False
+
+
+def test_jetson_panel_accepts_older_comma_active_model_roundtrip(monkeypatch):
+  sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/jetlink"))
+  import hud
+  seen = {}
+  monkeypatch.setattr(hud, "read_snapshot", lambda: (10.0, dict(version=1, **seen)))
+  params = hud.DisplayParams()
+  seen.update(jetlink_nav_model_active=False, jetlink_roundtrip_ms=None)
+  assert params.jetlink_nav_model_active() is False
+  seen.update(jetlink_nav_model_active=False, jetlink_roundtrip_ms=24.0)   # old comma: Springbok active, flag false
+  assert params.jetlink_nav_model_active() is True
+  seen.update(jetlink_nav_model_active=True, jetlink_roundtrip_ms=None)    # new comma or N16
+  assert params.jetlink_nav_model_active() is True
+
+
+def test_python_snapshot_nav_model_flag_uses_the_new_rule(tmp_path, monkeypatch):
+  import json
+  import time
+  sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/jetlink"))
+  import hud_protocol
+  from openpilot.common import jetlink_status
+  status = tmp_path / "carrot-jetlink-model.json"
+  monkeypatch.setattr(jetlink_status, "MODEL_STATUS", status)
+  status.write_text(json.dumps({"active": True, "nav_model": False, "updated": time.monotonic() - 0.5}))
+  assert hud_protocol.jetlink_nav_model_active() is True
+  status.write_text(json.dumps({"active": False, "nav_model": False, "updated": time.monotonic() - 0.5}))
+  assert hud_protocol.jetlink_nav_model_active() is False
 
 
 def test_snapshot_carries_atc_type_and_nav_model_flag():

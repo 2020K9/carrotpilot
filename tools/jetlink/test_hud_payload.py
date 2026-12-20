@@ -91,6 +91,31 @@ def test_ceilings_together_fit_96kb_without_navroute():
   assert P.SNAPSHOT_LIMIT == 96 * 1024
 
 
+def test_measured_20_8_events_fit_their_raised_ceilings():
+  # 12/20 Jetson journal (rust snapshot sends whole events): these three were refused at 1024/4096 B, so ATC
+  # (carrotMan.atcType/desiredSource), navigation and radar never applied.
+  for name, measured in (('radarState', 2360), ('carrotMan', 1496), ('carrotNavi', 5024)):
+    limit = P.EVENT_LIMITS.get(name, P.EVENT_LIMIT)
+    assert limit >= measured * 1.5, f'{name}: {limit} B ceiling leaves too little room over {measured} B'
+  assert P.EVENT_LIMITS['carrotMan'] >= 8 * 1024 and P.EVENT_LIMITS['radarState'] >= 8 * 1024
+  assert P.EVENT_LIMITS['carrotNavi'] >= 12 * 1024
+
+
+def test_jetson_accepts_a_carrot_man_event_refused_at_1024(monkeypatch):
+  import hud
+  event = log.Event.new_message(logMonoTime=7, valid=True, carrotMan={
+      'atcType': 'turn right', 'desiredSource': 'atc', 'desiredSpeed': 40.0, 'szTBTMainText': 'x' * 700})
+  item = base64.b64encode(event.to_bytes()).decode()
+  assert P.EVENT_LIMIT < len(item) <= P.EVENT_LIMITS['carrotMan']
+  monkeypatch.setattr(hud, 'read_snapshot', lambda: jetson_record(10., {'carrotMan': item}, {}))
+  monkeypatch.setattr(hud, 'REJECTED', {})
+  sm = hud.RemoteSubMaster(['carrotMan'])
+  sm.update(0)
+  assert sm.updated['carrotMan'] and sm['carrotMan'].atcType == 'turn right'
+  assert sm['carrotMan'].desiredSource == 'atc' and sm['carrotMan'].desiredSpeed == 40.0
+  assert 'events.carrotMan' not in hud.REJECTED
+
+
 def torque(points):
   event = log.Event.new_message(logMonoTime=7, valid=True)
   t = event.init('liveTorqueParameters')

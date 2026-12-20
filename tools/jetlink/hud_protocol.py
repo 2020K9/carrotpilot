@@ -101,8 +101,11 @@ LIVE_PARAMETERS_JSON = ('steerRatio',)
 # navRoute is the only item whose size follows the route; it also keeps its old last-resort drop in encode_snapshot.
 # 11/13 rlog (3 segments) largest HUD copy: modelV2 12568, carrotNavi 2604, liveTracks 1996, lateralPlan 1240,
 # every other service <= 672 (whole events were: radarState 3224, carrotMan 1248, ...).
-EVENT_LIMITS = {'modelV2': 16 * 1024, 'navRoute': 40 * 1024, 'carrotNavi': 4 * 1024, 'liveTracks': 4 * 1024,
-                'lateralPlan': 2 * 1024}
+# 12/20 Jetson journal (20.8 rust snapshot sends whole events): radarState 2360, carrotMan 1496 and carrotNavi 5024
+# were rejected at 1024/4096 B, so ATC (carrotMan.atcType/desiredSource), navigation and radar never applied.
+# Raised with headroom; the ceilings still fit the 96 KB snapshot (test_hud_payload.py).
+EVENT_LIMITS = {'modelV2': 16 * 1024, 'navRoute': 40 * 1024, 'carrotNavi': 12 * 1024, 'carrotMan': 8 * 1024,
+                'radarState': 8 * 1024, 'liveTracks': 4 * 1024, 'lateralPlan': 2 * 1024}
 EVENT_LIMIT = 1024
 # 2026-12-19: the comma's rust snapshot sends CarParams whole (684 B base64); the old 512 B ceiling refused it
 # ('CarParams: 684 B > 512 B') and left the HUD without CarParams. 2048 B accepts it.
@@ -278,7 +281,7 @@ class SnapshotBuilder:
     from hud_signal import signal_packet
     record['signal_display'] = signal_packet(now)
     record['jetlink_roundtrip_ms'] = jetlink_roundtrip_ms()   # K9HudNavdy 2, comma clock; None = comma's own model
-    record['jetlink_nav_model_active'] = jetlink_nav_model_active()   # 12/02 NOO badge, comma's modeld status
+    record['jetlink_nav_model_active'] = jetlink_nav_model_active()   # 12/20 NOO badge: active Jetson model (Springbok too), comma's modeld status
     from openpilot.common.indicator_display import current
     record['indicator_display'] = current()
     if self.nav_map is not None:
@@ -409,8 +412,9 @@ def jetlink_roundtrip_ms():
 
 def jetlink_nav_model_active():
   try:
-    from openpilot.selfdrive.navigation.jetlink_demand import jetlink_map_demand
-    return jetlink_map_demand()   # active + nav_model + fresh (< 2.5 s), the rule k9_drive_badges.nav_model_running uses
+    from openpilot.common.jetlink_status import MODEL_STATUS, _read
+    from openpilot.selfdrive.carrot.cluster.k9_drive_badges import nav_model_running
+    return nav_model_running(_read(MODEL_STATUS))   # active + fresh (< 2.5 s) Jetson model; Springbok 1.0 too
   except Exception:
     return False
 

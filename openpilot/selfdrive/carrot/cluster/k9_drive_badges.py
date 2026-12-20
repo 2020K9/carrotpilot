@@ -1,9 +1,9 @@
 """K9 D HUD NOO / ATC badges (대감님 12/02 07:26 B안, 07:30 "켜져 있을 때가 아니고 작동되고 있을 때 색이 변해야지").
 
 Green only while the function is acting right now; a menu that is merely on stays grey. Display only.
-- NOO: the Jetson nav model (the only model with a nav_map input = N16, sha 01effc67) is the running model
-  (jetlink model status active + nav_model, fresh), its route inputs are live (navInstructionCarrot alive+valid,
-  navRoute valid with coordinates) and openpilot is steering (carControl.latActive).
+- NOO: a Jetson model is the running model now (jetlink model status active and fresh; N16 Nav with nav_map and
+  Springbok 1.0 without it both count - 12/20 "aoo.atc불도 포함시켜"), its route inputs are live
+  (navInstructionCarrot alive+valid, navRoute valid with coordinates) and openpilot is steering (carControl.latActive).
 - ATC: AutoTurnControl is acting: carrotMan.atcType is a turn / fork / lane-change type (not "none", "... prepare",
   "... canceled", "straight") while carControl.latActive, or carrotMan.desiredSource is "atc"/"atc2" (the ATC speed
   is the speed carrot applies) below the set speed while carControl.enabled. carrot_serv already forces atcType
@@ -27,12 +27,16 @@ BADGE_TEXT_SIZE = 32.0
 
 
 def nav_model_running(status, now=None) -> bool:
-    """jetlink model status dict (/dev/shm/carrot-jetlink-model.json): the Jetson nav model is running now."""
+    """jetlink model status dict (/dev/shm/carrot-jetlink-model.json): a Jetson model is running now.
+
+    The badge shows that a model runs, not which model it is: Springbok 1.0 (no nav_map input, nav_model=false)
+    counts as well as N16 Nav. Only a fresh active report is running.
+    """
     if not isinstance(status, dict):
         return False
     updated = status.get("updated")
     now = time.monotonic() if now is None else now
-    return (status.get("active") is True and status.get("nav_model") is True
+    return (status.get("active") is True
             and type(updated) in (int, float) and math.isfinite(updated)
             and 0.0 <= now - updated < NAV_MODEL_STATUS_MAX_AGE_S)
 

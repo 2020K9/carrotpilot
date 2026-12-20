@@ -1,6 +1,7 @@
 """Run the existing Carrot renderer using read-only, Wi-Fi-forwarded cereal data."""
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -205,7 +206,16 @@ class DisplayParams:
 
   def jetlink_nav_model_active(self):
     snapshot = read_snapshot()   # 12/02 NOO badge: the comma's own judgement, False without a snapshot
-    return snapshot[1].get('jetlink_nav_model_active') is True if snapshot else False
+    if not snapshot:
+      return False
+    record = snapshot[1]
+    if record.get('jetlink_nav_model_active') is True:
+      return True
+    # Older comma snapshots (rust 20.8 before 12/20) set the flag only for the nav_map model (N16). Any active
+    # Jetson model counts now (Springbok 1.0 included); an active model reports its round trip in the same snapshot.
+    roundtrip = record.get('jetlink_roundtrip_ms')
+    return (type(roundtrip) in (int, float) and math.isfinite(roundtrip)
+            and 0.0 < roundtrip < 10000.0)
 
   def get_int(self, key, *args, **kwargs):
     try:
