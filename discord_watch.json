@@ -1,12 +1,12 @@
 {
  "version": 1,
- "updated_at": "2026-12-20T10:46:16+09:00",
+ "updated_at": "2026-12-20T10:52:27+09:00",
  "repos": {
   "2020K9/carrotpilot": {
-   "carrot-wip": "744f00f5a23f36006fc73306cf6d4113b59a3520",
+   "carrot-wip": "1dabf87254254a4900d2d3cda35ec16c29efa325",
    "review/cv3d-cpu-output-20261210": "9eb829b152a3f9912a1372f06da72eaff047e503",
    "review/cv3d-rgb24-safety-20261210": "864e79ad953880b6e0de2cd4265599b909e54e85",
-   "rust": "cb44aec661cc665c732c96bc22b120979ea721c3",
+   "rust": "395a7894bfba3b9df3ed2d331bd75c5d635476f2",
    "rust-t6w5-split": "db95b50b84797b288f13361ee9d2042d0645502e"
   },
   "ajouatom/openpilot": {
@@ -174,7 +174,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-20T10:46:16+09:00",
+  "updated_at": "2026-12-20T10:52:27+09:00",
   "runs": {
    "50545933265": {
     "notified": "completed",
