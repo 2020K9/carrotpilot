@@ -1,5 +1,6 @@
 pub mod applied;
 pub mod centering;
+pub mod centering_strength;
 pub mod config;
 pub mod controller;
 pub mod curve_gain;
