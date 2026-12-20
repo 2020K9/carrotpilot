@@ -289,13 +289,12 @@ fn selected_model_name(repository: &Path) -> Option<String> {
     catalog[key]["name"].as_str().map(str::to_owned)
 }
 
-/// `jetlink_demand.jetlink_map_demand`: the peer runs a navigation (NOO) model,
-/// active and reported within 2.5 s. The 12/02 NOO badge on the external HUD.
-fn nav_model_active(model: &Value, now: f64) -> bool {
+/// The peer runs a model (N16 Nav or Springbok 1.0), active and reported within
+/// 2.5 s. The 12/02 NOO badge on the external HUD; 12/20 "aoo.atc불도 포함시켜"
+/// counts any active Jetson model, not only the nav_map one.
+fn jetson_model_active(model: &Value, now: f64) -> bool {
     let updated = model["updated"].as_f64().unwrap_or(f64::NAN);
-    model["active"].as_bool() == Some(true)
-        && model["nav_model"].as_bool() == Some(true)
-        && (0. ..2.5).contains(&(now - updated))
+    model["active"].as_bool() == Some(true) && (0. ..2.5).contains(&(now - updated))
 }
 
 fn integer(bytes: Option<Vec<u8>>) -> i64 {
@@ -434,7 +433,7 @@ impl Builder {
                 .map_or_else(String::new, |badge| badge.text);
             // 12/02: the external HUD's NOO badge and the K9HudNavdy 2 round trip
             // line read the peer model's own status, never a guess.
-            self.jetlink_nav_model_active = nav_model_active(&model, now);
+            self.jetlink_nav_model_active = jetson_model_active(&model, now);
             self.jetlink_roundtrip_ms = (model["active"].as_bool() == Some(true))
                 .then(|| model["roundtrip_ms"].as_f64())
                 .flatten();
@@ -600,26 +599,35 @@ mod tests {
     }
 
     #[test]
-    fn the_noo_badge_needs_an_active_navigation_model_report() {
+    fn the_noo_badge_needs_an_active_fresh_jetson_model_report() {
         let now = 100.;
-        assert!(nav_model_active(
+        assert!(jetson_model_active(
             &json!({"active":true,"nav_model":true,"updated":99.5}),
             now
         ));
-        // A report older than 2.5 s is not a running model.
-        assert!(!nav_model_active(
-            &json!({"active":true,"nav_model":true,"updated":97.}),
+        // 12/20: Springbok 1.0 has no nav_map input (nav_model=false) and still lights NOO.
+        assert!(jetson_model_active(
+            &json!({"active":true,"nav_model":false,"updated":99.5}),
             now
         ));
-        assert!(!nav_model_active(
+        assert!(jetson_model_active(
             &json!({"active":true,"updated":99.5}),
             now
         ));
-        assert!(!nav_model_active(
+        // A report older than 2.5 s is not a running model.
+        assert!(!jetson_model_active(
+            &json!({"active":true,"nav_model":true,"updated":97.}),
+            now
+        ));
+        assert!(!jetson_model_active(
+            &json!({"active":true,"nav_model":false,"updated":97.}),
+            now
+        ));
+        assert!(!jetson_model_active(
             &json!({"active":false,"nav_model":true,"updated":99.5}),
             now
         ));
-        assert!(!nav_model_active(&json!({}), now));
+        assert!(!jetson_model_active(&json!({}), now));
     }
 
     #[test]
