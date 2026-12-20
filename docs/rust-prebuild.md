@@ -75,6 +75,11 @@ a mode of the existing `openpilot-text-window` binary, so the runtime stays at
 The choice window and the build spinner show ASCII English text only: the spinner
 loads Inter and Pretendard without the Korean display font, so Korean status
 text (for example a title in `spinner.status`) would be drawn as `????`.
+The choice window fills the whole comma screen: only the title/detail header
+and one footer countdown line stay outside the buttons, the buttons take the
+rest of the 2160x1080 display (2x2 buttons are about twice the old height), and
+their labels and hints use much larger type that shrinks only when a long label
+would not fit inside the button.
 
 The chosen set is still validated as below; a previous set additionally has
 to name exactly this checkout's 88 binaries and its OS, digests and libraries

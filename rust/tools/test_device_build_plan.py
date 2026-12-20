@@ -325,6 +325,15 @@ class Device(unittest.TestCase):
                      ["driving 6 1", "services 6 3"])
     self.assertEqual(len(log.read_text().splitlines()), 4)
 
+  def test_choice_ui_text_is_ascii(self):
+    # The choice window loads Pretendard without the Korean display font, so
+    # Korean text in the device build/choice window renders as ????.
+    for rel in ("rust/tools/device_build.sh",
+                "rust/crates/startup-ui/src/choice.rs",
+                "rust/crates/startup-ui/src/renderer.rs"):
+      text = (SOURCE / rel).read_text(encoding="utf-8")
+      self.assertEqual(sorted({c for c in text if ord(c) > 127}), [], rel)
+
   def test_visionipc_ion_required_in_build_args(self):
     import re
     repo_root = Path(__file__).resolve().parents[2]
