@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-20T07:13:18+09:00",
+ "updated_at": "2026-12-20T09:59:37+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "39edfe4b2457eab1115229d8961058719d490f1e",
-   "ci-state": "ba78dbfec236e5105b10807c50b449e37173366f",
+   "ci-state": "4d87a04e85c96a41967440c25224c8c7ebf38cd7",
    "review/cv3d-cpu-output-20261210": "9eb829b152a3f9912a1372f06da72eaff047e503",
    "review/cv3d-rgb24-safety-20261210": "864e79ad953880b6e0de2cd4265599b909e54e85",
    "rust": "36f15052a08dee4ff49038fee5cfd0378c7a7263",
@@ -16,8 +16,8 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "342659560a68f3dbd4dcaa38c187ad31bf4c5f51",
-   "happymaj11r/carrot-wip-model_selector": "5795c04232fb344f1f41712e902ee01894ab897f",
+   "carrot-wip": "156a75d7624f562c9973f84c80c7bb4f27d390b6",
+   "happymaj11r/carrot-wip-model_selector": "db8af07ccdcc1409975e80e079c96a6f687f651f",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
