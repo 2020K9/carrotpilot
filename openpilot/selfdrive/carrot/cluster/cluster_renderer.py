@@ -7305,7 +7305,9 @@ class ClusterUiRenderer:
         # 2026-12-19 (준이님 "hud맨위 줄까지 화면채워야할꺼아냐"): the far model road data stops below the screen
         # top (140 m projects ~65 px down with the zoomed res camera); continue the last road cross-section to
         # the scene top in the same straight perspective so the 3D road fills the top row (clipped by the scissor).
-        top_y = self._k9_scene_top_y() if extend_top and getattr(self, "_k9_exp1_cam", None) is not None else None
+        # 2026-12-20 (준이님 "위에까지 화면채우는건 안됨" "왜 카메라모드에 ㅡㅡ"): no _k9_exp1_cam / camera-mode
+        # condition - the K9 3D road extends to the top row whenever extend_top is asked for.
+        top_y = self._k9_scene_top_y() if extend_top else None
         if top_y is not None and prev is not None and len(track) >= 2 and prev[0].y > top_y:
             # slope from a stable baseline (>= 6 px lower), not the tiny last step alone
             anchor = next((s for s in reversed(track[:-1]) if s[0].y - prev[0].y >= 6.0), prev2)
@@ -7353,7 +7355,8 @@ class ClusterUiRenderer:
             track.append(cur)
             f += 3.0 if f < 0.0 else (1.5 if f < 20.0 else 2.5)
         # 2026-12-19: continue road / lane lines to the scene top (see _k9_turzx_band).
-        top_y = self._k9_scene_top_y() if extend_top and getattr(self, "_k9_exp1_cam", None) is not None else None
+        # 2026-12-20: unconditional - no _k9_exp1_cam / camera-mode condition.
+        top_y = self._k9_scene_top_y() if extend_top else None
         if top_y is not None and prev is not None and len(track) >= 2 and prev[0].y > top_y:
             anchor = next((p for p in reversed(track[:-1]) if p[0].y - prev[0].y >= 6.0), prev2)
             if anchor is not None:
@@ -8312,14 +8315,14 @@ class ClusterUiRenderer:
             # translucent asphalt: the horizon light reflection of the background shows through it (wet road)
             lk = self.k9_look()
             if not on_cam:  # camera picture: the real road shows, no painted asphalt
-                self._k9_turzx_band(le, re_, lk.l_road, extend_top=cam is not None)
-            self._k9_turzx_line(le, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=cam is not None)  # kerbs
-            self._k9_turzx_line(re_, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=cam is not None)
+                self._k9_turzx_band(le, re_, lk.l_road, extend_top=True)
+            self._k9_turzx_line(le, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=True)  # kerbs
+            self._k9_turzx_line(re_, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=True)
         for group in (lefts[:-1], rights[1:]):
             for _, lane, pts in group:
                 if getattr(lane, "visible", True):
                     self._k9_turzx_line(pts, self.k9_look().l_adj, 0.11, False, True, self.k9_look().l_adj_a * self._k9_fade(lane),
-                                        extend_top=cam is not None)
+                                        extend_top=True)
         lead = self.k9_turzx_lead(state)
         path = self._k9_lanesm("path", self._k9_turzx_points(getattr(state, "model_path", ()), 90.0))
         end_m = None if lead is None else max(7.0, lead[0])
@@ -8371,10 +8374,10 @@ class ClusterUiRenderer:
             a = 1.0 if conf is None or not math.isfinite(conf) else clamp(0.35 + conf * 0.65, 0.35, 1.0)
             if self.k9_navdy_on():
                 self._k9_turzx_line(item[2], K9_NAVDY_LINE, 0.09, False, False, a * 0.9 * self._k9_fade(item[1]),
-                                    extend_top=cam is not None)
+                                    extend_top=True)
             else:
                 self._k9_turzx_line(item[2], K9L_LANE, 0.10, True, False, a * self._k9_fade(item[1]),
-                                    extend_top=cam is not None)
+                                    extend_top=True)
         # perspective fog: the far road dissolves into the horizon light
         if not on_cam:
             rl.draw_rectangle_gradient_v(int(sx0), int(hy + 1), int(sx1 - sx0), 90, rl.Color(*K9L_FOG, self.k9_look().l_fog_a),
@@ -8925,7 +8928,6 @@ class ClusterUiRenderer:
                 rl.end_scissor_mode()
             self._k9l_draw_top(state, signal_lights)
         else:  # K9HudNavdy 2: scene scaled about its left edge, aspect kept, so the wider block fits (11/18 11:49)
-            sy = self.height / DESIGN_HEIGHT
             k, dy = K9R_SCENE_S, K9R_SCENE_DY
             rl.rl_push_matrix()
             rl.rl_translatef(K9L_SCENE_X0, dy, 0.0)
@@ -8933,12 +8935,10 @@ class ClusterUiRenderer:
             rl.rl_translatef(-K9L_SCENE_X0, 0.0, 0.0)
             try:
                 # 11/23: full screen height, the zoomed road (_k9_exp1_setup) runs to the top and bottom edges
-                if getattr(self, "_k9_exp1_cam", None) is not None:
-                    rl.begin_scissor_mode(int(K9L_SCENE_X0 * sx), 0, int((K9L_SCENE_X1 - K9L_SCENE_X0) * k * sx),
-                                          int(self.height))
-                else:  # K9HudNavdy 0 look: old projection, old clip
-                    rl.begin_scissor_mode(int(K9L_SCENE_X0 * sx), int(dy * sy), int((K9L_SCENE_X1 - K9L_SCENE_X0) * k * sx),
-                                          int(round(DESIGN_HEIGHT * k * sy)))
+                # 2026-12-20: always full height (no _k9_exp1_cam condition) so the top-extended road (scene
+                # y above the scaled box top dy) is not clipped before it reaches screen row 0.
+                rl.begin_scissor_mode(int(K9L_SCENE_X0 * sx), 0, int((K9L_SCENE_X1 - K9L_SCENE_X0) * k * sx),
+                                      int(self.height))
                 try:
                     self._k9l_draw_road(state)
                 finally:

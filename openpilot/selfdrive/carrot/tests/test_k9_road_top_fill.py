@@ -1,4 +1,7 @@
 """2026-12-19 (준이님 "hud맨위 줄까지 화면채워야할꺼아냐"): the K9 3D road reaches the screen top.
+2026-12-20 (준이님 "위에까지 화면채우는건 안됨" / "왜 카메라모드에 ㅡㅡ"): it was gated on the debug camera
+(_k9_exp1_cam) / camera mode; the K9 3D road now extends unconditionally whenever extend_top is asked for.
+
 The far model road data (140 m) stops below the top with the zoomed res camera, so the road band and the road / lane
 lines continue their last straight segment to the scene top. No GL display needed (raylib calls are stubbed)."""
 import sys
@@ -9,6 +12,8 @@ import pytest
 CLUSTER = Path(__file__).resolve().parents[1] / "cluster"
 sys.path.insert(0, str(CLUSTER))
 import cluster_renderer as cr
+
+RENDERER_SRC = (CLUSTER / "cluster_renderer.py").read_text(encoding="utf-8")
 
 
 class _V:
@@ -88,8 +93,30 @@ def test_road_band_extends_to_scene_top(monkeypatch):
   assert all(q[0] > top and q[1] > top for q in quads[-1:])
 
 
-def test_no_extension_without_debug_camera(monkeypatch):
+def test_extension_without_debug_camera(monkeypatch):
+  # 2026-12-20: no _k9_exp1_cam / camera-mode gate - the line and the road band still reach the scene top
   r, rl = _renderer(monkeypatch, cam=False)
   r._k9_turzx_line(_lane(), (255, 255, 255), 0.09, False, False, 1.0, extend_top=True)
   top = r._k9_scene_top_y()
+  assert rl.lines and rl.lines[-1][3] == pytest.approx(top)
+  quads = []
+  r._k9_turzx_quad = lambda p0, p1, p2, p3, c: quads.append((p0.y, p1.y, p2.y, p3.y, c.a))
+  right = [(f, 1.8 + 0.0005 * f * f) for f in range(0, 121, 3)]
+  r._k9_turzx_band(_lane(), right, (16, 30, 58, 178), extend_top=True)
+  assert any(q[2] == pytest.approx(top) and q[3] == pytest.approx(top) for q in quads)
+
+
+def test_extension_not_asked_stays_at_data_end(monkeypatch):
+  r, rl = _renderer(monkeypatch)
+  r._k9_turzx_line(_lane(), (255, 255, 255), 0.09, False, False, 1.0)
+  top = r._k9_scene_top_y()
   assert not any(abs(b - top) < 1e-6 for _, _, b, _, _, _ in rl.lines)
+
+
+def test_k9_road_draw_asks_for_top_extension_everywhere():
+  # the K9 3D road band / kerbs / adjacent lanes / ego lane lines all pass extend_top=True, with no cam gate
+  assert "extend_top=cam is not None" not in RENDERER_SRC
+  assert RENDERER_SRC.count("extend_top and getattr(self, \"_k9_exp1_cam\", None) is not None") == 0
+  assert RENDERER_SRC.count("extend_top=True") == 6
+  # res scene scissor is not gated on _k9_exp1_cam either (top rows must not be clipped at the scaled box top)
+  assert RENDERER_SRC.count("if getattr(self, \"_k9_exp1_cam\", None) is not None:\n                    rl.begin_scissor_mode") == 0
