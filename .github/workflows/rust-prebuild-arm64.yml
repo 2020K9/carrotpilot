@@ -1,10 +1,11 @@
 # Comma runtime prebuild: a commit that builds here is a download on the car.
 name: Rust prebuild ARM64
 # Builds the 88 comma runtime binaries of this commit on an ARM64 runner and
-# publishes them as the release rust-prebuilt-<commit>, so an updated comma
-# downloads them (rust/tools/device_prebuild.sh) instead of compiling for
-# minutes. The device falls back to its own cargo build whenever this has not
-# run yet, failed, or built for another OS.
+# publishes each binary as <binary>.zst with a SHA-256 manifest on the release
+# rust-prebuilt-<commit>, so an updated comma downloads only the binaries that
+# differ from its rust/bin (rust/tools/device_prebuild.sh) instead of compiling
+# for minutes. The device falls back to its own cargo build whenever this has
+# not run yet, failed, or built for another OS.
 on:
   push:
     branches: ['rust']
@@ -64,9 +65,10 @@ jobs:
               cat "$group".tar.zst.* | zstd -t -
             done
           )
-          python3 -m py_compile rust/tools/device_build_plan.py
+          python3 -m py_compile rust/tools/device_build_plan.py rust/tools/prebuilt_mtime.py
           for script in rust/tools/prebuild_arm64.sh rust/tools/device_prebuild.sh \
-                        rust/tools/device_build.sh rust/tools/device_cleanup.sh; do
+                        rust/tools/device_build.sh rust/tools/device_prebuild_hook.sh \
+                        rust/tools/device_cleanup.sh; do
             bash -n "$script"
           done
           grep -q "AGNOS_VERSION=\"$OS_VERSION\"" launch_env.sh ||
@@ -84,9 +86,29 @@ jobs:
           ls /usr/bin/aarch64-linux-gnu-gcc-13
           ls /usr/lib/llvm-*/lib/libclang.so* || true
       - name: Test the device-side installer
-        run: bash rust/tools/tests/test_device_prebuild.sh
+        run: |
+          set -euo pipefail
+          bash rust/tools/tests/test_device_prebuild.sh
+          python3 rust/tools/test_device_build_plan.py
+          python3 rust/tools/tests/test_prebuilt_mtime.py
+      - name: Restore the build cache
+        id: restore-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: rust/target
+          key: rust-20.8-target-${{ github.sha }}
+          restore-keys: rust-20.8-target-
       - name: Build and package
         run: bash rust/tools/prebuild_arm64.sh "$OS_VERSION" "$RUNNER_TEMP/dist"
+      - name: Save the build cache
+        # Also after a failed compile, so the next try starts from what built.
+        # rust/target/.prebuilt-source-index is written only after a successful
+        # build, so a cache from a failed build rebuilds as before.
+        if: always() && steps.restore-cache.outcome == 'success' && steps.restore-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: rust/target
+          key: rust-20.8-target-${{ github.sha }}
       - name: Summary
         if: always()
         run: |
@@ -116,19 +138,25 @@ jobs:
           set -euo pipefail
           short=${GITHUB_SHA:0:12}
           tag=rust-prebuilt-$short
+          notes="Comma runtime binaries built from ${GITHUB_SHA} for AGNOS ${OS_VERSION} on $(uname -m).
+          $(cat "$RUNNER_TEMP/dist/summary.txt")
+          Each binary is published as <binary>.zst with a SHA-256 manifest. The device side, rust/tools/device_prebuild.sh, downloads only the binaries whose hash differs from its rust/bin when its commit matches, after checking the manifest, every digest, the OS and the libraries."
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$RUNNER_TEMP"/dist/* --clobber
           else
-            gh release create "$tag" "$RUNNER_TEMP"/dist/* \
-              --title "Rust prebuilt $short ($OS_VERSION)" \
-              --notes "Comma runtime binaries built from ${GITHUB_SHA} for AGNOS ${OS_VERSION} on $(uname -m).
-          $(cat "$RUNNER_TEMP/dist/summary.txt")
-          The device side, rust/tools/device_prebuild.sh, installs this set when its commit matches after checking the manifest, every digest, the OS and the libraries."
+            # A draft until every file is up: a device never sees half a release.
+            gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
+              --title "Rust prebuilt $short ($OS_VERSION)" --notes "$notes"
+            gh release upload "$tag" "$RUNNER_TEMP"/dist/*
+            gh release edit "$tag" --draft=false
           fi
-          # Only the newest sets are kept: a comma asks for its own commit.
-          gh release list --limit 100 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("rust-prebuilt-"))] | sort_by(.createdAt) | reverse | .[6:] | .[].tagName' |
+          # Only the newest 20 rust-prebuilt- releases are kept: a comma asks for
+          # its own commit. Other releases (k9-jetlink-host-*, k9-springbok-*,
+          # models) do not start with rust-prebuilt- and are never touched.
+          gh release list --limit 500 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("rust-prebuilt-"))] | sort_by(.createdAt) | reverse | .[20:] | .[].tagName' |
           while read -r old; do
+            [[ -n $old ]] || continue
             echo "removing $old"
             gh release delete "$old" --yes --cleanup-tag || true
           done
