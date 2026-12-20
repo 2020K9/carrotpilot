@@ -248,7 +248,7 @@ cp -R device-inputs/usbgpu-models/. rust/bin/usbgpu-assets/models/ \
   || fail 'Could not install eGPU model descriptors'
 # Selectable internal models ship as their own bundles so adding one does not
 # change the large runtime bundle. Optional: CD210 runs if one is missing.
-for internal in cheddar popv2 scarab; do
+for internal in cheddar popv2 scarab k-model; do
   grep -q " $internal\.tar\.zst\." device-inputs/MANIFEST || continue
   internal_id=$(bundle_id "$internal")
   internal_stamp=rust/bin/.$internal
