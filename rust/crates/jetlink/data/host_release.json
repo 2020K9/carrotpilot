@@ -8,7 +8,7 @@
   },
   "bundle": {
     "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-jetlink-host-27ae5eb215296beddc77dc94d2b79145c1651489/precompiled-runtime.tar.gz",
-    "sha256": "613575e0a57043d73b58f4d02ec38e54b7dd2c83617c8914751efaa25c7e6902",
+    "sha256": "248a100c4271c65e38bf48f9f9cc24a2594faf9375744a29cab0458e6604a931",
     "size": 71270166
   },
   "model": {
@@ -17,5 +17,5 @@
     "size": 814591107
   },
   "storage_format": 1,
-  "signature": "3I7h5DtOWaHg+N3rE0rlSdzE0dBP6Nw21XXcHublwlaZEiJHdHsJAYXOOzGGVZIeX3JkhQfb9sf8gd1m6OvcAQ=="
+  "signature": "44p+7QsKUS6tXTN6tIp+CLHbncYfr3LLtgzUwKE0mchX8hKI3vrG3tLAUZc4HDlyODce/s2PVScWlUJ5hdm4CA=="
 }
