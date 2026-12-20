@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
 # Build the comma runtime binaries on a Linux ARM64 host (GitHub Actions
-# ubuntu-24.04-arm) and package them as one GitHub Release asset, so an updated
-# comma downloads them instead of compiling for minutes.
+# ubuntu-24.04-arm) and package each binary as its own <binary>.zst asset with
+# a SHA-256 manifest, so an updated comma downloads only the binaries whose hash
+# differs from its rust/bin instead of compiling for minutes.
 # rust/tools/device_prebuild.sh does the device side of this.
 #
 #   bash rust/tools/prebuild_arm64.sh AGNOS_VERSION OUTPUT_DIR
 #
 # AGNOS_VERSION is the /VERSION of the rootfs the binaries must run on:
-#   19.8-carrot-bt1   the comma now (default for a push)
-#   20.8-carrot-k9    the AGNOS 20.8 image (tools/agnos-k9), manual run only
-# .github/workflows/rust-prebuild-arm64.yml picks it (push builds 19.8; a
-# manual run can name 20.8) and uploads OUTPUT_DIR to the release
-# rust-prebuilt-<commit>.
+#   19.8-carrot-bt1   the older rootfs (manual run)
+#   20.8-carrot-k9    the AGNOS 20.8 image (tools/agnos-k9), default for a push
+# .github/workflows/rust-prebuild-arm64.yml picks it and uploads OUTPUT_DIR
+# (manifest, rust-prebuilt-<commit>.json and one .zst per binary) to the
+# release rust-prebuilt-<commit>.
 #
 # Nothing here is downloaded from the network: the toolchain, the vendored
 # crates, ffmpeg, opencv and the runtime libraries all come from the commit's
 # own device-inputs bundles, unpacked and used with the same
 # rust/tools/device_toolchain.sh the device build uses. The same commit and the
 # same flags therefore produce the same binaries the comma would compile.
+# The cargo target directory is rust/target, restored by actions/cache between
+# runs; rust/tools/prebuilt_mtime.py gives unchanged files back the old mtime
+# from the previous successful build so cargo rebuilds only the changed crates.
 set -uo pipefail
 
 os_version=${1:?usage: prebuild_arm64.sh AGNOS_VERSION OUTPUT_DIR}
@@ -59,6 +63,24 @@ export LD_LIBRARY_PATH="$root/rust/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 source rust/tools/device_toolchain.sh || die "the $os_version toolchain is incomplete on this host"
 [[ "$(command -v cargo)" == "$sdk/rust/bin/cargo" ]] ||
   die 'cargo is not the one from the SDK bundle'
+
+# GitHub Actions caches rust/target (key rust-20.8-target-<sha>). A fresh
+# checkout makes every source newer than the cached outputs, so set unchanged
+# files and directories back to an old fixed mtime before compiling. The index
+# of the previous successful build is removed now and written only after this
+# build finishes; a cache saved from a failed build has none and rebuilds as
+# before.
+export CARGO_TARGET_DIR=$root/rust/target
+mkdir -p "$CARGO_TARGET_DIR" || die 'could not create the cargo target directory'
+source_index=$CARGO_TARGET_DIR/.prebuilt-source-index
+if [[ -f $source_index ]]; then
+  status 'Restoring mtimes of unchanged sources from the cached build'
+  python3 -I rust/tools/prebuilt_mtime.py "$root" "$source_index" ||
+    die 'could not apply the cached source mtimes'
+fi
+rm -f "$source_index"
+artifacts=$work/artifacts.jsonl
+: > "$artifacts" || die 'could not record build artifacts'
 # device_toolchain.sh asks for the libclang of the AGNOS rootfs (llvm-18 on
 # 19.8, llvm-20 on 20.8). A runner usually carries one of them; bindgen only
 # needs a libclang that parses the same headers.
@@ -103,7 +125,8 @@ for stage in "${stages[@]}"; do
   for count in "$jobs" 2 1; do
     if cargo --config 'source.crates-io.replace-with="device-vendor"' \
         --config "source.device-vendor.directory=\"$sdk/vendor\"" \
-        build "${common[@]}" --offline -j "$count" "${arguments[@]}"; then
+        build "${common[@]}" --offline --message-format=json-render-diagnostics \
+        -j "$count" "${arguments[@]}" >> "$artifacts"; then
       built=1
       break
     fi
@@ -143,21 +166,18 @@ done < <(sort -u "$work/unresolved")
 [[ -z $provided ]] || die "the bundle should have provided: $provided"
 status "$unresolved libraries are left to the AGNOS rootfs; the device checks them again"
 
-paths=()
 : > "$work/names.txt"
 for bin in "${bins[@]}"; do
-  paths+=("rust/bin/$bin")
   printf '%s\n' "$bin" >> "$work/names.txt"
 done
-tar -C "$root" --owner=0 --group=0 --numeric-owner --sort=name \
-    --mtime="@$(git show -s --format=%ct "$head")" -cf "$work/runtime.tar" "${paths[@]}" ||
-  die 'could not archive the binaries'
 stamp=$(git show -s --format=%ct "$head")
-zstd -q -10 -T0 -f "$work/runtime.tar" -o "$dist/rust-prebuilt-$short.tar.zst" ||
-  die 'could not compress with zstd'
-gzip -9 -n -c "$work/runtime.tar" > "$dist/rust-prebuilt-$short.tar.gz" ||
-  die 'could not compress with gzip'
-status 'Archives written'
+# One .zst per binary: the device downloads and replaces only the binaries
+# whose hash differs from its rust/bin.
+for bin in "${bins[@]}"; do
+  zstd -19 -T0 -q -f "rust/bin/$bin" -o "$dist/$bin.zst" ||
+    die "could not compress $bin with zstd"
+done
+status 'Per-binary .zst assets written'
 
 python3 - "$root" "$dist" "$head" "$short" "$os_version" "$sdk" "$output" "$stamp" \
          "$jobs" "$work/unresolved" "$provided" "${stages[*]}" "$work/names.txt" \
@@ -244,15 +264,28 @@ if lib_dir.is_dir():
       libs.append({'path': str(path.relative_to(root)), 'size': path.stat().st_size,
                    'sha256': digest(path)})
 
-archives = {}
-for name in (f'rust-prebuilt-{short}.tar.zst', f'rust-prebuilt-{short}.tar.gz'):
-  path = dist / name
-  key = 'tar.zst' if name.endswith('.zst') else 'tar.gz'
-  archives[key] = {'name': name, 'size': path.stat().st_size, 'sha256': digest(path)}
+# The manifest is the SHA-256 list of the binaries. No whole-set archive is
+# published; device_prebuild.sh detects this layout by the missing archives
+# field and downloads only the binaries whose hash differs from rust/bin.
+assets_bytes = 0
+for item in files:
+  name = pathlib.Path(item['path']).name
+  zst = dist / (name + '.zst')
+  if not zst.is_file() or zst.stat().st_size <= 0:
+    raise SystemExit('missing compressed asset: ' + zst.name)
+  item['zst_size'] = zst.stat().st_size
+  assets_bytes += zst.stat().st_size
+
+# Also write the plain manifest form (commit, then sha256 size name lines),
+# the same layout the upstream prebuilt runner publishes.
+(dist / 'manifest').write_text(
+  'commit ' + head + '\n' +
+  ''.join(f"{item['sha256']} {item['size']} {pathlib.Path(item['path']).name}\n" for item in files))
 
 manifest = {
   'schema': 1,
   'kind': 'comma-rust-runtime',
+  'package': 'per-binary',
   'commit': head,
   'short': short,
   'branch': os.environ.get('GITHUB_REF_NAME', run('git', 'rev-parse', '--abbrev-ref', 'HEAD')),
@@ -280,10 +313,11 @@ manifest = {
   },
   'counts': {'binaries': len(files), 'libs': len(libs)},
   'installed_bytes': sum(item['size'] for item in files),
+  'assets_bytes': assets_bytes,
   'files': files,
   'libs': {'count': len(libs), 'bytes': sum(item['size'] for item in libs),
            'inventory': libs},
-  'archives': archives,
+  'archives': {},
 }
 (dist / f'rust-prebuilt-{short}.json').write_text(
   json.dumps(manifest, indent=2, sort_keys=True) + '\n')
@@ -293,12 +327,17 @@ lines = [
   f"os {os_version}",
   f"binaries {len(files)} ({manifest['installed_bytes'] / 1e6:.1f} MB in rust/bin)",
   f"libs {len(libs)} ({manifest['libs']['bytes'] / 1e6:.1f} MB in rust/bin/lib)",
+  f"zst {len(files)} files ({assets_bytes / 1e6:.1f} MB)",
 ]
-for key, item in archives.items():
-  lines.append(f"{key} {item['name']} {item['size'] / 1e6:.1f} MB")
 lines.append(f"abi glibc<={manifest['abi']['glibc_max']} glibcxx<={manifest['abi']['glibcxx_max']}")
 (dist / 'summary.txt').write_text('\n'.join(lines) + '\n')
 print('\n'.join(lines))
 PY
 
-status 'Prebuild finished'
+# Keep only this build's outputs in the cache and record the source index for
+# the next run's prebuilt_mtime.py. Written last: a failed build saves a cache
+# without an index, so the next run rebuilds everything.
+python3 -I rust/tools/device_sweep_target.py "$CARGO_TARGET_DIR" "$artifacts" ||
+  die 'could not sweep the cargo target directory'
+git ls-files -s -z > "$source_index" || die 'could not record the source index'
+status "Prebuild finished (${#bins[@]} binaries, $(($(du -sb "$dist" | cut -f1) >> 20)) MB of assets)"

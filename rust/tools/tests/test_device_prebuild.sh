@@ -79,7 +79,7 @@ PY
 
 run() { # repo args...
   local repo=$1; shift
-  bash "$target" --root "$repo" --bin "$repo/rust/bin" --store "$repo/.store" "$@"
+  PATH="$work/mock:$PATH" bash "$target" --root "$repo" --bin "$repo/rust/bin" --store "$repo/.store" "$@"
   echo "exit=$?"
 }
 
@@ -134,8 +134,65 @@ publish() { # repo servedir
     cp "$work/$short-bundle.tar.gz" "$servedir/rust-prebuilt-$short/"
 }
 
+# A per-binary release like prebuild_arm64.sh publishes: one <name>.zst per
+# binary, the JSON manifest (no archives) and the plain manifest. The test's
+# mock zstd decodes these gzip streams, so no zstd tool is needed here.
+publish_bins() { # repo servedir [os]
+  local repo=$1 servedir=$2 os_version=${3:-19.8-carrot-bt1}
+  local head short tagdir stage name
+  head=$(git -C "$repo" rev-parse HEAD)
+  short=${head:0:12}
+  tagdir=$servedir/rust-prebuilt-$short
+  stage=$work/bins-$short-$$
+  rm -rf "$stage" "$tagdir" && mkdir -p "$stage/rust/bin" "$tagdir" || return 1
+  for name in "${names[@]}"; do
+    printf '#!/bin/sh\necho %s-v3\n' "$name" > "$stage/rust/bin/$name"
+    chmod 755 "$stage/rust/bin/$name"
+  done
+  if [[ -z ${omit_pins:-} ]]; then
+    cat "$repo"/rust/crates/jetlink/data/*.json >> "$stage/rust/bin/jetlinkd-rs"
+  fi
+  for name in "${names[@]}"; do
+    gzip -9 -n -c "$stage/rust/bin/$name" > "$tagdir/$name.zst" || return 1
+  done
+  python3 - "$stage" "$tagdir" "$head" "$short" "$os_version" <<'PY'
+import hashlib, json, pathlib, sys
+stage, tagdir, head, short, os_version = sys.argv[1:6]
+stage = pathlib.Path(stage)
+tagdir = pathlib.Path(tagdir)
+def sha(path):
+  return hashlib.sha256(path.read_bytes()).hexdigest()
+files = []
+for path in sorted((stage / 'rust/bin').iterdir()):
+  files.append({'path': 'rust/bin/' + path.name, 'size': path.stat().st_size,
+                'sha256': sha(path), 'mode': '755',
+                'zst_size': (tagdir / (path.name + '.zst')).stat().st_size})
+data = {'schema': 1, 'kind': 'comma-rust-runtime', 'package': 'per-binary',
+        'commit': head, 'short': short, 'os': os_version, 'arch': 'aarch64',
+        'abi': {'glibc_max': '2.17', 'glibcxx_max': '3.4.1', 'cxxabi_max': '1.3'},
+        'counts': {'binaries': len(files)}, 'installed_bytes': sum(f['size'] for f in files),
+        'files': files, 'archives': {}}
+(tagdir / ('rust-prebuilt-%s.json' % short)).write_text(json.dumps(data, indent=2))
+(tagdir / 'manifest').write_text('commit ' + head + '\n' + ''.join(
+  '%s %d %s\n' % (f['sha256'], f['size'], pathlib.Path(f['path']).name) for f in files))
+PY
+}
+
 work=$(mktemp -d) || exit 1
 trap 'kill_servers; rm -rf "$work"' EXIT
+mkdir -p "$work/mock"
+cat > "$work/mock/zstd" <<'SH'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  case $arg in
+    -dcq) exec gzip -dc ;;
+    -t) exec gzip -t ;;
+  esac
+done
+echo "mock zstd: unsupported $*" >&2
+exit 1
+SH
+chmod 755 "$work/mock/zstd"
 
 # 1. A matching bundle installs and replaces the old binaries.
 make_repo "$work/ok"
@@ -310,6 +367,131 @@ check 'previous set with changed inputs refused' 5 "${out##*exit=}"
 out=$(run "$work/from" --head "$head" --from ffffffffffff --os 19.8-carrot-bt1 \
       --base "http://127.0.0.1:$from_port" --network-wait 1 --network-interval 0.2 --log "$work/from2.log" 2>/dev/null)
 check 'unknown previous set' 5 "${out##*exit=}"
+
+# 14. A per-binary release downloads only the binaries whose hash differs
+# from rust/bin.
+make_repo "$work/partial"
+head=$(git -C "$work/partial" rev-parse HEAD)
+for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work/partial/rust/bin/$name"; done
+chmod 755 "$work/partial"/rust/bin/*
+for name in "${names[10]}" "${names[20]}" "${names[30]}"; do
+  [[ $name != jetlinkd-rs ]] || { echo 'FAIL partial setup: jetlinkd-rs chosen as unchanged'; exit 1; }
+  printf '#!/bin/sh\necho %s-v3\n' "$name" > "$work/partial/rust/bin/$name"
+done
+publish_bins "$work/partial" "$work/partial-srv"
+port=$(free_port)
+serve "$work/partial-srv" "$port" 0
+sleep 0.3
+out=$(run "$work/partial" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
+      --network-wait 2 --network-interval 0.2 --log "$work/partial.log" 2>/dev/null)
+check 'per-binary install' 0 "${out##*exit=}"
+check 'per-binary downloads only changed' 1 "$(grep -c 'downloaded 85 binaries' <<<"$out")"
+check 'per-binary replaces changed' 1 "$(grep -c 'replaced 85 changed binaries' <<<"$out")"
+[[ $("$work/partial/rust/bin/${names[1]}" 2>/dev/null) == *-v3* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL per-binary: binary was not replaced'; }
+[[ ! -d $work/partial/.store/prebuilt/$head ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL per-binary: cache was not removed after install'; }
+
+# 15. --prefetch fills the cache but leaves rust/bin alone; the boot install
+# then uses the cached manifest and binaries with no network at all.
+make_repo "$work/pre"
+head=$(git -C "$work/pre" rev-parse HEAD)
+for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work/pre/rust/bin/$name"; done
+chmod 755 "$work/pre"/rust/bin/*
+publish_bins "$work/pre" "$work/pre-srv"
+port=$(free_port)
+serve "$work/pre-srv" "$port" 0
+sleep 0.3
+out=$(run "$work/pre" --prefetch --head "$head" --os 19.8-carrot-bt1 \
+      --base "http://127.0.0.1:$port" --network-wait 2 --network-interval 0.2 \
+      --log "$work/pre.log" 2>/dev/null)
+check 'prefetch exits 0' 0 "${out##*exit=}"
+check 'prefetch downloads the changed set' 1 "$(grep -c 'downloaded 88 binaries' <<<"$out")"
+[[ $("$work/pre/rust/bin/${names[1]}") == *-old* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL prefetch: rust/bin was overwritten'; }
+[[ -f $work/pre/.store/prebuilt/$head/.complete && -f $work/pre/.store/prebuilt/$head/manifest.json ]] &&
+  pass=$((pass+1)) || { fail=$((fail+1)); echo 'FAIL prefetch: cache is not complete'; }
+out=$(run "$work/pre" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:9/nowhere" \
+      --network-wait 0 --log "$work/pre2.log" 2>/dev/null)
+check 'cached install offline' 0 "${out##*exit=}"
+[[ $("$work/pre/rust/bin/${names[1]}") == *-v3* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL cached install: binary was not replaced'; }
+[[ ! -d $work/pre/.store/prebuilt/$head ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL cached install: cache was not removed'; }
+
+# 16. A wrong digest in a per-binary manifest stops the install unwritten.
+make_repo "$work/badbin"
+head=$(git -C "$work/badbin" rev-parse HEAD)
+for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work/badbin/rust/bin/$name"; done
+chmod 755 "$work/badbin"/rust/bin/*
+publish_bins "$work/badbin" "$work/badbin-srv"
+python3 - "$work/badbin-srv/rust-prebuilt-${head:0:12}/rust-prebuilt-${head:0:12}.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+data['files'][0]['sha256'] = '0' * 64
+json.dump(data, open(sys.argv[1], 'w'))
+PY
+port=$(free_port)
+serve "$work/badbin-srv" "$port" 0
+sleep 0.3
+out=$(run "$work/badbin" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
+      --network-wait 2 --network-interval 0.2 --log "$work/badbin.log" 2>/dev/null)
+check 'per-binary wrong digest' 6 "${out##*exit=}"
+[[ $("$work/badbin/rust/bin/${names[1]}") == *-old* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL per-binary wrong digest: a binary was replaced anyway'; }
+
+# 17. A per-binary set with a stale embedded Jetson pin is refused.
+make_repo "$work/pinbin"
+head=$(git -C "$work/pinbin" rev-parse HEAD)
+for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work/pinbin/rust/bin/$name"; done
+chmod 755 "$work/pinbin"/rust/bin/*
+omit_pins=1 publish_bins "$work/pinbin" "$work/pinbin-srv"
+port=$(free_port)
+serve "$work/pinbin-srv" "$port" 0
+sleep 0.3
+out=$(run "$work/pinbin" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
+      --network-wait 2 --network-interval 0.2 --log "$work/pinbin.log" 2>/dev/null)
+check 'per-binary stale pins' 4 "${out##*exit=}"
+[[ $("$work/pinbin/rust/bin/${names[1]}") == *-old* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL per-binary stale pins: a binary was replaced anyway'; }
+
+# 18. The git hooks install and prefetch into the store cache only; the
+# post-checkout file flag (0) does not prefetch.
+make_repo "$work/hookrepo"
+mkdir -p "$work/hookrepo/rust/tools"
+cp "$here/device_prebuild_hook.sh" "$here/device_prebuild.sh" "$here/device_build_plan.py" \
+  "$work/hookrepo/rust/tools/"
+head=$(git -C "$work/hookrepo" rev-parse HEAD)
+for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work/hookrepo/rust/bin/$name"; done
+chmod 755 "$work/hookrepo"/rust/bin/*
+publish_bins "$work/hookrepo" "$work/hook-srv"
+port=$(free_port)
+serve "$work/hook-srv" "$port" 0
+sleep 0.3
+bash "$here/device_prebuild_hook.sh" install "$work/hookrepo"
+[[ -x $work/hookrepo/.git/hooks/post-merge && -x $work/hookrepo/.git/hooks/post-checkout ]] &&
+  pass=$((pass+1)) || { fail=$((fail+1)); echo 'FAIL hook install: hooks missing'; }
+(cd "$work/hookrepo" && CARROT_PREBUILD_HOOK_FOREGROUND=1 \
+  OPENPILOT_BUILD_STORE="$work/hookrepo/.store" CARROT_PREBUILT_URL="http://127.0.0.1:$port" \
+  CARROT_PREBUILD_HOOK_WAIT=2 PATH="$work/mock:$PATH" \
+  bash .git/hooks/post-checkout 0000000000000000000000000000000000000000 "$head" 0) >/dev/null 2>&1
+[[ ! -d $work/hookrepo/.store/prebuilt/$head ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL post-checkout file flag prefetched'; }
+(cd "$work/hookrepo" && CARROT_PREBUILD_HOOK_FOREGROUND=1 \
+  OPENPILOT_BUILD_STORE="$work/hookrepo/.store" CARROT_PREBUILT_URL="http://127.0.0.1:$port" \
+  CARROT_PREBUILD_HOOK_WAIT=2 PATH="$work/mock:$PATH" \
+  bash .git/hooks/post-merge 0) >/dev/null 2>&1
+hook_rc=$?
+check 'post-merge hook exits 0' 0 "$hook_rc"
+[[ -f $work/hookrepo/.store/prebuilt/$head/.complete ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL hook prefetch: cache is not complete'; }
+[[ $("$work/hookrepo/rust/bin/${names[1]}") == *-old* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL hook prefetch: rust/bin was overwritten'; }
+out=$(run "$work/hookrepo" --head "$head" --os host --base "http://127.0.0.1:9/nowhere" \
+      --network-wait 0 --log "$work/hookrepo.log" 2>/dev/null)
+check 'hook-prefetched install offline' 0 "${out##*exit=}"
+[[ $("$work/hookrepo/rust/bin/${names[1]}") == *-v3* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL hook-prefetched install: binary was not replaced'; }
 
 echo "passed $pass, failed $fail"
 [[ $fail == 0 ]]

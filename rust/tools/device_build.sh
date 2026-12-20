@@ -135,6 +135,13 @@ install_update_helper() {
   [[ -d rust/bin && ! -L rust/bin ]] || return 0
   install -m 755 rust/tools/device_stage_update.sh rust/bin/openpilot-runtime-install
 }
+# post-merge/post-checkout hooks prefetch the next commit's prebuilt binaries
+# into the build store cache (never into rust/bin), so the choice window below
+# still decides and Install prebuild then installs from the cache at once.
+install_prebuild_hooks() {
+  [[ -f rust/tools/device_prebuild_hook.sh ]] || return 0
+  bash rust/tools/device_prebuild_hook.sh install "$root" >> "$log" 2>&1 || true
+}
 # Invalidate before any in-place writes. A reboot during installation must
 # never accept a mixed runtime, even if the checkout is rolled back.
 if [[ $os_version != host && $os_version != 19.8-carrot-bt1 && $os_version != 20.8-carrot-k9 ]]; then
@@ -143,6 +150,7 @@ if [[ $os_version != host && $os_version != 19.8-carrot-bt1 && $os_version != 20
 fi
 rm -f "$stamp" || fail 'Could not invalidate build stamp'
 install_update_helper
+install_prebuild_hooks
 start_ui
 for core in 4 5 6 7; do
   [[ -f /AGNOS ]] && echo 1 | sudo -n tee "/sys/devices/system/cpu/cpu$core/online" > /dev/null
@@ -205,6 +213,7 @@ if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]
   # refreshing the index is enough for Git to see the checkout as unchanged.
   git update-index -q --refresh || true
   install_update_helper
+  install_prebuild_hooks
   start_ui
 fi
 # The runtime bundle (unchanged since 11-09) still carries the 10-22 panda

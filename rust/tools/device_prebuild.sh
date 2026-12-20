@@ -11,8 +11,23 @@
 #   bash rust/tools/device_prebuild.sh --head SHA [--root .] [--bin rust/bin]
 #        [--store DIR] [--os VERSION] [--base URL] [--log FILE]
 #        [--network-wait SECONDS] [--network-interval SECONDS]
+#   bash rust/tools/device_prebuild.sh --head SHA --prefetch [--root .] ...
 #   bash rust/tools/device_prebuild.sh --head SHA --from COMMIT [--root .] ...
 #   bash rust/tools/device_prebuild.sh --list [--os VERSION] [--limit N] [--api URL]
+#
+# A release rust-prebuilt-<short> published by prebuild_arm64.sh carries one
+# <binary>.zst per binary and a SHA-256 manifest (rust-prebuilt-<short>.json,
+# with a plain manifest alongside). Only the binaries whose hash differs from
+# the current rust/bin are downloaded; each is decompressed, checked against
+# the manifest and moved into rust/bin after every file passed. --prefetch
+# (called by the post-merge/post-checkout git hooks) stops after downloading
+# into STORE/prebuilt/<commit>: rust/bin is not touched, so the boot choice
+# window in device_build.sh still asks before installing and the prebuilt
+# choice then installs from that cache at once.
+#
+# Older releases hold one whole-set archive (tar.zst/tar.gz) in their manifest
+# archives field. Those still install through the original whole-bundle
+# download path, including --from COMMIT selecting a previous bundle release.
 #
 # A set belongs to one commit, so a commit that has none is looked up among the
 # last few ancestors whose difference to it is only docs:
@@ -32,9 +47,10 @@
 # 6 download or digest failed, 7 ABI or dependency check failed.
 set -uo pipefail
 
-head= root=. bin=rust/bin store= os= base=https://github.com/2020K9/carrotpilot/releases/download
+head= root=. bin=rust/bin store= os=
+base=${CARROT_PREBUILT_URL:-https://github.com/2020K9/carrotpilot/releases/download}
 log= bundle= manifest_file= network_wait=20 network_interval=1 from= list=0 limit=4
-api=https://api.github.com/repos/2020K9/carrotpilot/releases
+api=https://api.github.com/repos/2020K9/carrotpilot/releases prefetch=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --head) head=$2; shift 2 ;;
@@ -49,6 +65,7 @@ while [[ $# -gt 0 ]]; do
     --manifest) manifest_file=$2; shift 2 ;;
     --network-wait) network_wait=$2; shift 2 ;;
     --network-interval) network_interval=$2; shift 2 ;;
+    --prefetch) prefetch=1; shift ;;
     --list) list=1; shift ;;
     --limit) limit=$2; shift 2 ;;
     --api) api=$2; shift 2 ;;
@@ -102,6 +119,9 @@ fi
 if [[ -n $from && ! $from =~ ^[0-9a-f]{7,40}$ ]]; then
   echo 'invalid previous commit' >&2; exit 2
 fi
+if [[ -n $from && $prefetch == 1 ]]; then
+  echo '--from cannot be combined with --prefetch' >&2; exit 2
+fi
 [[ $network_wait =~ ^[0-9]+$ ]] || { echo 'invalid network wait' >&2; exit 2; }
 [[ $network_interval =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo 'invalid network interval' >&2; exit 2; }
 [[ $network_interval =~ ^0*(\.0+)?$ ]] && network_interval=1
@@ -113,9 +133,12 @@ mkdir -p "$store" || exit 3
 note() { printf '[%s] prebuild: %s\n' "$(date '+%F %T')" "$*" >> "$log"; }
 say() { printf 'prebuild: %s\n' "$*"; note "$*"; }
 refuse() { say "$2"; exit "$1"; }
+digest() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
 started=$(cut -d. -f1 /proc/uptime)
 elapsed() { echo $(($(cut -d. -f1 /proc/uptime) - ${started:-0})); }
+# Centiseconds of uptime: sub-second wait timing without GNU date or bash 5.
+now_cs() { awk '{printf "%d\n", int($1 * 100 + 0.5)}' /proc/uptime 2>/dev/null || echo 0; }
 
 # Only a checkout that matches the commit, with the unpacked runtime files the
 # download writes into, can take a prebuilt set. A dirty rust tree means the
@@ -131,9 +154,20 @@ for tool in sha256sum python3 tar; do
 done
 [[ -n $bundle ]] || command -v curl > /dev/null || refuse 3 'no curl on this device'
 
-
 work=$(mktemp -d "$store/prebuild.XXXXXXXX") || exit 3
 trap 'rm -rf -- "$work"' EXIT
+
+# Per-commit download cache (STORE/prebuilt/<commit>). The git hooks prefetch
+# into it; install moves the changed binaries from it into rust/bin. One lock
+# keeps a hook prefetch and a boot install from writing the same cache at once
+# (fd 9; flock from util-linux is present on the comma, tests use it too).
+acquire_cache_lock() {
+  mkdir -p "$store/prebuilt" || return 1
+  command -v flock > /dev/null 2>&1 || return 0
+  exec 9> "$store/prebuilt/.lock" || return 1
+  flock -w 1800 9 || return 1
+}
+release_cache_lock() { exec 9>&- 2>/dev/null || true; }
 
 # This commit first, then the last few ancestors whose difference to it does
 # not touch any Rust binary build inputs: those cannot change a binary, so
@@ -165,14 +199,294 @@ fi
 refuse_code=
 mark() { [[ -n $refuse_code ]] || refuse_code=$1; }
 
+# fetch_binaries COMMIT SHORT PLAN MANIFEST
+# Download only the binaries whose manifest hash differs from rust/bin into
+# STORE/prebuilt/COMMIT, verifying every .zst after decompression. Returns 0
+# when the cache is complete (also when nothing differs), 1 for "not usable,
+# try the next commit", 2 for "this device cannot take any set".
+fetch_binaries() {
+  local commit=$1 short=$2 plan=$3 manifest=$4
+  local tag=rust-prebuilt-$short cache=$store/prebuilt/$commit
+  local path size sha name old total=0 bytes=0
+  declare -A want_sha=() want_size=()
+  acquire_cache_lock || { note 'prebuild cache is busy'; mark 6; return 2; }
+  # Only this commit's cache is useful: a comma asks for its own commit.
+  for old in "$store"/prebuilt/*; do
+    [[ -d $old && $old != "$cache" ]] && rm -rf -- "$old"
+  done
+  mkdir -p "$cache" || { release_cache_lock; mark 3; return 2; }
+  # A cache the prefetch hook (or an interrupted run) already completed stays
+  # valid for the same manifest; check it before downloading anything.
+  if [[ -f $cache/.complete ]]; then
+    local valid=1
+    while IFS=$'\t' read -r path size sha; do
+      name=${path##*/}
+      if [[ -f $cache/$name ]]; then
+        [[ $(digest "$cache/$name") == "$sha" ]] || { valid=0; break; }
+      elif [[ -f $bin/$name && $(digest "$bin/$name") == "$sha" ]]; then
+        :
+      else
+        valid=0; break
+      fi
+    done < "$plan/files.tsv"
+    if (( valid )); then
+      say "prebuild cache for $short is already complete"
+      release_cache_lock
+      return 0
+    fi
+    rm -rf -- "$cache"
+    mkdir -p "$cache" || { release_cache_lock; mark 3; return 2; }
+  fi
+  local need=() count=0
+  while IFS=$'\t' read -r path size sha; do
+    name=${path##*/}
+    want_sha[$name]=$sha
+    want_size[$name]=$size
+    [[ -f $bin/$name && $(digest "$bin/$name") == "$sha" ]] && continue
+    [[ -f $cache/$name && $(digest "$cache/$name") == "$sha" ]] && continue
+    need+=("$name")
+    bytes=$((bytes + size))
+  done < "$plan/files.tsv"
+  total=${#need[@]}
+  local all=$(( $(wc -l < "$plan/files.tsv") ))
+  if (( total == 0 )); then
+    cp -- "$manifest" "$cache/manifest.json" || { release_cache_lock; return 2; }
+    touch "$cache/.complete"
+    say "all $all binaries already match $short; nothing to download"
+    release_cache_lock
+    return 0
+  fi
+  # Room for the unpacked binaries before anything is written.
+  local free_store
+  free_store=$(df -Pm "$store" | awk 'NR == 2 {print $4}')
+  if [[ -n $free_store && $free_store -lt $(( bytes / 1000000 + 100 )) ]]; then
+    note "not enough free space in the store for the $short binaries (${free_store} MB)"
+    release_cache_lock
+    mark 3
+    return 1
+  fi
+  command -v zstd > /dev/null || { note 'no zstd for the .zst binaries'; release_cache_lock; mark 6; return 1; }
+  say "prebuilt runtime: $total of $all binaries to download ($((bytes / 1000000)) MB unpacked)"
+  for name in "${need[@]}"; do
+    count=$((count + 1))
+    say "downloading $count/$total $name"
+    local out=$cache/.$name.tmp
+    if ! curl -fsSL --retry 2 --connect-timeout 10 --max-time 600 \
+         --speed-limit 50000 --speed-time 30 "$base/$tag/$name.zst" 2>> "$log" |
+         zstd -dcq > "$out"; then
+      note "download or decompression of $name failed"
+      rm -f -- "$out"
+      release_cache_lock
+      mark 6
+      return 1
+    fi
+    if [[ $(stat -c %s "$out" 2>/dev/null) != "${want_size[$name]}" ||
+          $(digest "$out") != "${want_sha[$name]}" ]]; then
+      note "verification failed for $name"
+      rm -f -- "$out"
+      release_cache_lock
+      mark 6
+      return 1
+    fi
+    chmod 755 "$out" && mv -f -- "$out" "$cache/$name" ||
+      { release_cache_lock; return 2; }
+  done
+  cp -- "$manifest" "$cache/manifest.json" || { release_cache_lock; return 2; }
+  touch "$cache/.complete"
+  say "downloaded $total binaries ($((bytes / 1000000)) MB unpacked) for $short"
+  release_cache_lock
+  return 0
+}
+
+# install_binaries COMMIT SHORT PLAN
+# Verify the cached set against the manifest, check the embedded Jetson host
+# pins and the libraries, then move the changed binaries into rust/bin.
+install_binaries() {
+  local commit=$1 short=$2 plan=$3
+  local cache=$store/prebuilt/$commit
+  local path size sha name candidate moved=0 bytes=0
+  acquire_cache_lock || { note 'prebuild cache is busy'; mark 6; return 2; }
+  if [[ ! -f $cache/.complete ]]; then
+    note "no completed cache for $short"
+    release_cache_lock
+    return 1
+  fi
+  # Everything is checked before rust/bin changes: a cached copy or the
+  # binary already in rust/bin must carry the manifest's sum.
+  while IFS=$'\t' read -r path size sha; do
+    name=${path##*/}
+    if [[ -f $cache/$name ]]; then
+      if [[ $(digest "$cache/$name") != "$sha" ]]; then
+        note "cached $name failed digest verification"
+        rm -f -- "$cache/.complete"
+        release_cache_lock
+        mark 6
+        return 1
+      fi
+    elif [[ -f $bin/$name && $(digest "$bin/$name") == "$sha" ]]; then
+      :
+    else
+      note "missing verified copy of $name"
+      release_cache_lock
+      mark 6
+      return 1
+    fi
+  done < "$plan/files.tsv"
+
+  # jetlinkd embeds both signed Jetson host manifests; check the binary that
+  # will be in rust/bin after this install.
+  mkdir -p "$work/pincheck" || { release_cache_lock; return 2; }
+  if [[ -f $cache/jetlinkd-rs ]]; then
+    cp -f -- "$cache/jetlinkd-rs" "$work/pincheck/jetlinkd-rs" || { release_cache_lock; return 2; }
+  else
+    cp -f -- "$bin/jetlinkd-rs" "$work/pincheck/jetlinkd-rs" || { release_cache_lock; return 2; }
+  fi
+  if ! python3 -I "$planner" pins "$work/pincheck"; then
+    note 'embedded Jetson host pin mismatch'
+    release_cache_lock
+    mark 4
+    return 1
+  fi
+
+  # The device is the only place where every library exists, so this is the
+  # one real dependency check: a binary that cannot resolve a library here
+  # would not start, and compiling locally is the better answer.
+  while IFS=$'\t' read -r path size sha; do
+    name=${path##*/}
+    if [[ -f $cache/$name ]]; then candidate=$cache/$name; else candidate=$bin/$name; fi
+    if ldd "$candidate" 2>&1 | grep -Fq 'not found'; then
+      note "unresolved library in $name"
+      release_cache_lock
+      mark 7
+      return 1
+    fi
+  done < "$plan/files.tsv"
+
+  # Nothing is written into rust/bin until every file has been verified.
+  while IFS=$'\t' read -r path size sha; do
+    name=${path##*/}
+    [[ -f $cache/$name ]] || continue
+    mv -f -- "$cache/$name" "$bin/.$name.tmp" && mv -f -- "$bin/.$name.tmp" "$bin/$name" ||
+      { release_cache_lock; refuse 6 "could not install $name"; }
+    moved=$((moved + 1))
+    bytes=$((bytes + size))
+  done < "$plan/files.tsv"
+  rm -rf -- "$cache"
+  release_cache_lock
+  if (( moved )); then
+    say "installed $short runtime: replaced $moved changed binaries ($((bytes / 1000000)) MB) in $(elapsed)s"
+  else
+    say "installed $short runtime: all binaries already current in $(elapsed)s"
+  fi
+  return 0
+}
+
+# install_bundle COMMIT SHORT PLAN MANIFEST
+# The original whole-set download for releases that publish one tar.zst or
+# tar.gz archive in the manifest's archives field (older releases and the
+# --from previous prebuild choice when that release was a bundle).
+install_bundle() {
+  local commit=$1 short=$2 plan=$3 manifest=$4
+  local tag=rust-prebuilt-$short
+  local key archive_name want_size want_sha candidate archive= tree=
+  for key in tar.zst tar.gz; do
+    read -r archive_name want_size want_sha < <(python3 - "$manifest" "$key" <<'PY'
+import json
+import sys
+item = (json.load(open(sys.argv[1])).get('archives') or {}).get(sys.argv[2]) or {}
+print(item.get('name', ''), item.get('size', ''), item.get('sha256', ''))
+PY
+)
+    [[ -n $archive_name && -n $want_sha ]] || continue
+    if [[ -n $bundle && $commit == "$head" ]]; then
+      candidate=$bundle
+    else
+      candidate=$work/$archive_name
+      # A set is about 220 MB. Below 1 MB/s it takes longer than compiling, so
+      # the download gives up after 20 s of that and the local build runs.
+      curl -sS -fL --connect-timeout 5 --max-time 420 --speed-limit 1000000 --speed-time 20 \
+           -o "$candidate" "$base/$tag/$archive_name" 2>> "$log" || {
+        note "the $key download of $short failed or was too slow"; mark 6; rm -f "$candidate"; continue; }
+    fi
+    # Room for the archive and the unpacked set before anything is written.
+    local free_bin free_store
+    free_bin=$(df -Pm "$bin" | awk 'NR == 2 {print $4}')
+    free_store=$(df -Pm "$store" | awk 'NR == 2 {print $4}')
+    if [[ -n $free_bin && $free_bin -lt $(( ${INSTALLED_BYTES:-0} / 1000000 + 50 )) ]] ||
+       [[ -n $free_store && $free_store -lt $(( (${INSTALLED_BYTES:-0} + want_size) / 1000000 + 50 )) ]]; then
+      note "not enough free space for the $short set (${free_bin} MB, ${free_store} MB)"
+      mark 3
+      return 1
+    fi
+    local got_size
+    got_size=$(stat -c %s "$candidate" 2>/dev/null)
+    [[ $got_size == "$want_size" ]] || { note "$key of $short is $got_size bytes, manifest says $want_size"; mark 6; continue; }
+    [[ $(digest "$candidate") == "$want_sha" ]] || { note "$key digest of $short mismatched"; mark 6; continue; }
+    if [[ $key == tar.zst ]]; then
+      command -v zstd > /dev/null || { note 'no zstd for the zst archive'; mark 6; continue; }
+      zstd -t -q "$candidate" >> "$log" 2>&1 || { note "the zst archive of $short is corrupt"; mark 6; continue; }
+    fi
+    local tree_candidate=$work/tree-$short-$key
+    mkdir -p "$tree_candidate" || return 2
+    tar -x -f "$candidate" -C "$tree_candidate" >> "$log" 2>&1 || { note "$key of $short did not unpack"; mark 6; continue; }
+    archive=$candidate
+    tree=$tree_candidate
+    say "downloaded $((got_size / 1000000)) MB ($key, set for $short) in $(elapsed)s"
+    break
+  done
+  [[ -n $tree ]] || return 1
+
+  local path size sha
+  while IFS=$'\t' read -r path size sha; do
+    [[ -f $tree/$path ]] || { note "missing from the archive: $path"; mark 4; return 1; }
+    [[ $(stat -c %s "$tree/$path") == "$size" ]] || { note "wrong size: $path"; mark 4; return 1; }
+    [[ $(digest "$tree/$path") == "$sha" ]] || { note "wrong digest: $path"; mark 4; return 1; }
+    [[ -x $tree/$path ]] || chmod 755 "$tree/$path"
+  done < "$plan/files.tsv"
+
+  if ! python3 -I "$planner" pins "$tree/rust/bin"; then
+    note "embedded Jetson host pin mismatch"
+    mark 4
+    return 1
+  fi
+
+  # The device is the only place where every library exists, so this is the one
+  # real dependency check: a binary that cannot resolve a library here would not
+  # start, and compiling locally is the better answer.
+  while IFS=$'\t' read -r path _; do
+    if ldd "$tree/$path" 2>&1 | grep -Fq 'not found'; then
+      note "unresolved library in ${path##*/}"
+      mark 7
+      return 1
+    fi
+  done < "$plan/files.tsv"
+
+  # Nothing is written into rust/bin until every file has been verified.
+  local name
+  while IFS=$'\t' read -r path _; do
+    name=${path##*/}
+    mv -f "$tree/$path" "$bin/.$name.tmp" && mv -f "$bin/.$name.tmp" "$bin/$name" ||
+      refuse 6 "could not install $name"
+  done < "$plan/files.tsv"
+
+  say "installed ${OS} runtime for $short in $(elapsed)s"
+  return 0
+}
+
 # One commit's set: fetch, check, unpack, install. Returns 1 for "not usable,
 # try the next", 2 for "this device cannot take any set".
 try_commit() {
   local commit=$1 short=${1:0:12} tag=rust-prebuilt-${1:0:12}
   local manifest=$work/manifest-$short.json plan=$work/plan-$short
+  local cache=$store/prebuilt/$commit
   mkdir -p "$plan" || return 2
   if [[ -n $manifest_file && $commit == "$head" ]]; then
     cp -- "$manifest_file" "$manifest" || return 2
+  elif [[ -z $manifest_file && -f $cache/.complete && -f $cache/manifest.json ]]; then
+    # The git hook prefetched this commit: its cached manifest and binaries
+    # let the boot build install without waiting on the network at all.
+    cp -- "$cache/manifest.json" "$manifest" || return 2
+    note "using the prefetched manifest for $short"
   else
     # Boot starts this script before wifi and DNS have attached: curl then
     # fails at once with "Could not resolve host" (http_code 000). That is not
@@ -180,20 +494,22 @@ try_commit() {
     # $network_interval apart, until GitHub answers. A network that is already
     # up answers the first request and nothing is waited. 404 is the normal
     # answer for a commit that has no prebuild yet.
-    local code wait_start=$SECONDS deadline waited wait_noted=
-    deadline=$((wait_start + network_wait))
+    local code wait_start deadline waited wait_noted=
+    wait_start=$(now_cs)
+    deadline=$((wait_start + network_wait * 100))
     while :; do
       code=$(curl -sS -fL --connect-timeout 5 --max-time 30 --speed-limit 200 --speed-time 20 \
                   -o "$manifest" -w '%{http_code}' "$base/$tag/$tag.json" 2>> "$log") ||
         code=${code:-000}
-      [[ $code == 000 && $SECONDS -lt $deadline ]] || break
+      [[ $code == 000 ]] || break
+      (( $(now_cs) < deadline )) || break
       if [[ -z $wait_noted ]]; then
         note "network is not up yet; waiting up to ${network_wait}s for the prebuild lookup"
         wait_noted=1
       fi
       sleep "$network_interval"
     done
-    waited=$((SECONDS - wait_start))
+    waited=$(( ($(now_cs) - wait_start) / 100 ))
     case $code in
       200) ;;
       404) note "no set published for $short"; mark 5; return 1 ;;
@@ -263,17 +579,25 @@ if names != expected:
   fail('the manifest and this commit name different binaries')
 
 archives = data.get('archives') or {}
+has_archive = False
 for key in ('tar.zst', 'tar.gz'):
   item = archives.get(key)
-  if item and (not isinstance(item.get('size'), int) or len(item.get('sha256') or '') != 64):
+  if not item:
+    continue
+  has_archive = True
+  if not isinstance(item.get('size'), int) or len(item.get('sha256') or '') != 64:
     fail('bad archive entry ' + key)
-if not any(archives.get(key) for key in ('tar.zst', 'tar.gz')):
-  fail('no archive in the manifest')
+# New releases publish one .zst per binary and no archive; older releases
+# carry a whole-set archive in archives and install through the bundle path.
+layout = 'bundle' if has_archive else 'per-binary'
+if layout == 'per-binary' and data.get('package') not in (None, '', 'per-binary'):
+  fail('unknown package layout')
 
 abi = data.get('abi') or {}
 plan = pathlib.Path(plan)
 (plan / 'files.tsv').write_text(''.join(
   f"{item['path']}\t{item['size']}\t{item['sha256']}\n" for item in files))
+(plan / 'mode').write_text(layout + '\n')
 (plan / 'plan.env').write_text(''.join([
   f"OS={data.get('os', '')}\n",
   f"INSTALLED_BYTES={int(data.get('installed_bytes') or 0)}\n",
@@ -303,89 +627,29 @@ PY
     return 1
   fi
 
-  local key archive_name want_size want_sha candidate archive= tree=
-  for key in tar.zst tar.gz; do
-    read -r archive_name want_size want_sha < <(python3 - "$manifest" "$key" <<'PY'
-import json
-import sys
-item = (json.load(open(sys.argv[1])).get('archives') or {}).get(sys.argv[2]) or {}
-print(item.get('name', ''), item.get('size', ''), item.get('sha256', ''))
-PY
-)
-    [[ -n $archive_name && -n $want_sha ]] || continue
-    if [[ -n $bundle && $commit == "$head" ]]; then
-      candidate=$bundle
-    else
-      candidate=$work/$archive_name
-      # A set is about 220 MB. Below 1 MB/s it takes longer than compiling, so
-      # the download gives up after 20 s of that and the local build runs.
-      curl -sS -fL --connect-timeout 5 --max-time 420 --speed-limit 1000000 --speed-time 20 \
-           -o "$candidate" "$base/$tag/$archive_name" 2>> "$log" || {
-        note "the $key download of $short failed or was too slow"; mark 6; rm -f "$candidate"; continue; }
-    fi
-    # Room for the archive and the unpacked set before anything is written.
-    local free_bin free_store
-    free_bin=$(df -Pm "$bin" | awk 'NR == 2 {print $4}')
-    free_store=$(df -Pm "$store" | awk 'NR == 2 {print $4}')
-    if [[ -n $free_bin && $free_bin -lt $(( ${INSTALLED_BYTES:-0} / 1000000 + 50 )) ]] ||
-       [[ -n $free_store && $free_store -lt $(( (${INSTALLED_BYTES:-0} + want_size) / 1000000 + 50 )) ]]; then
-      note "not enough free space for the $short set (${free_bin} MB, ${free_store} MB)"
-      mark 3
+  local layout
+  layout=$(<"$plan/mode")
+  if (( prefetch )); then
+    if [[ $layout != per-binary ]]; then
+      note "$short is a whole-set release; nothing to prefetch"
+      mark 5
       return 1
     fi
-    local got_size
-    got_size=$(stat -c %s "$candidate" 2>/dev/null)
-    [[ $got_size == "$want_size" ]] || { note "$key of $short is $got_size bytes, manifest says $want_size"; mark 6; continue; }
-    [[ $(sha256sum "$candidate" | cut -d' ' -f1) == "$want_sha" ]] || { note "$key digest of $short mismatched"; mark 6; continue; }
-    if [[ $key == tar.zst ]]; then
-      command -v zstd > /dev/null || { note 'no zstd for the zst archive'; mark 6; continue; }
-      zstd -t -q "$candidate" >> "$log" 2>&1 || { note "the zst archive of $short is corrupt"; mark 6; continue; }
-    fi
-    local tree_candidate=$work/tree-$short-$key
-    mkdir -p "$tree_candidate" || return 2
-    tar -x -f "$candidate" -C "$tree_candidate" >> "$log" 2>&1 || { note "$key of $short did not unpack"; mark 6; continue; }
-    archive=$candidate
-    tree=$tree_candidate
-    say "downloaded $((got_size / 1000000)) MB ($key, set for $short) in $(elapsed)s"
-    break
-  done
-  [[ -n $tree ]] || return 1
-
-  local path size sha
-  while IFS=$'\t' read -r path size sha; do
-    [[ -f $tree/$path ]] || { note "missing from the archive: $path"; mark 4; return 1; }
-    [[ $(stat -c %s "$tree/$path") == "$size" ]] || { note "wrong size: $path"; mark 4; return 1; }
-    [[ $(sha256sum "$tree/$path" | cut -d' ' -f1) == "$sha" ]] || { note "wrong digest: $path"; mark 4; return 1; }
-    [[ -x $tree/$path ]] || chmod 755 "$tree/$path"
-  done < "$plan/files.tsv"
-
-  if ! python3 -I "$planner" pins "$tree/rust/bin"; then
-    note "embedded Jetson host pin mismatch"
-    mark 4
-    return 1
+    fetch_binaries "$commit" "$short" "$plan" "$manifest"
+    case $? in 0) return 0 ;; 2) return 2 ;; *) return 1 ;; esac
   fi
-
-  # The device is the only place where every library exists, so this is the one
-  # real dependency check: a binary that cannot resolve a library here would not
-  # start, and compiling locally is the better answer.
-  while IFS=$'\t' read -r path _; do
-    if ldd "$tree/$path" 2>&1 | grep -Fq 'not found'; then
-      note "unresolved library in ${path##*/}"
-      mark 7
-      return 1
-    fi
-  done < "$plan/files.tsv"
-
-  # Nothing is written into rust/bin until every file has been verified.
-  local name
-  while IFS=$'\t' read -r path _; do
-    name=${path##*/}
-    mv -f "$tree/$path" "$bin/.$name.tmp" && mv -f "$bin/.$name.tmp" "$bin/$name" ||
-      refuse 6 "could not install $name"
-  done < "$plan/files.tsv"
-
-  say "installed ${OS} runtime for $short in $(elapsed)s"
-  return 0
+  if [[ $layout == bundle ]]; then
+    install_bundle "$commit" "$short" "$plan" "$manifest"
+    return $?
+  fi
+  fetch_binaries "$commit" "$short" "$plan" "$manifest"
+  case $? in
+    0) ;;
+    2) return 2 ;;
+    *) return 1 ;;
+  esac
+  install_binaries "$commit" "$short" "$plan"
+  return $?
 }
 
 for commit in "${candidates[@]}"; do
@@ -398,6 +662,8 @@ for commit in "${candidates[@]}"; do
 done
 if [[ -n $from ]]; then
   say "no usable set for ${from:0:12}"
+elif (( prefetch )); then
+  say "no prefetched set for ${head:0:12}"
 else
   say "no usable set for ${head:0:12}"
 fi

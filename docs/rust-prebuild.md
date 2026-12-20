@@ -3,25 +3,58 @@
 An update that pulls a new commit normally ends in a Rust compile on the comma
 (5–15 minutes for the first one, 1–2 minutes when only a crate changed). This
 publishes the same binaries from GitHub Actions instead, so the comma downloads
-one archive and is done in about half a minute.
+only the binaries whose hash differs from its `rust/bin` and is done in seconds.
 
 - `.github/workflows/rust-prebuild-arm64.yml` — builds on `ubuntu-24.04-arm`
   when `rust/crates/**`, `rust/Cargo.*`, `rust/ci/**` or `device-inputs/**`
   change on `rust`, and on demand (`gh workflow run rust-prebuild-arm64.yml
-  --ref rust`). It publishes the release `rust-prebuilt-<commit>`, keeps the
-  newest six, and writes the size summary into the run page.
+  --ref rust`). It restores the build cache `rust/target` with key
+  `rust-20.8-target-<sha>` (`restore-keys: rust-20.8-target-`) and saves it
+  after the build (also after a failed compile). It publishes the release
+  `rust-prebuilt-<commit>` (draft until every asset is uploaded) holding one
+  `<binary>.zst` per binary, the JSON manifest `rust-prebuilt-<commit>.json`
+  and the plain SHA-256 manifest `manifest`. After publishing it deletes old
+  releases whose tag starts with `rust-prebuilt-`, keeping the newest 20.
+  Other releases (`k9-jetlink-host-*`, `k9-springbok-*`, models) are never
+  touched.
+- `rust/tools/prebuilt_mtime.py` — runs on the runner before compiling. The
+  previous successful build stores `git ls-files -s -z` in
+  `rust/target/.prebuilt-source-index`. Every file whose Git entry (mode, blob,
+  path) is unchanged gets an old fixed mtime, and so does every directory with
+  no changed entry below it, so cargo compiles only the changed crates. A
+  changed signed Jetson pin (`rust/crates/jetlink/data/host_release.json`,
+  `springbok_host_release.json`) has a new blob, keeps the checkout time and
+  is recompiled into `jetlinkd-rs`. The index is removed before the build and
+  written only after a successful build; a cache saved from a failed build has
+  none and rebuilds as before.
 - `rust/tools/prebuild_arm64.sh` — the build itself. It unpacks the commit's own
   `device-inputs/sdk` and `assets`, sources the same
   `rust/tools/device_toolchain.sh` the device uses, runs the same eleven build
-  groups from `rust/ci/runtime/build-args.json`, and writes
-  `rust-prebuilt-<commit>.tar.zst`, `.tar.gz` and `.json` (a manifest).
+  groups from `rust/ci/runtime/build-args.json`, sweeps unused outputs with
+  `device_sweep_target.py`, and writes `rust-prebuilt-<commit>.json`, `manifest`
+  and `rust/bin/<binary>.zst` for all 88 binaries.
 - `rust/tools/device_prebuild.sh` — the device side, called by
-  `rust/tools/device_build.sh` right before the local compile. `--from COMMIT`
-  installs the set published for another commit (the previous-prebuild
-  choice) and `--list` prints the recent sets for the device's AGNOS.
-- `rust/tools/tests/test_device_prebuild.sh` — the device side against a fake
-  checkout, manifest and bundle, with no network except a local release host
-  (32 checks).
+  `rust/tools/device_build.sh` right before the local compile. It downloads
+  only the binaries whose SHA-256 differs from the current `rust/bin`,
+  decompresses and verifies each, then replaces them. `--prefetch` downloads
+  into `STORE/prebuilt/<commit>` only (`rust/bin` is not touched). Releases
+  from before per-binary packaging hold one whole-set archive
+  (`tar.zst`/`tar.gz`) in their manifest; those still install through the
+  original whole-bundle path, so `--from COMMIT` selecting such a release
+  works. `--list` prints the recent sets for the device's AGNOS.
+- `rust/tools/device_prebuild_hook.sh` — installed as `.git/hooks/post-merge`
+  and `.git/hooks/post-checkout` by `device_build.sh`. After `git pull` or a
+  branch checkout it starts `device_prebuild.sh --prefetch` in the background:
+  the cache is filled, `rust/bin` is untouched, and the boot choice window and
+  local-build consent rule stay exactly as they are. Choosing Install prebuild
+  then installs from the cached manifest and binaries at once (no network).
+- `rust/tools/tests/test_device_prebuild.sh` — device side tests (59 checks):
+  whole-bundle fallback, per-binary partial download (only changed binaries),
+  prefetch cache without touching `rust/bin`, offline install from the cache,
+  wrong digest, stale embedded Jetson pin, hooks, `--from`, `--list`, network
+  wait.
+- `rust/tools/tests/test_prebuilt_mtime.py` — server cache mtime tests,
+  including changed `host_release.json` / `springbok_host_release.json`.
 
 ## Choosing on the comma before the build
 
@@ -65,16 +98,18 @@ non-zero code and the normal cargo build runs exactly as before.
 | manifest exists for this commit (`404` means "not built yet") | a set belongs to one commit |
 | `commit`, `arch` (`aarch64`) and `os` (`/VERSION`) match | never mix a 20.8 set into 19.8 |
 | the 88 names equal this commit's `build-args.json` | no extra ffmpeg/openssl or missing binary |
-| archive size and sha256, then every file's size and sha256 | a half-finished or swapped upload never lands |
+| each `<binary>.zst` decompressed size and sha256 match the manifest | a half-finished or swapped upload never lands |
+| whole-bundle release (old layout): archive size and sha256, then every file's size and sha256 | older releases keep working |
 | `glibc`/`libstdc++` of the set ≤ the rootfs | a newer library requirement would fail at start |
 | `ldd` finds no missing library on the device | the only place where every library exists |
+| `jetlinkd-rs` embeds the checkout's both signed Jetson host pins | a stale pin is refused (exit 4) |
 | the `rust/` tree has no local changes, HEAD still matches | a dirty checkout is not this commit |
-| if this commit has no set, the last five ancestors whose difference to it is only `docs/`, `*.md` or `rust/tools/` | a docs-only commit cannot change a binary |
-| free space for the archive plus the unpacked set | never fill `/data` |
+| if this commit has no set, the last 30 ancestors whose difference to it is only `docs/` | a docs-only commit cannot change a binary |
+| free space for the unpacked binaries | never fill `/data` |
 
-A download that stays below 1 MB/s for 20 s is abandoned: on such a link
-compiling locally is faster. Offline, a missing release or a hash mismatch cost
-a few seconds.
+Offline, a missing release or a hash mismatch cost a few seconds. When the
+publish hook already prefetched this commit, the cached manifest is used and
+the boot install does not need the network at all.
 
 Right after boot wifi and DNS attach a moment behind the build script, and
 `curl` fails at once with `Could not resolve host` (http code `000`). That is
@@ -85,6 +120,10 @@ after 20 s without an answer the script exits 5 and the local cargo build runs
 as before.
 
 ## Measured (2026-12-18, `rust` 00b9bac5, release `rust-prebuilt-00b9bac5d4da`)
+
+The whole-set archive measurements before per-binary packaging; the build and
+total binary sizes are unchanged (compressed size is similar, split into 88
+assets).
 
 | item | value |
 |---|---|
@@ -103,12 +142,12 @@ The largest binaries are `openpilot-carrot-server` (32.7 MB), `openpilot-ui`
 
 ## Limits and next steps
 
-- 216 MB is the whole runtime, every commit. On a fast link that is 10–20 s; on
-  a slow one the speed guard hands the work back to `cargo`. Shipping only the
-  binaries a commit changed (a delta against the last set) is the obvious way
-  to make it 5–20 MB.
+- Per-binary assets download only binaries whose hash changed: a docs/small
+  change now transfers just the affected binaries (often 1–3 files) instead of
+  216 MB. One commit still publishes all 88 `.zst` files for fresh devices
+  and `--from`.
 - The binaries are built for the AGNOS that `/VERSION` names. A rootfs older
   than glibc 2.39 refuses them by design and compiles locally.
 - `rust/bin/lib` comes from `device-inputs/assets` and is already on every
-  device, so it is not part of the archive; the manifest records its 54 files
+  device, so it is not part of the release; the manifest records its 54 files
   and digests for reference.
