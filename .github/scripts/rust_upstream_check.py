@@ -29,11 +29,16 @@ import sys
 
 from watch_common import (
     GhError,
+    areas_for_files,
+    branch_target_label,
+    build_commit_insight,
     env_bool,
+    format_commit_bullet,
     gh_api,
     now_kst,
     one_line,
-    post_discord,
+    post_discord_embeds,
+    split_embed,
     state_get,
     state_put,
     truncate,
@@ -315,99 +320,197 @@ CATEGORY_EMOJI = {
 }
 
 
-def build_embed(rust_head, report_targets, now):
-    totals = {
-        "commits": 0,
-        "clean": 0,
-        "conflict": 0,
-        "preserved": 0,
-        "merge": 0,
-        "excluded": 0,
-        "unknown": 0,
-        "applied": 0,
+CATEGORY_LABEL = {
+    "clean": "체리픽 가능",
+    "conflict": "충돌",
+    "preserved": "보존 경로 확인",
+    "merge": "병합(수동 확인)",
+    "excluded": "보류 제외",
+    "unknown": "판정 불가",
+}
+
+
+def _verdict_text(entry):
+    category = entry.get("category")
+    if category == "clean":
+        return "판정: 체리픽 가능(충돌 없음)"
+    if category == "conflict":
+        cf = entry.get("conflict_files") or []
+        names = ", ".join(f"`{one_line(f, 44)}`" for f in cf[:3]) or "경로 확인 필요"
+        return f"판정: 체리픽 충돌 — {names}"
+    if category == "preserved":
+        labels = " · ".join(entry.get("preserve_hits") or [])
+        text = f"판정: 보존 경로 확인 필요({labels})"
+        if entry.get("sim_status") == "conflict" and entry.get("conflict_files"):
+            cf = ", ".join(f"`{one_line(f, 40)}`" for f in entry["conflict_files"][:2])
+            text += f" · 충돌: {cf}"
+        elif entry.get("sim_status") == "clean":
+            text += " · 충돌 없음"
+        return text
+    if category == "merge":
+        return "판정: 병합 커밋 — 수동 확인"
+    if category == "excluded":
+        return f"판정: 기존 보류 커밋 — {entry.get('reason', '')}"
+    return f"판정: 체리픽 판정 불가({entry.get('sim_reason', '')})"
+
+
+def _entry_insight(repo, entry):
+    message = entry.get("message") or entry.get("subject") or ""
+    entry_like = {
+        "sha": entry.get("sha") or "",
+        "commit": {
+            "message": message,
+            "author": {"name": entry.get("author") or ""},
+            "committer": {"date": entry.get("date") or ""},
+        },
     }
-    sections = []
+    detail = {
+        "files": entry.get("files_detail") or [],
+        "commit": {"message": message},
+    }
+    return build_commit_insight(repo, entry_like, detail)
+
+
+def build_embeds(rust_head, report_targets, now):
+    """Build one detailed embed per changed upstream branch (old action.md format)."""
+    embeds = []
     for target in report_targets:
+        repo = target["repo"]
+        branch = target["branch"]
         entries = target["entries"]
-        applied = target["applied"]
-        totals["commits"] += len(entries) + len(applied)
-        totals["applied"] += len(applied)
+        applied = target.get("applied") or []
+        old = target.get("old") or ""
+        new = target.get("new") or ""
+        old7 = old[:7]
+        new7 = new[:7]
+        totals = {
+            "clean": 0,
+            "conflict": 0,
+            "preserved": 0,
+            "merge": 0,
+            "excluded": 0,
+            "unknown": 0,
+        }
+        additions = 0
+        deletions = 0
+        file_stats = {}
         for entry in entries:
             totals[entry["category"]] = totals.get(entry["category"], 0) + 1
-        old7 = (target.get("old") or "")[:7]
-        new7 = target["new"][:7]
-        lines = [
-            f"**🔹 `{target['repo']}` · `{target['branch']}`** "
-            f"`{old7}` → `{new7}` ({len(entries) + len(applied)}개)"
-        ]
-        if not entries and applied:
-            lines.append("- ♻️ 새 커밋 모두 이미 반영됨")
-        for entry in reversed(entries):
-            sha7 = entry["sha"][:7]
-            subject = one_line(entry["subject"], 96)
-            emoji = CATEGORY_EMOJI.get(entry["category"], "•")
-            nfiles = len(entry.get("files") or [])
             stats = entry.get("stats") or {}
-            additions = int(stats.get("additions", 0) or 0)
-            deletions = int(stats.get("deletions", 0) or 0)
-            detail = ""
-            category = entry["category"]
-            if category == "clean":
-                first_file = entry.get("files", [""])[0] if entry.get("files") else ""
-                detail = f"파일 {nfiles}개 (+{additions}/-{deletions})"
-                if first_file:
-                    detail += f" · `{one_line(first_file, 48)}`"
-            elif category == "conflict":
-                cf = entry.get("conflict_files") or []
-                cf_text = ", ".join(f"`{one_line(f, 48)}`" for f in cf[:3]) or "경로 확인 필요"
-                detail = f"충돌: {cf_text} · 파일 {nfiles}개"
-            elif category == "preserved":
-                labels = " · ".join(entry.get("preserve_hits") or [])
-                detail = f"보존 경로: {labels}"
-                if entry.get("sim_status") == "conflict" and entry.get("conflict_files"):
-                    cf_text = ", ".join(
-                        f"`{one_line(f, 48)}`" for f in entry["conflict_files"][:2]
-                    )
-                    detail += f" · 충돌: {cf_text}"
-                elif entry.get("sim_status") == "clean":
-                    detail += " · 충돌 없음"
-            elif category == "merge":
-                detail = f"병합 커밋 — 수동 확인 · 파일 {nfiles}개"
-            elif category == "excluded":
-                detail = f"기존 보류 커밋({entry.get('reason', '')}) — 제외"
-            else:
-                detail = f"체리픽 판정 불가({entry.get('sim_reason', '')}) · 파일 {nfiles}개"
-            lines.append(f"- {emoji} `{sha7}` {subject} — {detail}")
-        if applied:
-            shown = ", ".join(f"`{sha[:7]}`" for sha in applied[:8])
-            more = f" 외 {len(applied) - 8}건" if len(applied) > 8 else ""
-            lines.append(f"- ♻️ 이미 반영: {shown}{more}")
-        sections.append("\n".join(lines))
+            additions += int(stats.get("additions", 0) or 0)
+            deletions += int(stats.get("deletions", 0) or 0)
+            for f in entry.get("files_detail") or []:
+                name = f.get("filename") or ""
+                if not name:
+                    continue
+                cur = file_stats.setdefault(
+                    name,
+                    {
+                        "filename": name,
+                        "additions": 0,
+                        "deletions": 0,
+                        "status": f.get("status"),
+                    },
+                )
+                cur["additions"] += int(f.get("additions", 0) or 0)
+                cur["deletions"] += int(f.get("deletions", 0) or 0)
+        if not file_stats:
+            for entry in entries:
+                for name in entry.get("files") or []:
+                    if name and name not in file_stats:
+                        file_stats[name] = {"filename": name, "additions": 0, "deletions": 0}
+        file_items = list(file_stats.values())
+        areas = areas_for_files(file_items)
+        target_label = branch_target_label(repo, branch)
+        total_new = len(entries) + len(applied)
+        title = f"🔄 {branch} · {target_label} → 우리 `rust` 판정"
+        url = (
+            f"https://github.com/{repo}/compare/{old}...{new}"
+            if old
+            else f"https://github.com/{repo}/tree/{branch}"
+        )
+        lines = []
+        target_line = (
+            f"**📌 브랜치 · 대상**: `{branch}` · 상류 러스트 → 우리 `{RUST_REPO}` `{RUST_BRANCH}` "
+            f"(`{rust_head[:7]}`)"
+        )
+        if areas:
+            target_line += f" · 변경 영역: {'·'.join(areas)}"
+        lines.append(target_line)
+        lines.append(
+            f"`{old7}` → `{new7}`   `+{additions}` / `-{deletions}` · 파일 {len(file_items)}개 변경"
+        )
+        summary = (
+            f"**📊 새 커밋 {total_new}개** · ✅ 체리픽 가능 {totals['clean']} · ⚠️ 충돌 {totals['conflict']} · "
+            f"🛑 보존 확인 {totals['preserved']} · 🔀 병합 {totals['merge']} · ⏸️ 보류 제외 {totals['excluded']}"
+        )
+        if totals["unknown"]:
+            summary += f" · ❔ 판정 불가 {totals['unknown']}"
+        summary += f" · ♻️ 이미 반영 {len(applied)}"
+        lines.append(summary)
 
-    summary = (
-        f"**📌 대상**: `{RUST_REPO}` `{RUST_BRANCH}` (`{rust_head[:8]}`)\n"
-        f"**📊 새 상류 커밋 {totals['commits']}개** · "
-        f"✅ 체리픽 가능 {totals['clean']} · ⚠️ 충돌 {totals['conflict']} · "
-        f"🛑 보존 확인 {totals['preserved']} · 🔀 병합 {totals['merge']} · "
-        f"⏸️ 보류 제외 {totals['excluded']} · ♻️ 이미 반영 {totals['applied']}"
-    )
-    footer = (
-        "\n\n**ℹ️** 이 확인은 보고만 하며 `rust`에 푸시하지 않습니다. "
-        "이식·병합은 내용을 확인한 뒤 별도로 진행하세요."
-    )
-    description = truncate(summary + "\n\n" + "\n\n".join(sections) + footer, 4096)
-    title = truncate(f"⚙️ 러스트 상류 확인 · {now.strftime('%m/%d %H:%M KST')}", 250)
-    return {
-        "color": 3447003,
-        "author": {
-            "name": f"{RUST_REPO} · {RUST_BRANCH}",
-            "url": f"https://github.com/{RUST_REPO}/tree/{RUST_BRANCH}",
-            "icon_url": "https://github.com/2020K9.png",
-        },
-        "title": title,
-        "url": f"https://github.com/{RUST_REPO}/tree/{RUST_BRANCH}",
-        "description": description,
-    }
+        newest_entries = list(reversed(entries))
+        lines.append(f"**📝 커밋 {total_new}개**")
+        shown = 0
+        for entry in newest_entries[:10]:
+            emoji = CATEGORY_EMOJI.get(entry["category"], "•")
+            message_lines = (entry.get("message") or "").splitlines()
+            fallback_subject = message_lines[0] if message_lines else ""
+            subject = one_line(entry.get("subject") or fallback_subject, 110)
+            lines.append(f"> {emoji} `{entry['sha'][:7]}` {subject}")
+            shown += 1
+        if total_new > shown:
+            lines.append(f"> … 외 {total_new - shown}건")
+
+        lines.append("**🇰🇷 요약**")
+        highlight = newest_entries if len(newest_entries) <= 5 else newest_entries[:5]
+        for entry in highlight:
+            insight = _entry_insight(repo, entry)
+            emoji = CATEGORY_EMOJI.get(entry["category"], "•")
+            lines.append(
+                format_commit_bullet(insight, prefix=emoji + " ", suffix_facts=[_verdict_text(entry)])
+            )
+        if len(newest_entries) > len(highlight):
+            rest = newest_entries[len(highlight):]
+            counts = {}
+            for entry in rest:
+                counts[entry["category"]] = counts.get(entry["category"], 0) + 1
+            parts = " · ".join(
+                f"{CATEGORY_EMOJI.get(k, '•')} {CATEGORY_LABEL.get(k, k)} {v}건"
+                for k, v in counts.items()
+            )
+            lines.append(f"- 그 외 {len(rest)}건 — {parts}")
+        if applied:
+            applied_items = [
+                item if isinstance(item, dict) else {"sha": item, "subject": ""}
+                for item in applied
+            ]
+            applied_shown = ", ".join(
+                f"`{(item.get('sha') or '')[:7]}` {one_line(item.get('subject') or '', 36)}".strip()
+                for item in applied_items[-8:]
+            )
+            more = f" 외 {len(applied_items) - 8}건" if len(applied_items) > 8 else ""
+            lines.append(f"- ♻️ 이미 반영 {len(applied_items)}건: {applied_shown}{more}")
+        if not entries and applied:
+            lines.append("- 새 커밋 모두 이미 우리 `rust`에 반영됨")
+        lines.append(
+            "**ℹ️** 이 확인은 보고만 하며 `rust`에 푸시하지 않습니다. 이식·병합은 내용을 확인한 뒤 별도로 진행하세요."
+        )
+        owner = repo.split("/", 1)[0]
+        embeds.append(
+            {
+                "color": 3447003,
+                "author": {
+                    "name": repo,
+                    "url": f"https://github.com/{repo}",
+                    "icon_url": f"https://github.com/{owner}.png",
+                },
+                "title": truncate(title, 250),
+                "url": url,
+                "description": "\n".join(lines),
+            }
+        )
+    return embeds
 
 
 # --------------------------------------------------------------------------- #
@@ -425,6 +528,12 @@ def analyze_branch(cwd, rust_head, repo, branch, old, new, commits, picked, rust
         subject = message.splitlines()[0] if message else ""
         parents = [p.get("sha") for p in (entry.get("parents") or []) if isinstance(p, dict)]
         reason = excluded_reason(sha)
+        author_name = (((entry.get("commit") or {}).get("author") or {}).get("name")) or ""
+        date_iso = (
+            ((entry.get("commit") or {}).get("committer") or {}).get("date")
+            or ((entry.get("commit") or {}).get("author") or {}).get("date")
+            or ""
+        )
         if reason:
             candidates.append(
                 {
@@ -436,12 +545,16 @@ def analyze_branch(cwd, rust_head, repo, branch, old, new, commits, picked, rust
                     "reason": reason,
                     "files": [],
                     "stats": {},
+                    "message": message,
+                    "author": author_name,
+                    "date": date_iso,
+                    "files_detail": [],
                 }
             )
             continue
         how = applied_kind(sha, subject, picked, rust_subjects)
         if how:
-            applied.append(sha)
+            applied.append({"sha": sha, "subject": subject})
             continue
         detail = None
         try:
@@ -451,13 +564,26 @@ def analyze_branch(cwd, rust_head, repo, branch, old, new, commits, picked, rust
         files = []
         stats = {}
         api_parents = parents
+        files_detail = []
+        detail_message = ""
         if isinstance(detail, dict):
-            files = [f.get("filename", "") for f in (detail.get("files") or []) if f.get("filename")]
+            files_detail = detail.get("files") or []
+            files = [f.get("filename", "") for f in files_detail if f.get("filename")]
             stats = detail.get("stats") or {}
             api_parents = [p.get("sha") for p in (detail.get("parents") or []) if isinstance(p, dict)] or api_parents
             detail_message = ((detail.get("commit") or {}).get("message")) or ""
             if detail_message and not subject:
                 subject = detail_message.splitlines()[0]
+            detail_author = (((detail.get("commit") or {}).get("author") or {}).get("name")) or ""
+            detail_date = (
+                ((detail.get("commit") or {}).get("committer") or {}).get("date")
+                or ((detail.get("commit") or {}).get("author") or {}).get("date")
+                or ""
+            )
+            if detail_author:
+                author_name = detail_author
+            if detail_date:
+                date_iso = detail_date
         candidates.append(
             {
                 "sha": sha,
@@ -467,6 +593,10 @@ def analyze_branch(cwd, rust_head, repo, branch, old, new, commits, picked, rust
                 "files": files,
                 "stats": stats,
                 "preserve_hits": preserve_hits(files),
+                "message": detail_message or message,
+                "author": author_name,
+                "date": date_iso,
+                "files_detail": files_detail,
             }
         )
 
@@ -653,11 +783,12 @@ def main(argv):
             state_put(STATE_FILE, doc, "chore(watch): update rust upstream state")
         return 0
 
-    embed = build_embed(rust_head, report_targets, now)
+    embeds = build_embeds(rust_head, report_targets, now)
 
     if dry_run:
         print("DRY_RUN report:")
-        print(json.dumps(embed, ensure_ascii=False, indent=1))
+        for embed in embeds:
+            print(json.dumps(split_embed(embed), ensure_ascii=False, indent=1))
     else:
         webhook = (os.environ.get("DISCORD_WEBHOOK_RUST") or "").strip()
         if not webhook:
@@ -665,9 +796,13 @@ def main(argv):
         if not webhook:
             print("discord webhook secret is missing (DISCORD_WEBHOOK_RUST/MINE)", file=sys.stderr)
             return 1
-        status = post_discord(webhook, embed)
-        print(f"discord rust: HTTP {status}")
-        if status not in (200, 204):
+        statuses = post_discord_embeds(webhook, embeds)
+        ok = True
+        for status in statuses:
+            print(f"discord rust: HTTP {status}")
+            if status not in (200, 204):
+                ok = False
+        if not ok:
             return 1
 
     if not dry_run and current_map != prev_map:

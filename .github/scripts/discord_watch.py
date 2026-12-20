@@ -1,19 +1,27 @@
 #!/usr/bin/env python3
 """Watch carrotpilot / carrot / rust / kovapilot repositories for new commits and
-branches, summarise the changes and post Korean Discord embeds.
+branches, summarise the changes in detailed Korean Discord embeds, and report
+Rust 20.8 prebuild runs (start / complete / fail).
 
 Replaces the old 5-minute Pickle scheduled action
 (`📢-carrotpilot-업데이트-디스코드-알림`). Runs from GitHub Actions
 (.github/workflows/discord-watch.yml) with the workflow token; state lives on
 the `ci-state` branch (`discord_watch.json`) so watched branches are untouched.
+The `ci-state` branch itself is never watched (it only holds state files).
 
 Routing / colours follow the old action.md:
-  2020K9/carrotpilot (all branches)                      -> DISCORD_WEBHOOK_MINE   blue   617946
-  ajouatom/openpilot · bin9208/carrot-rust-dev           -> DISCORD_WEBHOOK_RUST   blue   3447003
-  bin9208/openpilot-rust (all branches)                  -> DISCORD_WEBHOOK_RUST   blue   3447003
-  ajouatom/openpilot (other branches)                    -> DISCORD_WEBHOOK_CARROT orange 15105570
+  2020K9/carrotpilot (except ci-state)                    -> DISCORD_WEBHOOK_MINE   blue   617946
+  ajouatom/openpilot · bin9208/carrot-rust-dev            -> DISCORD_WEBHOOK_RUST   blue   3447003
+  bin9208/openpilot-rust (all branches)                   -> DISCORD_WEBHOOK_RUST   blue   3447003
+  ajouatom/openpilot (other branches)                     -> DISCORD_WEBHOOK_CARROT orange 15105570
   janpoo6427/kovapilot, 2020K9/kovapilot,
-  2020K9/kovapilot-opendbc                             -> DISCORD_WEBHOOK_KOVA purple 10181046 (fallback MINE)
+  2020K9/kovapilot-opendbc                               -> DISCORD_WEBHOOK_KOVA purple 10181046 (fallback MINE)
+
+The Rust prebuild (`Rust prebuild ARM64`, rust-prebuild-arm64.yml) progress is
+sent to DISCORD_WEBHOOK_MINE:
+  queued / in_progress  -> ⏳ rust · 20.8 프리빌드 만드는 중
+  completed + success   -> ✅ rust · 20.8 프리빌드 완료
+  completed + failure / cancelled -> ❌ rust · 20.8 프리빌드 실패
 
 Env:
   GH_TOKEN                   workflow token (gh api)
@@ -29,18 +37,21 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import datetime, timezone
 
 from watch_common import (
     GhError,
     KST,
+    SKIP_BRANCHES,
+    build_change_embed,
+    commit_detail,
     env_bool,
     gh_api,
     now_kst,
-    one_line,
-    post_discord,
+    post_discord_embeds,
+    split_embed,
     state_get,
     state_put,
-    truncate,
 )
 
 REPOS = [
@@ -56,12 +67,26 @@ OPTIONAL_REPOS = [
 
 STATE_FILE = "discord_watch.json"
 
+PREBUILD_REPO = "2020K9/carrotpilot"
+PREBUILD_WORKFLOW = "rust-prebuild-arm64.yml"
+PREBUILD_WORKFLOW_NAME = "Rust prebuild ARM64"
+PREBUILD_RUNS_TO_CHECK = 8
+
+COLOR_MINE = 617946
+COLOR_CARROT = 15105570
+COLOR_RUST = 3447003
+COLOR_KOVA = 10181046
+
 
 # --------------------------------------------------------------------------- #
 # GitHub helpers
 # --------------------------------------------------------------------------- #
 def list_branches(repo, optional=False):
-    """Return {branch: sha} for a repo, or None when an optional repo is absent."""
+    """Return {branch: sha} for a repo, or None when an optional repo is absent.
+
+    The `ci-state` branch is skipped: it only holds the watch state files and
+    would otherwise report its own state commits forever.
+    """
     result = {}
     for page in range(1, 21):
         items = gh_api(
@@ -72,40 +97,17 @@ def list_branches(repo, optional=False):
         if not isinstance(items, list):
             raise RuntimeError(f"unexpected branches response for {repo}: {str(items)[:200]}")
         for branch in items:
-            result[branch["name"]] = branch["commit"]["sha"]
+            name = branch["name"]
+            if name in SKIP_BRANCHES:
+                continue
+            result[name] = branch["commit"]["sha"]
         if len(items) < 100:
             break
     return result
 
 
-def compare_range(repo, old, new):
-    try:
-        return gh_api(f"repos/{repo}/compare/{old}...{new}")
-    except GhError as exc:
-        if exc.status in (404, 422):
-            return None
-        raise
-
-
-def commit_detail(repo, sha):
-    try:
-        return gh_api(f"repos/{repo}/commits/{sha}")
-    except GhError as exc:
-        if exc.status in (404, 422):
-            return None
-        raise
-
-
-def recent_commits(repo, sha, limit=10):
-    try:
-        data = gh_api(f"repos/{repo}/commits?sha={sha}&per_page={limit}")
-    except GhError:
-        return []
-    return data if isinstance(data, list) else []
-
-
 # --------------------------------------------------------------------------- #
-# Routing / formatting
+# Routing / colours
 # --------------------------------------------------------------------------- #
 def route_target(repo, branch):
     if repo == "2020K9/carrotpilot":
@@ -119,252 +121,18 @@ def route_target(repo, branch):
     return "carrot"
 
 
-def color_for(repo):
-    if repo.startswith("2020K9/"):
-        return 617946
-    if repo == "ajouatom/openpilot":
-        return 15105570
-    if repo == "bin9208/openpilot-rust":
-        return 3447003
-    if repo in ("janpoo6427/kovapilot", "2020K9/kovapilot"):
-        return 10181046
-    return 617946
-
-
-_BRANCH_AREA_DEFAULT = {
-    "rust": "K9·젯슨 러스트",
-    "rust-t6w5-split": "T6w5 모델",
-    "carrot-wip": "K9 튜닝·콤마",
-    "bin9208/carrot-rust-dev": "상류 러스트",
-    "codex/md-upstream-sync": "상류 러스트 md",
-    "claude/md-noo-signal": "NOO 신호",
-    "claude/tunaisgod-ports-dev": "러스트 포팅",
-    "release": "코바 릴리스",
-    "master": "코바 마스터",
-    "master-jh": "코바 JH",
-}
-
-
-def _area_of(path):
-    if path.startswith(
-        (
-            "tools/jetlink/",
-            "rust/crates/jetlink/",
-            "third_party/jetlink/",
-            "openpilot/selfdrive/modeld/jetlink/",
-        )
-    ):
-        return "젯슨 JetLink"
-    if path.startswith(
-        (
-            "rust/crates/controlsd/",
-            "rust/crates/control-policy/",
-            "rust/crates/torqued/",
-            "rust/crates/kova-control/",
-        )
-    ):
-        return "조향 제어"
-    if path.startswith(
-        (
-            "rust/crates/plannerd/",
-            "rust/crates/drivingd/",
-            "rust/crates/driving-modeld/",
-            "rust/crates/longitudinal_planner/",
-        )
-    ):
-        return "주행 플래너"
-    if path.startswith(("opendbc/", "opendbc_repo/")):
-        return "차량 정의(opendbc)"
-    if path.startswith(("rust/crates/card/", "rust/crates/can/", "rust/crates/radar")):
-        return "차량·CAN"
-    if path.startswith(("rust/crates/carrot-server/", "openpilot/selfdrive/carrot/web/")):
-        return "당근웹"
-    if path.startswith("rust/"):
-        return "콤마 러스트"
-    if path.startswith("openpilot/selfdrive/carrot/"):
-        return "당근"
-    if path.startswith("openpilot/"):
-        return "콤마"
-    if path.startswith("docs/"):
-        return "문서"
-    if path.startswith(".github/"):
-        return "CI"
-    return "기타"
-
-
-def area_label(branch, files):
-    """Guess the affected model/config areas from the changed file paths."""
-    counts = {}
-    for item in files:
-        path = item if isinstance(item, str) else item.get("filename", "")
-        if not path:
-            continue
-        name = _area_of(path)
-        counts[name] = counts.get(name, 0) + 1
-    if not counts:
-        return _BRANCH_AREA_DEFAULT.get(branch, branch or "해당 없음")
-    # "기타" last, otherwise by number of changed files.
-    ordered = sorted(counts, key=lambda n: (n == "기타", -counts[n]))
-    label = "·".join(ordered[:3])
-    if len(ordered) > 3:
-        label += f" 외 {len(ordered) - 3}개"
-    return label
-
-
-def _commit_date(entry):
-    commit = entry.get("commit", {}) or {}
-    return (
-        (commit.get("committer") or {}).get("date")
-        or (commit.get("author") or {}).get("date")
-        or ""
-    )
-
-
-def _subject(entry):
-    commit = entry.get("commit", {}) or {}
-    message = commit.get("message") or ""
-    return message.splitlines()[0] if message else ""
-
-
-def build_change_embed(change):
-    """Build one Discord embed dict for one branch change."""
-    repo = change["repo"]
-    branch = change["branch"]
-    kind = change["kind"]
-    old = change.get("old")
-    new = change["new"]
-
-    commits = []
-    stats = {}
-    files = []
-    note = ""
-
-    if kind == "updated":
-        comparison = compare_range(repo, old, new)
-        if comparison:
-            commits = comparison.get("commits") or []
-            stats = comparison.get("stats") or {}
-            files = comparison.get("files") or []
-            if comparison.get("status") == "diverged":
-                note = "⚠️ 브랜치 이력이 갈라짐(강제 푸시·재작성 포함) — `old..new` 비교 기준"
-        else:
-            note = "⚠️ 이전 커밋을 찾지 못해 최신 커밋 기준으로 표시"
-    if kind == "new_branch":
-        commits = recent_commits(repo, new, 10)
-        detail = commit_detail(repo, new)
-        if detail:
-            stats = detail.get("stats") or {}
-            files = detail.get("files") or []
-        if not note:
-            note = "새 브랜치 — 최신 커밋 기준 변경량·파일 수"
-
-    if kind == "updated" and not commits and not stats:
-        detail = commit_detail(repo, new)
-        if detail:
-            stats = detail.get("stats") or {}
-            files = detail.get("files") or []
-            if not note:
-                note = "최신 커밋 기준"
-        commits = recent_commits(repo, new, 10)
-
-    ordered = sorted(commits, key=_commit_date)
-    total_commits = len(ordered)
-
-    description = []
-    areas = area_label(branch, files)
-    additions = int(stats.get("additions", 0) or 0)
-    deletions = int(stats.get("deletions", 0) or 0)
-    if kind == "updated" and additions == 0 and deletions == 0 and files:
-        # The compare API can omit `stats`; sum per-file counters instead.
-        for item in files:
-            additions += int(item.get("additions", 0) or 0)
-            deletions += int(item.get("deletions", 0) or 0)
-    changed_files = len(files)
-
-    if kind == "new_branch":
-        title = f"🆕 {branch} · 새 브랜치 · {areas}"
-        stat_line = (
-            f"`{new[:7]}` (새 브랜치)   `+{additions}` / `-{deletions}`"
-            f" · 파일 {changed_files}개 변경"
-        )
-        url = f"https://github.com/{repo}/tree/{branch}"
-    else:
-        title = f"🔄 {branch} · {areas}"
-        stat_line = (
-            f"`{(old or '')[:7]}` → `{new[:7]}`   `+{additions}` / `-{deletions}`"
-            f" · 파일 {changed_files}개 변경"
-        )
-        url = f"https://github.com/{repo}/compare/{old}...{new}"
-
-    description.append(f"**📌 브랜치 · 대상**: `{branch}` · {areas}")
-    description.append(stat_line)
-    if note:
-        description.append(note)
-
-    # Commit list: newest first, at most 10 lines.
-    if kind == "new_branch":
-        description.append(f"**📝 최근 커밋 {total_commits}개**")
-    else:
-        description.append(f"**📝 커밋 {total_commits}개**")
-    if ordered:
-        for entry in list(reversed(ordered))[:10]:
-            sha7 = entry.get("sha", "")[:7]
-            description.append(f"> `{sha7}` {one_line(_subject(entry), 110)}")
-        if total_commits > 10:
-            description.append(f"> … 외 {total_commits - 10}건")
-    else:
-        description.append("> 커밋 목록을 가져오지 못했습니다")
-
-    # Korean summary bullets: newest up to 4 non-merge commits with files/stats.
-    description.append("**🇰🇷 요약**")
-    summary_lines = []
-    picked = [
-        entry
-        for entry in reversed(ordered)
-        if len(entry.get("parents") or []) <= 1
-    ][:4]
-    for entry in picked:
-        sha = entry.get("sha", "")
-        sha7 = sha[:7]
-        subject = one_line(_subject(entry), 100)
-        detail = commit_detail(repo, sha) if sha else None
-        detail_files = (detail or {}).get("files") or []
-        detail_stats = (detail or {}).get("stats") or {}
-        if detail_files:
-            names = [one_line(f.get("filename", ""), 60) for f in detail_files[:2]]
-            file_text = ", ".join(f"`{name}`" for name in names if name)
-            if len(detail_files) > 2:
-                file_text += f" 외 {len(detail_files) - 2}개"
-            summary_lines.append(
-                f"- `{sha7}` {subject} — {file_text}"
-                f" (+{int(detail_stats.get('additions', 0) or 0)}"
-                f"/-{int(detail_stats.get('deletions', 0) or 0)})"
-            )
-        else:
-            summary_lines.append(f"- `{sha7}` {subject}")
-    if not summary_lines:
-        if ordered:
-            entry = ordered[-1]
-            summary_lines.append(
-                f"- `{entry.get('sha', '')[:7]}` {one_line(_subject(entry), 100)}"
-            )
-        else:
-            summary_lines.append("- 변경 커밋 정보를 가져오지 못했습니다.")
-    description.extend(summary_lines)
-
-    owner = repo.split("/", 1)[0]
-    embed = {
-        "color": color_for(repo),
-        "author": {
-            "name": repo,
-            "url": f"https://github.com/{repo}",
-            "icon_url": f"https://github.com/{owner}.png",
-        },
-        "title": truncate(title, 250),
-        "url": url,
-        "description": truncate("\n".join(description), 4096),
-    }
-    return embed
+def color_for(repo, branch=None, target=None):
+    """Colour follows the webhook route (old action.md)."""
+    route = target or route_target(repo, branch or "")
+    if route == "mine":
+        return COLOR_MINE
+    if route == "carrot":
+        return COLOR_CARROT
+    if route == "rust":
+        return COLOR_RUST
+    if route == "kova":
+        return COLOR_KOVA
+    return COLOR_MINE
 
 
 def resolve_webhook(target):
@@ -381,7 +149,291 @@ def resolve_webhook(target):
 
 
 # --------------------------------------------------------------------------- #
-# Modes
+# Rust 20.8 prebuild run notifications
+# --------------------------------------------------------------------------- #
+def _parse_dt(value):
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        return None
+
+
+def _fmt_kst(value, fmt="%m-%d %H:%M"):
+    dt = _parse_dt(value)
+    if not dt:
+        return ""
+    return dt.astimezone(KST).strftime(fmt)
+
+
+def _fmt_duration(seconds):
+    try:
+        seconds = int(max(0, round(float(seconds))))
+    except (TypeError, ValueError):
+        return ""
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}시간 {minutes}분"
+    if minutes:
+        return f"{minutes}분 {secs}초" if secs and minutes < 10 else f"{minutes}분"
+    return f"{secs}초"
+
+
+def fetch_prebuild_runs(limit=PREBUILD_RUNS_TO_CHECK):
+    data = gh_api(
+        f"repos/{PREBUILD_REPO}/actions/workflows/{PREBUILD_WORKFLOW}/runs?per_page={limit}"
+    )
+    runs = (data or {}).get("workflow_runs") or []
+    runs.sort(key=lambda run: str(run.get("created_at") or ""), reverse=True)
+    return runs
+
+
+def fetch_run_jobs(run_id):
+    try:
+        data = gh_api(f"repos/{PREBUILD_REPO}/actions/runs/{run_id}/jobs?per_page=30")
+    except GhError as exc:
+        print(f"prebuild jobs fetch failed for run {run_id}: {exc}", file=sys.stderr)
+        return []
+    return (data or {}).get("jobs") or []
+
+
+def prebuild_commit_subject(sha):
+    if not sha:
+        return ""
+    try:
+        detail = commit_detail(PREBUILD_REPO, sha)
+    except GhError:
+        return ""
+    message = (((detail or {}).get("commit") or {}).get("message")) or ""
+    return message.splitlines()[0] if message else ""
+
+
+def _failed_steps(run_id):
+    jobs = fetch_run_jobs(run_id)
+    failed = []
+    for job in jobs:
+        job_conclusion = job.get("conclusion") or ""
+        job_name = job.get("name") or "job"
+        steps = job.get("steps") or []
+        bad_steps = [
+            step.get("name") or "step"
+            for step in steps
+            if (step.get("conclusion") or "") in ("failure", "cancelled", "timed_out")
+        ]
+        if bad_steps:
+            for step_name in bad_steps[:2]:
+                failed.append(f"{job_name} › {step_name}")
+        elif job_conclusion in ("failure", "cancelled", "timed_out", "startup_failure"):
+            failed.append(job_name)
+    return failed[:3]
+
+
+def build_prebuild_embed(run, phase):
+    """Build the Mine-channel embed for a prebuild start / success / failure."""
+    run_id = run.get("id")
+    sha = str(run.get("head_sha") or "")
+    sha7 = sha[:7]
+    number = run.get("run_number")
+    url = run.get("html_url") or f"https://github.com/{PREBUILD_REPO}/actions/runs/{run_id}"
+    event = run.get("event") or ""
+    event_ko = {"push": "푸시 자동", "workflow_dispatch": "수동 실행", "schedule": "예약"}.get(event, event)
+    subject = prebuild_commit_subject(sha)
+
+    if phase == "started":
+        title = "⏳ rust · 20.8 프리빌드 만드는 중"
+    elif phase == "success":
+        title = "✅ rust · 20.8 프리빌드 완료"
+    else:
+        title = "❌ rust · 20.8 프리빌드 실패"
+
+    lines = [
+        f"**📌 대상**: `rust` · 20.8 프리빌드 (`{PREBUILD_WORKFLOW_NAME}`) · 실행 #{number}"
+        + (f" · {event_ko}" if event_ko else ""),
+        f"**커밋**: `{sha7}` {subject or '(제목 확인 불가)'}",
+    ]
+    started_at = _parse_dt(run.get("run_started_at") or run.get("created_at"))
+    updated_at = _parse_dt(run.get("updated_at"))
+    now = now_kst()
+
+    if phase == "started":
+        status = run.get("status") or "queued"
+        status_ko = {
+            "queued": "대기열",
+            "waiting": "대기 중",
+            "pending": "대기 중",
+            "requested": "요청됨",
+            "in_progress": "빌드 진행 중",
+        }.get(status, status)
+        elapsed = _fmt_duration((now - started_at).total_seconds()) if started_at else ""
+        detail = f"`{status}` · {status_ko}"
+        if started_at:
+            detail += f" · 시작 {started_at.astimezone(KST).strftime('%m-%d %H:%M')} KST"
+        if elapsed:
+            detail += f" · 경과 {elapsed}"
+        lines.append(detail)
+        lines.append(
+            "ARM64 러너에서 콤마 런타임을 빌드해 `rust-prebuilt-"
+            + (sha[:12] or "…")
+            + "` 릴리스로 게시합니다."
+        )
+    else:
+        duration = ""
+        if started_at:
+            end = updated_at or now
+            duration = _fmt_duration((end - started_at).total_seconds())
+        conclusion = run.get("conclusion") or ""
+        conclusion_ko = {
+            "success": "성공",
+            "failure": "실패",
+            "cancelled": "취소됨",
+            "timed_out": "시간 초과",
+            "skipped": "건너뜀",
+            "startup_failure": "시작 실패",
+        }.get(conclusion, conclusion or "알 수 없음")
+        detail = f"`{conclusion}` · 결과: {conclusion_ko}"
+        if duration:
+            detail += f" · 소요 {duration}"
+        lines.append(detail)
+        if phase == "success":
+            tag = f"rust-prebuilt-{sha[:12]}" if sha else "rust-prebuilt-…"
+            release_url = f"https://github.com/{PREBUILD_REPO}/releases/tag/{tag}"
+            lines.append(f"**📦 릴리스**: [`{tag}`]({release_url})")
+        else:
+            failed = _failed_steps(run_id) if run_id else []
+            if failed:
+                lines.append("**실패 지점**: " + " / ".join(f"`{item}`" for item in failed))
+            else:
+                lines.append("**실패 지점**: 잡 정보를 가져오지 못했습니다 — Actions 링크에서 확인하세요.")
+    lines.append(f"**🔗 실행**: [Actions 실행 보기]({url})")
+
+    owner = PREBUILD_REPO.split("/", 1)[0]
+    return {
+        "color": COLOR_MINE,
+        "author": {
+            "name": PREBUILD_REPO,
+            "url": f"https://github.com/{PREBUILD_REPO}",
+            "icon_url": f"https://github.com/{owner}.png",
+        },
+        "title": title,
+        "url": url,
+        "description": "\n".join(lines),
+    }
+
+
+def process_prebuild_runs(prev_prebuild, runs, dry_run=False):
+    """Compare the latest prebuild runs with the stored state.
+
+    Returns (new_prebuild_state, embeds_to_send). On the very first run (or when
+    the old state has no `prebuild` section) the current runs are recorded as
+    baseline without sending anything, so old runs never spam the channel.
+    """
+    now = now_kst().isoformat(timespec="seconds")
+    if not isinstance(prev_prebuild, dict) or not isinstance(prev_prebuild.get("runs"), dict):
+        recorded = {}
+        for run in runs:
+            rid = str(run.get("id"))
+            status = run.get("status") or ""
+            recorded[rid] = {
+                "notified": "completed" if status == "completed" else "started",
+                "conclusion": run.get("conclusion") or "",
+                "sha": run.get("head_sha") or "",
+                "updated_at": run.get("updated_at") or "",
+            }
+        print(f"prebuild baseline initialised: {len(recorded)} run(s)")
+        return {"updated_at": now, "runs": recorded}, []
+
+    seen = dict(prev_prebuild.get("runs") or {})
+    embeds = []
+    for run in runs:
+        rid = str(run.get("id"))
+        status = run.get("status") or ""
+        conclusion = run.get("conclusion") or ""
+        entry = seen.get(rid)
+        if status == "completed":
+            phase = "success" if conclusion == "success" else "failed"
+            changed = (
+                entry is None
+                or entry.get("notified") != "completed"
+                or (entry.get("conclusion") or "") != conclusion
+            )
+            if changed:
+                embeds.append(build_prebuild_embed(run, phase))
+                print(
+                    f"[mine] PREBUILD {phase.upper()} run={rid} "
+                    f"sha={str(run.get('head_sha') or '')[:7]} conclusion={conclusion}"
+                )
+            seen[rid] = {
+                "notified": "completed",
+                "conclusion": conclusion,
+                "sha": run.get("head_sha") or "",
+                "updated_at": run.get("updated_at") or "",
+            }
+        else:
+            # queued / requested / waiting / pending / in_progress
+            if entry is None or entry.get("notified") == "completed":
+                embeds.append(build_prebuild_embed(run, "started"))
+                print(
+                    f"[mine] PREBUILD START run={rid} "
+                    f"sha={str(run.get('head_sha') or '')[:7]} status={status}"
+                )
+                seen[rid] = {
+                    "notified": "started",
+                    "conclusion": "",
+                    "sha": run.get("head_sha") or "",
+                    "updated_at": run.get("updated_at") or "",
+                }
+            else:
+                seen[rid] = dict(entry)
+    # Keep the records for the runs we saw plus a bounded tail of older ones.
+    ordered_ids = [str(run.get("id")) for run in runs]
+    pruned = {}
+    for rid in ordered_ids:
+        if rid in seen:
+            pruned[rid] = seen[rid]
+    for rid, value in seen.items():
+        if rid not in pruned:
+            pruned[rid] = value
+    if len(pruned) > 40:
+        items = sorted(
+            pruned.items(), key=lambda kv: str(kv[1].get("updated_at") or ""), reverse=True
+        )[:40]
+        pruned = dict(items)
+    return {"updated_at": now, "runs": pruned}, embeds
+
+
+def deliver_mine_embeds(embeds, dry_run=False):
+    """Post prebuild embeds to the Mine webhook. Returns True on success."""
+    if not embeds:
+        return True
+    if dry_run:
+        for embed in embeds:
+            print(json.dumps(split_embed(embed), ensure_ascii=False))
+        return True
+    url = resolve_webhook("mine")
+    if not url:
+        print("missing webhook for target mine (PREBUILD)", file=sys.stderr)
+        return False
+    try:
+        statuses = post_discord_embeds(url, embeds)
+    except Exception as exc:  # noqa: BLE001
+        print(f"discord post failed (mine prebuild): {exc}", file=sys.stderr)
+        return False
+    ok = True
+    for status in statuses:
+        print(f"discord mine (prebuild): HTTP {status}")
+        if status not in (200, 204):
+            ok = False
+    return ok
+
+
+# --------------------------------------------------------------------------- #
+# Connection test mode
 # --------------------------------------------------------------------------- #
 def run_test_notify(dry_run):
     now = now_kst().strftime("%Y-%m-%d %H:%M KST")
@@ -399,7 +451,7 @@ def run_test_notify(dry_run):
             failed = True
             continue
         embed = {
-            "color": color_for(sample_repo),
+            "color": color_for(sample_repo, target=name),
             "title": "🔔 GitHub Actions 자동 알림 연결 점검",
             "description": (
                 f"`discord-watch` 워크플로가 **{now}**에 이 채널로 연결을 확인했습니다.\n"
@@ -410,7 +462,7 @@ def run_test_notify(dry_run):
             print(f"test_notify {name}: DRY_RUN embed={json.dumps(embed, ensure_ascii=False)}")
             continue
         try:
-            status = post_discord(url, embed)
+            status = post_discord_embeds(url, [embed])[-1]
             print(f"test_notify {name}: HTTP {status}")
             if status not in (200, 204):
                 failed = True
@@ -420,6 +472,9 @@ def run_test_notify(dry_run):
     return 1 if failed else 0
 
 
+# --------------------------------------------------------------------------- #
+# Main
+# --------------------------------------------------------------------------- #
 def main(argv):
     dry_run = env_bool("DRY_RUN") or "--dry-run" in argv
     test_notify = env_bool("TEST_NOTIFY") or "--test-notify" in argv
@@ -447,12 +502,21 @@ def main(argv):
     if isinstance(prev_doc, dict) and isinstance(prev_doc.get("repos"), dict):
         prev_repos = prev_doc["repos"]
 
+    # Always refresh the prebuild baseline too (silently on the first run).
+    try:
+        prebuild_runs = fetch_prebuild_runs()
+    except GhError as exc:
+        print(f"prebuild runs fetch failed: {exc}", file=sys.stderr)
+        prebuild_runs = None
+
     if not prev_repos:
         doc = {
             "version": 1,
             "updated_at": now_kst().isoformat(timespec="seconds"),
             "repos": current,
         }
+        if prebuild_runs is not None:
+            doc["prebuild"], _ = process_prebuild_runs(None, prebuild_runs, dry_run)
         print(
             "baseline initialised: "
             + ", ".join(f"{repo}:{len(branches)}" for repo, branches in current.items())
@@ -471,6 +535,8 @@ def main(argv):
             continue
         previous_branches = prev_repos.get(repo) or {}
         for branch, sha in sorted(branches.items()):
+            if branch in SKIP_BRANCHES:
+                continue
             old = previous_branches.get(branch)
             if old is None:
                 changes.append(
@@ -505,12 +571,15 @@ def main(argv):
             )
             try:
                 embed = build_change_embed(change)
+                embed["color"] = color_for(
+                    change["repo"], change["branch"], target=change["target"]
+                )
             except Exception as exc:  # noqa: BLE001
                 print(f"build embed failed for {change}: {exc}", file=sys.stderr)
                 failed = True
                 continue
             if dry_run:
-                print(json.dumps(embed, ensure_ascii=False))
+                print(json.dumps(split_embed(embed), ensure_ascii=False))
                 continue
             url = resolve_webhook(change["target"])
             if not url:
@@ -522,26 +591,44 @@ def main(argv):
                 failed = True
                 continue
             try:
-                status = post_discord(url, embed)
-                print(f"discord {change['target']}: HTTP {status}")
-                if status not in (200, 204):
-                    failed = True
+                statuses = post_discord_embeds(url, [embed])
+                for status in statuses:
+                    print(f"discord {change['target']}: HTTP {status}")
+                    if status not in (200, 204):
+                        failed = True
             except Exception as exc:  # noqa: BLE001
                 print(f"discord post failed ({change['target']}): {exc}", file=sys.stderr)
                 failed = True
     else:
         print("no repository changes")
 
+    # Rust 20.8 prebuild progress (start / complete / fail) to the Mine channel.
+    prebuild_state = (prev_doc or {}).get("prebuild") if isinstance(prev_doc, dict) else None
+    if prebuild_runs is not None:
+        new_prebuild, prebuild_embeds = process_prebuild_runs(
+            prebuild_state, prebuild_runs, dry_run
+        )
+        if prebuild_embeds and not deliver_mine_embeds(prebuild_embeds, dry_run):
+            failed = True
+    else:
+        new_prebuild = prebuild_state
+
     doc = {
         "version": 1,
         "updated_at": now_kst().isoformat(timespec="seconds"),
         "repos": current,
     }
+    if new_prebuild is not None:
+        doc["prebuild"] = new_prebuild
     if doc != prev_doc:
         if dry_run:
             print("DRY_RUN: state not saved")
         else:
-            state_put(STATE_FILE, doc, f"chore(watch): update state ({len(changes)} change(s))")
+            state_put(
+                STATE_FILE,
+                doc,
+                f"chore(watch): update state ({len(changes)} change(s))",
+            )
     return 1 if failed else 0
 
 
