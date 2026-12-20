@@ -1,10 +1,10 @@
 {
  "version": 1,
  "initialized_at": "2026-12-19T14:32:00+09:00",
- "updated_at": "2026-12-20T07:27:46+09:00",
+ "updated_at": "2026-12-21T07:40:39+09:00",
  "upstream": {
-  "ajouatom/openpilot#bin9208/carrot-rust-dev": "3c761bdac2ed8600cafd31e3779f7806274ea9db",
-  "bin9208/openpilot-rust#codex/md-upstream-sync": "2c6728c653d457cdd2525a427f625346200a6f74",
+  "ajouatom/openpilot#bin9208/carrot-rust-dev": "7264cd00ba5dc7aefd1770047386d47a5d5a59ee",
+  "bin9208/openpilot-rust#codex/md-upstream-sync": "929df306a38e3dd444cdc7094459233af29faf82",
   "bin9208/openpilot-rust#claude/md-noo-signal": "004b822bd8e571c5cea7106eb94d1c84fb3b7682",
   "bin9208/openpilot-rust#claude/tunaisgod-ports-dev": "f1f75849d8283f44b8a4555d16ee2aa08f720b23"
  }
