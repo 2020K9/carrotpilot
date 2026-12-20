@@ -785,6 +785,8 @@ def main(argv):
 
     embeds = build_embeds(rust_head, report_targets, now)
 
+    failed = False
+    next_map = dict(current_map)
     if dry_run:
         print("DRY_RUN report:")
         for embed in embeds:
@@ -796,18 +798,38 @@ def main(argv):
         if not webhook:
             print("discord webhook secret is missing (DISCORD_WEBHOOK_RUST/MINE)", file=sys.stderr)
             return 1
-        statuses = post_discord_embeds(webhook, embeds)
-        ok = True
-        for status in statuses:
-            print(f"discord rust: HTTP {status}")
-            if status not in (200, 204):
+        for target, embed in zip(report_targets, embeds):
+            key = target["key"]
+            try:
+                statuses = post_discord_embeds(webhook, [embed])
+                ok = True
+                for status in statuses:
+                    print(f"discord rust: HTTP {status}")
+                    if status not in (200, 204):
+                        ok = False
+            except Exception as exc:  # noqa: BLE001
+                print(f"discord post failed ({key}): {exc}", file=sys.stderr)
                 ok = False
-        if not ok:
-            return 1
+            if ok:
+                # Delivered: record the new upstream SHA so the next run skips it.
+                next_map[key] = target["new"]
+            else:
+                failed = True
+                # Not delivered: keep the previous SHA so the next run reports it again.
+                if target.get("old"):
+                    next_map[key] = target["old"]
+                else:
+                    next_map.pop(key, None)
 
-    if not dry_run and current_map != prev_map:
-        state_put(STATE_FILE, doc, f"chore(watch): update rust upstream state ({len(report_targets)} branch)")
-    return 0
+    if not dry_run and next_map != prev_map:
+        doc["upstream"] = next_map
+        changed = sum(1 for key, sha in next_map.items() if prev_map.get(key) != sha)
+        state_put(
+            STATE_FILE,
+            doc,
+            f"chore(watch): update rust upstream state ({changed} branch)",
+        )
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

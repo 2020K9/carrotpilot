@@ -326,12 +326,15 @@ def build_prebuild_embed(run, phase):
     }
 
 
-def process_prebuild_runs(prev_prebuild, runs, dry_run=False):
+def process_prebuild_runs(prev_prebuild, runs, dry_run=False, with_meta=False):
     """Compare the latest prebuild runs with the stored state.
 
     Returns (new_prebuild_state, embeds_to_send). On the very first run (or when
     the old state has no `prebuild` section) the current runs are recorded as
     baseline without sending anything, so old runs never spam the channel.
+
+    With with_meta=True also returns [(run_id, embed), ...] so the caller can
+    advance only the runs whose notification was actually delivered.
     """
     now = now_kst().isoformat(timespec="seconds")
     if not isinstance(prev_prebuild, dict) or not isinstance(prev_prebuild.get("runs"), dict):
@@ -346,10 +349,12 @@ def process_prebuild_runs(prev_prebuild, runs, dry_run=False):
                 "updated_at": run.get("updated_at") or "",
             }
         print(f"prebuild baseline initialised: {len(recorded)} run(s)")
-        return {"updated_at": now, "runs": recorded}, []
+        baseline = {"updated_at": now, "runs": recorded}
+        return (baseline, [], []) if with_meta else (baseline, [])
 
     seen = dict(prev_prebuild.get("runs") or {})
     embeds = []
+    meta = []
     for run in runs:
         rid = str(run.get("id"))
         status = run.get("status") or ""
@@ -363,7 +368,9 @@ def process_prebuild_runs(prev_prebuild, runs, dry_run=False):
                 or (entry.get("conclusion") or "") != conclusion
             )
             if changed:
-                embeds.append(build_prebuild_embed(run, phase))
+                embed = build_prebuild_embed(run, phase)
+                embeds.append(embed)
+                meta.append((rid, embed))
                 print(
                     f"[mine] PREBUILD {phase.upper()} run={rid} "
                     f"sha={str(run.get('head_sha') or '')[:7]} conclusion={conclusion}"
@@ -377,7 +384,9 @@ def process_prebuild_runs(prev_prebuild, runs, dry_run=False):
         else:
             # queued / requested / waiting / pending / in_progress
             if entry is None or entry.get("notified") == "completed":
-                embeds.append(build_prebuild_embed(run, "started"))
+                embed = build_prebuild_embed(run, "started")
+                embeds.append(embed)
+                meta.append((rid, embed))
                 print(
                     f"[mine] PREBUILD START run={rid} "
                     f"sha={str(run.get('head_sha') or '')[:7]} status={status}"
@@ -404,7 +413,8 @@ def process_prebuild_runs(prev_prebuild, runs, dry_run=False):
             pruned.items(), key=lambda kv: str(kv[1].get("updated_at") or ""), reverse=True
         )[:40]
         pruned = dict(items)
-    return {"updated_at": now, "runs": pruned}, embeds
+    state = {"updated_at": now, "runs": pruned}
+    return (state, embeds, meta) if with_meta else (state, embeds)
 
 
 def deliver_mine_embeds(embeds, dry_run=False):
@@ -475,6 +485,22 @@ def run_test_notify(dry_run):
 # --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
+def _state_changed(prev_doc, doc):
+    """Compare stored content, ignoring the heartbeat updated_at stamps."""
+    def content(value):
+        if not isinstance(value, dict):
+            return value
+        out = {key: value[key] for key in ("version", "repos") if key in value}
+        prebuild = value.get("prebuild")
+        if isinstance(prebuild, dict):
+            out["prebuild"] = {"runs": prebuild.get("runs") or {}}
+        elif prebuild is not None:
+            out["prebuild"] = prebuild
+        return out
+
+    return content(prev_doc) != content(doc)
+
+
 def main(argv):
     dry_run = env_bool("DRY_RUN") or "--dry-run" in argv
     test_notify = env_bool("TEST_NOTIFY") or "--test-notify" in argv
@@ -561,6 +587,21 @@ def main(argv):
                     }
                 )
 
+    # Start the next repos state from what ci-state already holds. A branch is
+    # advanced to its new SHA only after its Discord embed was actually sent,
+    # so a failed post keeps the old SHA and the next run sends it again.
+    new_repos = {}
+    for repo, branches in current.items():
+        if repo not in prev_repos:
+            new_repos[repo] = dict(branches)
+            continue
+        previous_branches = prev_repos.get(repo) or {}
+        new_repos[repo] = {
+            branch: sha
+            for branch, sha in previous_branches.items()
+            if branch in branches
+        }
+
     failed = False
     if changes:
         for change in changes:
@@ -592,35 +633,57 @@ def main(argv):
                 continue
             try:
                 statuses = post_discord_embeds(url, [embed])
+                ok = True
                 for status in statuses:
                     print(f"discord {change['target']}: HTTP {status}")
                     if status not in (200, 204):
-                        failed = True
+                        ok = False
+                if not ok:
+                    failed = True
+                    continue
             except Exception as exc:  # noqa: BLE001
                 print(f"discord post failed ({change['target']}): {exc}", file=sys.stderr)
                 failed = True
+                continue
+            # Delivered: only now is this SHA recorded as notified.
+            new_repos[change["repo"]][change["branch"]] = change["new"]
     else:
         print("no repository changes")
 
     # Rust 20.8 prebuild progress (start / complete / fail) to the Mine channel.
     prebuild_state = (prev_doc or {}).get("prebuild") if isinstance(prev_doc, dict) else None
     if prebuild_runs is not None:
-        new_prebuild, prebuild_embeds = process_prebuild_runs(
-            prebuild_state, prebuild_runs, dry_run
+        new_prebuild, _prebuild_embeds, prebuild_meta = process_prebuild_runs(
+            prebuild_state, prebuild_runs, dry_run, with_meta=True
         )
-        if prebuild_embeds and not deliver_mine_embeds(prebuild_embeds, dry_run):
-            failed = True
+        previous_runs = (
+            (prebuild_state or {}).get("runs")
+            if isinstance(prebuild_state, dict)
+            else None
+        ) or {}
+        for rid, embed in prebuild_meta:
+            if dry_run:
+                print(json.dumps(split_embed(embed), ensure_ascii=False))
+                continue
+            if not deliver_mine_embeds([embed], dry_run):
+                failed = True
+                # Not delivered: restore this run's previous state so the next
+                # run builds and sends the same notification again.
+                if rid in previous_runs:
+                    new_prebuild["runs"][rid] = previous_runs[rid]
+                else:
+                    new_prebuild["runs"].pop(rid, None)
     else:
         new_prebuild = prebuild_state
 
     doc = {
         "version": 1,
         "updated_at": now_kst().isoformat(timespec="seconds"),
-        "repos": current,
+        "repos": new_repos,
     }
     if new_prebuild is not None:
         doc["prebuild"] = new_prebuild
-    if doc != prev_doc:
+    if _state_changed(prev_doc, doc):
         if dry_run:
             print("DRY_RUN: state not saved")
         else:
