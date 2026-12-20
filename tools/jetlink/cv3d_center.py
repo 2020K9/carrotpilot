@@ -836,6 +836,28 @@ def attach(renderer_cls, x0: float = 392.0, x1: float = 1552.0, height: float = 
   width = float(x1 - x0)
   h = float(height)
   cam_error_at = [0.0]
+  # 2026-12-20 (준이님 "위에까지 화면채우는건 안됨"): the K9 road is drawn inside the res scene transform
+  # (translate(K9L_SCENE_X0, K9R_SCENE_DY) then scale(K9R_SCENE_S) about the scene's left edge; see
+  # _k9l_draw_hud). A dest rect at design y 0..height therefore landed on screen y dy..dy+k*height
+  # (33..447 of 480) and the top and bottom 33 px bands were never covered by the 3D video. The dest rect
+  # now uses the design coordinates that map to the full screen height 0..height under that transform
+  # (design y = -dy/k, height = height/k); without the res scene (k9_hud_res False) design = screen.
+  road_globals = getattr(orig_draw, "__globals__", {})
+  try:
+    res_s = float(road_globals.get("K9R_SCENE_S", 1.0) or 1.0)
+    res_dy = float(road_globals.get("K9R_SCENE_DY", 0.0) or 0.0)
+  except (TypeError, ValueError):
+    res_s, res_dy = 1.0, 0.0
+
+  def _dest_rect(self):
+    """dest rect in the current design space covering screen y 0..height of the centre scene"""
+    if getattr(self, "k9_hud_res", False) and res_s > 0.0:
+      return float(x0), -res_dy / res_s, width, h / res_s
+    return float(x0), 0.0, width, h
+
+  def _draw_center(renderer):
+    x, y, w, hh = _dest_rect(renderer)
+    return tex.draw(x, y, w, hh)
 
   def _wrapped_draw_road(self, state):
     if camera_view_takes_the_road(state):
@@ -852,7 +874,7 @@ def attach(renderer_cls, x0: float = 392.0, x1: float = 1552.0, height: float = 
           cam_error_at[0] = now
           print(f"cv3d: camera view draw failed ({type(exc).__name__}): {exc}", flush=True)
         try:
-          if tex.draw(float(x0), 0.0, width, h):
+          if _draw_center(self):
             self._k9_cam_proj = None
         except Exception as tex_exc:
           try:
@@ -861,7 +883,7 @@ def attach(renderer_cls, x0: float = 392.0, x1: float = 1552.0, height: float = 
             pass
         return
     try:
-      if tex.draw(float(x0), 0.0, width, h):
+      if _draw_center(self):
         # 도로를 3D 영상으로 대체했으니 앞 프레임의 카메라 투영은 남기지 않는다.
         self._k9_cam_proj = None
         # 카메라 모드에서 돌아왔을 때 남은 라이브 카메라 뷰를 닫는다(텍스처 하나).

@@ -9,6 +9,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cv3d_center as c
@@ -135,9 +137,11 @@ class RecordingTexture:
   def __init__(self, stream):
     self.draws = 0
     self.failures = 0
+    self.calls = []
 
   def draw(self, *a, **k):
     self.draws += 1
+    self.calls.append(a)
     return True
 
   def record_failure(self, exc):
@@ -233,3 +237,39 @@ def test_rotate_rgb_turns_the_portrait_stream_into_landscape():
   arr = np.frombuffer(out, dtype=np.uint8).reshape(h, w, 3)
   assert arr[0, 0].tolist() == [4, 5, 6]
   assert arr[1, 0].tolist() == [1, 2, 3]
+
+
+# 2026-12-20 (준이님 "위에까지 화면채우는건 안됨"): the HUD draws the K9 road inside the res scene transform
+# (translate y=K9R_SCENE_DY, scale K9R_SCENE_S about the left edge of the scene); the CV3D video must cover
+# screen y 0..480 (the top / bottom 33 px bands were empty before).
+K9R_SCENE_S = 0.8620689655172414
+K9R_SCENE_DY = 33.12
+
+
+class ResRenderer(Renderer):
+  k9_hud_res = True
+
+
+def test_res_scene_dest_rect_maps_to_full_screen_height(monkeypatch):
+  frame = c.Frame(bytes(4 * 2 * 3), 4, 2, 1, 0.0, 10)
+  monkeypatch.setattr(c, "CenterStream", lambda *a, **k: StubStream([frame]))
+  monkeypatch.setattr(c, "CenterTexture", RecordingTexture)
+  cls = type("ResAttached", (ResRenderer,), {})
+  tex = c.attach(cls, 392.0, 1552.0, 480.0)
+  inst = cls()
+  inst._k9l_draw_road(types.SimpleNamespace(camera_view_mode=0))
+  assert tex.draws == 1 and inst.roads == 0
+  x, y, w, h = tex.calls[-1]
+  assert (x, w) == (392.0, 1160.0)
+  assert y == pytest.approx(-K9R_SCENE_DY / K9R_SCENE_S)
+  assert h == pytest.approx(480.0 / K9R_SCENE_S)
+  # through the _k9l_draw_hud res transform (screen = dy + k*y): top row 0, bottom row 480
+  assert K9R_SCENE_DY + K9R_SCENE_S * y == pytest.approx(0.0, abs=1e-6)
+  assert K9R_SCENE_DY + K9R_SCENE_S * (y + h) == pytest.approx(480.0, abs=1e-6)
+
+
+def test_non_res_dest_rect_is_the_design_box(monkeypatch):
+  renderer, tex = _attach_with_a_live_frame(monkeypatch)
+  inst = renderer()   # no k9_hud_res: design coords are screen coords
+  inst._k9l_draw_road(types.SimpleNamespace(camera_view_mode=0))
+  assert tex.calls[-1] == (392.0, 0.0, 1160.0, 480.0)
