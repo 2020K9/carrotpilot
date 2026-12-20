@@ -148,8 +148,10 @@ jobs:
             gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
               --title "Rust prebuilt $short ($OS_VERSION)" --notes "$notes"
             gh release upload "$tag" "$RUNNER_TEMP"/dist/*
-            gh release edit "$tag" --draft=false
           fi
+          # Both paths publish here: a rerun after an interrupted upload finds the
+          # draft from the first run and must still clear it once the files are up.
+          gh release edit "$tag" --draft=false
           # Only the newest 20 rust-prebuilt- releases are kept: a comma asks for
           # its own commit. Other releases (k9-jetlink-host-*, k9-springbok-*,
           # models) do not start with rust-prebuilt- and are never touched.
