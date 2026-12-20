@@ -8,6 +8,10 @@ name: Discord update watch
 on:
   schedule:
     - cron: "*/10 * * * *"
+  # Rust 20.8 프리빌드가 시작/완료되면 10분 cron을 기다리지 않고 바로 알림
+  workflow_run:
+    workflows: ["Rust prebuild ARM64"]
+    types: [requested, completed]
   workflow_dispatch:
     inputs:
       dry_run:
