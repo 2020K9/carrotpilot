@@ -1,5 +1,5 @@
 use crate::{process, Options};
-use openpilot_cereal::{car_capnp::car_params, custom_capnp::carrot_man};
+use openpilot_cereal::{car_capnp::car_params, custom_capnp::carrot_man, log_capnp::event};
 use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},

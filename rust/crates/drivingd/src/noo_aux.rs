@@ -217,7 +217,7 @@ pub struct Output {
     pub lane_changes: i16,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Filter {
     last_now: Option<f64>,
     stop_m: Option<f64>,

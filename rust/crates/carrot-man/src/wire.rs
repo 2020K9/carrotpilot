@@ -120,6 +120,9 @@ pub fn carrot(
     let owner = selection.and_then(|s| s.snapshot.as_ref());
     carrot.set_navi_owner(owner.map_or("", |s| s.source.name()));
     carrot.set_external_route_active(external_route_connected(state));
+    // Upstream Parallax auto: stock-navigation ATC guidance. This fork has no
+    // stock turn guidance, only external routes and vehicle speed/curve data.
+    carrot.set_vehicle_navi_atc_active(false);
     carrot.set_navi_session_id(owner.map_or("", |s| s.session_id.as_str()));
     carrot.set_navi_sequence(owner.map_or(0, |s| s.sequence));
     carrot.set_navi_owner_age_ms(
