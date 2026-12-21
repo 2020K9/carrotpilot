@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-21T19:49:00+09:00",
+ "updated_at": "2026-12-21T20:18:12+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "35b47a6042058224242f661a684d188d6d5691d6",
@@ -13,11 +13,11 @@
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
    "carrot-wip": "f2924293ea019c41c49ae1fa6e6943dbab6e6451",
-   "happymaj11r/carrot-wip-model_selector": "ec8b43defe412557b2e4ce48ffb361f87672214b",
+   "happymaj11r/carrot-wip-model_selector": "bab543bbf382bf63780b9adb4b0369ddb765be2e",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "jominki354/web_token": "9095ab49db9a0470ad26a780d8f2ce968e4458d2",
+   "jominki354/web_token": "17a5baf78f859a66216193624653dc293a5de5e9",
    "joongyu01/carrot-wip-dev": "ff24e5a7f58615d56f4039345ba5150d6ec6f5c6",
    "joongyu01/carrot-wip-optimized": "da376f1cf974d3fb6d6c71422bdf20bd62979e18",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
@@ -181,13 +181,13 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-21T19:48:59+09:00",
+  "updated_at": "2026-12-21T20:18:11+09:00",
   "runs": {
    "50783847405": {
-    "notified": "started",
-    "conclusion": "",
+    "notified": "completed",
+    "conclusion": "success",
     "sha": "4478b6b3c70d84e061c2d0b087cbb1918a28a9b8",
-    "updated_at": "2026-12-21T10:48:35Z"
+    "updated_at": "2026-12-21T11:17:56Z"
    },
    "50591537377": {
     "notified": "completed",
