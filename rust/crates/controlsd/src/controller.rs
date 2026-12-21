@@ -31,6 +31,8 @@ pub struct Command {
     pub longitudinal: bool,
     pub left: bool,
     pub right: bool,
+    /// Parallax's request is in this command.
+    pub parallax: bool,
     /// `carControl.assistantLaneSignalId` for a native voice indicator.
     pub assistant_id: String,
     pub accel: f32,
@@ -330,9 +332,10 @@ impl Controls {
             cs.speed,
             cs.cruise * (1. / 3.6),
         )?;
+        let parallax = crate::parallax::candidate(input, longitudinal, params)?;
         let [accel, target, jerk] =
             self.longitudinal
-                .update(&self.config, params, longitudinal, input, limits)?;
+                .update(&self.config, params, longitudinal, input, parallax, limits)?;
         self.lane_lines = input.lateral.lane_lines
             && input.carrot.turn_speed.abs() > f64::from(params.integer("UseLaneLineCurveSpeed")?);
         let tau = params.float("LatSmoothSec")? * 0.01;
@@ -360,6 +363,10 @@ impl Controls {
         // (aim, smoothing time constant applied to it)
         let (aim, filter) = if !lateral {
             (self.curvature, None)
+        } else if let Some(request) = parallax.filter(|request| request.mode == 2) {
+            // Parallax steers in place of the model and of every correction
+            // of the model's curvature; the limits below still apply.
+            (request.curvature, None)
         } else if self.config.meb() {
             if input.lateral.lane_lines && !input.lateral.curvatures.is_empty() {
                 (lag()?, Some(tau))
@@ -486,7 +493,8 @@ impl Controls {
             Some(tau) => smooth(aim, self.desired, tau),
             None => aim,
         };
-        if !lateral || self.lane_lines || self.config.meb() {
+        let parallax_steers = lateral && parallax.is_some_and(|request| request.mode == 2);
+        if !lateral || self.lane_lines || self.config.meb() || parallax_steers {
             self.centering = Centering::default();
             self.centering_strength.pause();
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
@@ -667,6 +675,7 @@ impl Controls {
             // admitted native voice maneuvers drive the lane-change lamps.
             left: lane_lamps && input.model.lane_left,
             right: lane_lamps && input.model.lane_right,
+            parallax: parallax.is_some(),
             assistant_id: if native_voice {
                 input.model.assistant_id.clone()
             } else {

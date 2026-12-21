@@ -49,6 +49,7 @@ pub fn valhalla_type(maneuver: &str, modifier: &str) -> Option<usize> {
 }
 
 /// One maneuver of `navInstruction.allManeuvers`.
+#[derive(Clone, Copy)]
 pub struct Maneuver<'a> {
     pub distance: f32,
     pub kind: &'a str,
@@ -394,5 +395,135 @@ mod tests {
             [0.; NAVIGATION_LEN]
         );
         assert_eq!(navigation_input([m(3000., "turn", "left")], 0.)[15], 1.);
+    }
+
+    fn turn(modifier: &str, distance: f32) -> Maneuver<'_> {
+        m(distance, "turn", modifier)
+    }
+
+    const ZERO: [f32; NAVIGATION_LEN] = [0.; NAVIGATION_LEN];
+
+    #[test]
+    fn the_tracker_keeps_a_fresh_zero_arrival_and_blocks_a_stuck_zero() {
+        let mut tracker = NavigationInputTracker::default();
+        // A cold-start 0 m without a positive countdown fails closed.
+        assert_eq!(
+            tracker.update(&[turn("right", 0.)], 0.2, 1.0, 8.0, false),
+            ZERO
+        );
+        // A countdown, then a fresh 0 m crossing (1.0 m - 1.3 m < 0) and the 0 m arrival.
+        let out = tracker.update(&[turn("right", 6.)], 0.1, 2.0, 8.0, false);
+        assert!(out[10] == 1. && (out[46] - 0.059).abs() < 1e-6);
+        let out = tracker.update(&[turn("right", 1.)], 1.3, 2.6, 8.0, false);
+        assert!(out[10] == 1. && out[46] == 0.);
+        // At 8 m/s on 0 m: kept within the 20 m window, then cut (no 66 m stuck hold).
+        let mut t = 2.6;
+        let mut kept = 0;
+        for _ in 0..80 {
+            t += 0.05;
+            if tracker.update(&[turn("right", 0.)], 0.15, t, 8.0, false)[10] == 1. {
+                kept += 1;
+            }
+        }
+        assert!((40..=52).contains(&kept), "{kept}");
+        assert_eq!(
+            tracker.update(&[turn("right", 0.)], 0.0, t + 0.05, 8.0, false),
+            ZERO
+        );
+        // A U-turn replaces the held right turn at once.
+        let uturn = tracker.update(&[turn("uturn", 170.)], 0.1, t + 0.1, 7.0, false);
+        assert!(uturn[13] == 1. && uturn[10] == 0. && (uturn[46] - 1.699).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_tracker_window_follows_the_map_a_red_light_and_the_speed() {
+        let held = |modifier: &str, command: usize| {
+            let mut tracker = NavigationInputTracker::default();
+            tracker.update(&[turn(modifier, 5.)], 0.1, 1.0, 8.0, true);
+            (1..=120)
+                .filter(|&i| {
+                    let t = 1.0 + f64::from(i) * 0.05;
+                    tracker.update(&[turn(modifier, 0.)], 0.1, t, 8.0, true)[command] == 1.
+                })
+                .count()
+        };
+        // With a map a wide left turn holds up to 35 m, a tight right turn 20 m.
+        let left = held("left", 15);
+        assert!((80..=92).contains(&left), "{left}");
+        let right = held("right", 10);
+        assert!((45..=55).contains(&right), "{right}");
+        // Stopped at a red light on 0 m the turn stays without using moving distance.
+        let mut tracker = NavigationInputTracker::default();
+        tracker.update(&[turn("right", 5.)], 0.1, 10.0, 5.0, false);
+        for i in 1..200 {
+            let t = 10.0 + f64::from(i) * 0.05;
+            assert_eq!(
+                tracker.update(&[turn("right", 0.)], 0.0, t, 0.0, false)[10],
+                1.
+            );
+        }
+        assert_eq!(
+            tracker.update(&[turn("right", 0.)], 0.1, 20.05, 5.0, false)[10],
+            1.
+        );
+        // Above 60 km/h a 0 m city turn is not held.
+        let mut tracker = NavigationInputTracker::default();
+        tracker.update(&[turn("right", 10.)], 0.2, 30.0, 20.0, true);
+        assert_eq!(
+            tracker.update(&[turn("right", 0.)], 0.2, 30.5, 20.0, true),
+            ZERO
+        );
+    }
+
+    #[test]
+    fn the_current_zero_turn_precedes_the_next_until_it_expires() {
+        for (modifier, command, next, next_command) in [
+            ("right", 10, "left", 15),
+            ("left", 15, "right", 10),
+            ("sharp left", 14, "right", 10),
+        ] {
+            for mapped in [false, true] {
+                let mut tracker = NavigationInputTracker::default();
+                tracker.update(&[turn(modifier, 2.), turn(next, 80.)], 0.1, 1., 10., mapped);
+                let limit = if mapped && modifier.ends_with("left") {
+                    35.
+                } else {
+                    20.
+                };
+                for frame in 1..=80 {
+                    let t = 1. + f64::from(frame) / 20.;
+                    let result =
+                        tracker.update(&[turn(modifier, 0.), turn(next, 80.)], 0.2, t, 10., mapped);
+                    let expected = if 0.2 + f64::from(frame - 1) * 0.5 <= limit {
+                        command
+                    } else {
+                        next_command
+                    };
+                    assert_eq!(result[expected], 1., "{modifier} {mapped} {frame}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_zero_turn_cannot_resume_after_a_cancel_or_a_direction_change() {
+        let arrive = [m(0., "arrive", "straight")];
+        let left = [turn("left", 0.)];
+        for interrupt in [&[][..], &arrive[..], &left[..]] {
+            let mut tracker = NavigationInputTracker::default();
+            tracker.update(&[turn("right", 2.)], 0.1, 1., 8., false);
+            tracker.update(interrupt, 0.1, 1.05, 8., false);
+            assert_eq!(
+                tracker.update(&[turn("right", 0.)], 0.1, 1.1, 8., false),
+                ZERO
+            );
+        }
+    }
+
+    #[test]
+    fn an_unconfirmed_secondary_zero_does_not_request_the_turn() {
+        let mut tracker = NavigationInputTracker::default();
+        let maneuvers = [m(0., "arrive", "straight"), turn("right", 0.)];
+        assert_eq!(tracker.update(&maneuvers, 0., 1., 0., false), ZERO);
     }
 }

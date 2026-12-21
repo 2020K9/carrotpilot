@@ -16,6 +16,7 @@ pub mod lat_limit;
 pub mod lateral;
 mod lateral_torque;
 pub mod longitudinal;
+pub mod parallax;
 pub mod parameters;
 pub mod physical_hold;
 pub mod pif;

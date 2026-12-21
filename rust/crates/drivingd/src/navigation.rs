@@ -4,17 +4,21 @@
 //! must not join modeld's ordinary input checks.
 use crate::Error;
 use openpilot_cereal::log_capnp::event;
-use openpilot_mapsd::output::{changed_image, DEMAND_PATH, MAP_BYTES};
+use openpilot_mapsd::output::{
+    changed_image, route_live, DEMAND_PATH, MAP_BYTES, PATH as MAP_PATH,
+};
 use openpilot_messaging::{runtime::SubMaster, state::Options as SubscriberOptions};
 use openpilot_modeld::navigation::{
-    navigation_input, odin_log_input, Maneuver, NAVIGATION_LEN,
+    odin_log_input, Maneuver, NavigationInputTracker, NAVIGATION_LEN,
 };
 use openpilot_params::Params;
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
-/// `NavModelCommand`: 1 sends the next maneuver (the original input), 2 the
-/// NOO input v0 (`crate::noo`, only for models trained on it), otherwise
-/// the command half stays zero and only the map (mapsd) carries the route.
+/// `NavModelCommand`: 1 sends the next maneuver as carrot always does, a
+/// fresh 0 m arrival held briefly (`NavigationInputTracker`); 2 the NOO input
+/// v0 (`crate::noo`, only for models trained on it); 0 (md's default, from the
+/// N16 replay evaluation) leaves the command half zero and only the map
+/// (mapsd) carries the route.
 /// Replays of 117 held-out drives: N16 reads the 47 floats as noise (each
 /// command moves the plan 1-3 deg, left and right alike), and nav turns at 4 s
 /// went 3.92 -> 3.60 m with desire and 4.11 -> 3.81 m without once zeroed.
@@ -26,6 +30,11 @@ pub struct NavigationInput {
     demand_at: f64,
     params: Option<Params>,
     mode: i64,
+    tracker: NavigationInputTracker,
+    /// The map's route when the tracker last ran (carrot: navRoute's id),
+    /// and whether the model's map showed it.
+    route: Option<u64>,
+    map: bool,
 }
 
 impl NavigationInput {
@@ -36,9 +45,20 @@ impl NavigationInput {
         self.params
             .as_ref()
             .and_then(|params| params.get(COMMAND_PARAM).ok().flatten())
-            .and_then(|value| String::from_utf8_lossy(&value).trim().parse().ok())
-            .filter(|mode| (1..=2).contains(mode))
-            .unwrap_or(0)
+            .map_or(1, |value| {
+                String::from_utf8_lossy(&value)
+                    .trim()
+                    .parse()
+                    .ok()
+                    .filter(|mode| (1..=2).contains(mode))
+                    .unwrap_or(0)
+            })
+    }
+
+    /// What `update` just returned, with the route it belongs to.
+    pub fn route(&self, command: &[f32; NAVIGATION_LEN]) -> openpilot_parallax::noo::Route {
+        let id = self.route.unwrap_or_default();
+        openpilot_parallax::noo::Route::read(command, id, self.map)
     }
 
     /// The `NavModelCommand` last read (0 before the first navigation frame).
@@ -50,28 +70,34 @@ impl NavigationInput {
 impl NavigationInput {
     /// Zeros unless `wanted` and a fresh (< 2 s) valid instruction exists;
     /// with `NavModelCommand` 2 the NOO vector `noo` gives it instead.
+    /// Springbock NOO v8 (`v8`) turns only by carrot's own command, so it
+    /// gets that whatever the setting, which is N16's.
     pub fn update(
         &mut self,
         wanted: bool,
+        v8: bool,
         speed: f64,
         noo: impl FnOnce() -> [f32; NAVIGATION_LEN],
     ) -> Result<[f32; NAVIGATION_LEN], Error> {
         if !wanted {
             self.subscriber = None;
+            self.tracker.reset();
             return Ok([0.; NAVIGATION_LEN]);
         }
         let now = crate::clock::monotonic();
         if now - self.demand_at >= 1. {
             self.demand_at = now;
             let _ = std::fs::write(DEMAND_PATH, b"1");
-            self.mode = self.read_mode();
+            self.mode = if v8 { 1 } else { self.read_mode() };
         }
         if self.mode == 2 {
             self.subscriber = None;
+            self.tracker.reset();
             return Ok(noo());
         }
         if self.mode != 1 {
             self.subscriber = None;
+            self.tracker.reset();
             return Ok([0.; NAVIGATION_LEN]);
         }
         let subscriber = match &mut self.subscriber {
@@ -85,9 +111,11 @@ impl NavigationInput {
         let topic = subscriber.state.topic("navInstructionCarrot")?;
         let age = now - topic.receive_time;
         if !topic.seen || !topic.valid || !(0. ..2.).contains(&age) {
+            self.tracker.reset();
             return Ok([0.; NAVIGATION_LEN]);
         }
         let event::Which::NavInstructionCarrot(instruction) = topic.event()?.which()? else {
+            self.tracker.reset();
             return Ok([0.; NAVIGATION_LEN]);
         };
         let maneuvers = instruction?.get_all_maneuvers()?;
@@ -99,15 +127,26 @@ impl NavigationInput {
                 maneuver.get_modifier()?.to_str().unwrap_or("").to_owned(),
             ));
         }
-        let traveled = (speed.max(0.) * age) as f32;
-        Ok(navigation_input(
-            owned.iter().map(|(distance, kind, modifier)| Maneuver {
+        // carrot map_client: a replaced route never inherits a held 0 m turn,
+        // and wide turns hold 0 m longer while the model has a fresh map.
+        let map = route_live(Path::new(MAP_PATH), (now * 1e9) as u64);
+        let (route, map_valid) = map.map_or((None, false), |(id, live)| (Some(id), live));
+        self.map = map_valid;
+        if route != self.route {
+            self.tracker.reset();
+            self.route = route;
+        }
+        let maneuvers: Vec<Maneuver> = owned
+            .iter()
+            .map(|(distance, kind, modifier)| Maneuver {
                 distance: *distance,
                 kind,
                 modifier,
-            }),
-            traveled,
-        ))
+            })
+            .collect();
+        Ok(self
+            .tracker
+            .update(&maneuvers, speed.max(0.) * age, now, speed, map_valid))
     }
 }
 
