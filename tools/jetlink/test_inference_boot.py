@@ -1,5 +1,5 @@
-"""The fast path must not select a release or engine: it only hints and prefetches the pinned Orin plan.
-PEAK USB kernel-module reuse from the upstream change is not taken in K9 carrot-wip (keeps the K9 driver)."""
+"""The fast path must not select a release, engine or arbitrary kernel module."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +9,7 @@ import threading
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'third_party/jetlink'))
+import blink_driver as driver
 from jetlink import plan_warmup
 from openpilot.selfdrive.modeld.jetlink import startup
 
@@ -84,3 +85,45 @@ def test_read_bounded_cancelled_and_no_symlinks(tmp_path, monkeypatch, capsys):
   stopped.set()
   plan_warmup.warm(tmp_path, pin)
   assert 'prefetch_bytes=0 ' in capsys.readouterr().out
+
+
+@pytest.mark.skipif(not hasattr(os, 'O_NOFOLLOW'), reason='Linux Jetson')
+def test_untrusted_cache_must_match_pinned_bytes(tmp_path, monkeypatch):
+  cache = tmp_path/'cache'
+  target = tmp_path/'module'
+  monkeypatch.setattr(driver, 'PEAK_CACHE', cache)
+  monkeypatch.setattr(driver, 'PEAK_DIGEST', hashlib.sha256(b'pinned').hexdigest())
+  assert not driver.restore_module(target)
+  cache.write_bytes(b'invalid')
+  assert not driver.restore_module(target) and not target.exists()
+  cache.write_bytes(b'pinned')
+  assert driver.restore_module(target)
+  cache.write_bytes(b'changed')
+  assert target.read_bytes() == b'pinned'
+  cache.unlink()
+  cache.symlink_to(target)
+  assert not driver.restore_module(tmp_path/'untrusted')
+
+
+def test_bad_header_or_source_disables_cache(tmp_path, monkeypatch):
+  monkeypatch.setattr(driver.platform, 'version', lambda: '#1 SMP PREEMPT Thu Sep 18 15:08:33 PDT 2025')
+  monkeypatch.setattr(driver.platform, 'machine', lambda: 'aarch64')
+  assert not driver.cache_supported(tmp_path, tmp_path)
+  (tmp_path/'sources.json').write_text('{}')
+  assert not driver.cache_supported(tmp_path, tmp_path)
+
+
+def test_pending_boot_selection_ignored_only_before_runtime_hello(monkeypatch):
+  from types import SimpleNamespace as NS
+  from jetlink.server.session import Session
+  from server import CarrotSession
+  session = object.__new__(CarrotSession)
+  session.client = ''
+  calls = []
+  monkeypatch.setattr(Session, 'handle', lambda self, msg: calls.append(msg.msg_type))
+  msg = NS(msg_type=0x4003)
+  session.handle(msg)
+  assert not calls
+  session.client = 'connected'
+  session.handle(msg)
+  assert calls == [0x4003]

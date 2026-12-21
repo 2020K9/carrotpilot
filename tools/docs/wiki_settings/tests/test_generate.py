@@ -85,7 +85,7 @@ class WikiSettingsGeneratorTest(unittest.TestCase):
       catalog_commit=COMMIT,
       generated_at=STAMP,
     )
-    self.assertEqual(len(result.generated_settings), 242)   # 2026-12-14 당근 960874fd 병합: ATC 준비 키 2개 은퇴(PR622)로 244→242; 2026-12-09 당근 vNAVI·EV4 ATC +9/은퇴 2; 2026-12-03 +6 당근 VehicleNavi 곡선·분기; 2026-11-23 +K9LatLimitUp; 2026-11-18 +K9Clamp (catalog count)
+    self.assertEqual(len(result.generated_settings), 246)   # 2026-12-21 당근 51cfacd 병합 후 246; 2026-12-14 당근 960874fd 병합: ATC 준비 키 2개 은퇴(PR622)로 244→242; 2026-12-09 당근 vNAVI·EV4 ATC +9/은퇴 2; 2026-12-03 +6 당근 VehicleNavi 곡선·분기; 2026-11-23 +K9LatLimitUp; 2026-11-18 +K9Clamp (catalog count)
     self.assertIn("TeslaAutoSpeedLimit", result.index["settings"])
     self.assertIn("TeslaAutoTurnSignals", result.index["settings"])
     self.assertIn("NNFF", result.index["settings"])
@@ -99,6 +99,7 @@ class WikiSettingsGeneratorTest(unittest.TestCase):
     self.assertIn("CenterToFrontRatio", result.index["settings"])
     self.assertNotIn("SteerHandoverMode", result.index["settings"])
     self.assertIn("SignalAssistMode", result.index["settings"])
+    self.assertIn("ModelVSignalDecel", result.index["settings"])
     self.assertIn("CruiseCoastingPercent", result.index["settings"])
     self.assertIn("RadarTrackFlip", result.index["settings"])
     self.assertIn("DriverMonitoringEnabled", result.index["settings"])
@@ -112,15 +113,15 @@ class WikiSettingsGeneratorTest(unittest.TestCase):
                     "CarrotYouTubeLive", "CarrotYouTubeQuality", "CarrotYouTubeTimestamp",
                     "AtcPreLaneChange", "VehicleNaviAtcPreLaneChange"):
       self.assertNotIn(retired, result.index["settings"])
-    self.assertEqual(result.index["review"], {"current": 0, "needs_review": 242})
+    self.assertEqual(result.index["review"], {"current": 0, "needs_review": 246})
     self.assertEqual(result.index["locales"], ["ko", "en", "zh"])
-    self.assertEqual(len(result.pages), (242 * 3) + 2)
+    self.assertEqual(len(result.pages), (246 * 3) + 2)
     setting_pages = {
       name: text
       for name, text in result.pages.items()
       if GENERATOR.GENERATED_PAGE_RE.fullmatch(name)
     }
-    self.assertEqual(len(setting_pages), 242 * 3)
+    self.assertEqual(len(setting_pages), 246 * 3)
     self.assertTrue(all(text.count("<!-- CARROT:SETTING:BEGIN ") == 1 for text in setting_pages.values()))
     for name, text in result.pages.items():
       if name.endswith(".md"):
