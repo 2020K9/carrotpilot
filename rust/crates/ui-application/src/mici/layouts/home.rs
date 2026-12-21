@@ -5,7 +5,7 @@ use openpilot_ui_framework::{
     assets::Texture,
     callback::Callback,
     canvas::Canvas,
-    draw::Draw,
+    draw::{Draw, RoundedOutline},
     geometry::{Point, Rect},
     text::Font,
     text_layout::float,
@@ -328,6 +328,51 @@ impl Widget for Home {
             self.ip.set_position(x, y + 139.0);
             self.ip.render(frame, draw)?;
         }
+        // Real internet reachability, in the free band at the left edge between the
+        // IP text (ends y+164) and the bottom icon row (starts y+192).
+        let online = crate::net_status::online();
+        let tint = crate::net_status::tint(online);
+        let label = crate::net_status::home_label(online);
+        let net = Rect {
+            x: rect.x + 8.0,
+            y: rect.y + rect.height - 74.0,
+            width: 150.0,
+            height: 24.0,
+        };
+        draw.rounded_segments(net, 0.35, 8, paint::color(0, 0, 0, 150), false)?;
+        draw.rounded_outline(
+            net,
+            RoundedOutline {
+                roundness: 0.35,
+                segments: 8,
+                thickness: 1.5,
+                color: tint,
+            },
+        )?;
+        draw.circle(
+            Point {
+                x: net.x + 10.0,
+                y: net.y + 12.0,
+            },
+            3.5,
+            tint,
+        )?;
+        let net_size =
+            openpilot_ui_framework::text_layout::measure(draw, Font::SemiBold, label, 15.0, 0.0);
+        paint::text(
+            draw,
+            Point {
+                x: float(f64::from(net.x) + 20.0),
+                y: float(f64::from(net.y) + (24.0 - f64::from(net_size.y)) / 2.0),
+            },
+            paint::Text {
+                value: label,
+                font: Font::SemiBold,
+                size: 15.0,
+                spacing: 0.0,
+                color: tint,
+            },
+        )?;
         let y = rect.y + rect.height - 48.0;
         let x = rect.x + 8.0;
         self.settings

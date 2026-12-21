@@ -53,6 +53,7 @@ pub struct Status {
     pub temperature: Metric,
     pub panda: Metric,
     pub connection: Metric,
+    pub net: Metric,
     pub recording: bool,
 }
 impl Default for Status {
@@ -63,6 +64,7 @@ impl Default for Status {
             temperature: Metric::new("TEMP", "GOOD", WHITE),
             panda: Metric::new("VEHICLE", "ONLINE", WHITE),
             connection: Metric::new("CONNECT", "OFFLINE", WARNING),
+            net: Metric::new("NET", "OFFLINE", crate::net_status::OFFLINE_COLOR),
             recording: false,
         }
     }
@@ -74,6 +76,7 @@ struct StatusInput {
     ping: u64,
     now_ns: u128,
     panda: u16,
+    online: bool,
     recording: bool,
 }
 impl Status {
@@ -85,6 +88,7 @@ impl Status {
             ping,
             now_ns,
             panda,
+            online,
             recording,
         } = input;
         self.network = match network {
@@ -118,6 +122,11 @@ impl Status {
             Metric::new("NO", "PANDA", DANGER)
         } else {
             Metric::new("VEHICLE", "ONLINE", WHITE)
+        };
+        self.net = if online {
+            Metric::new("NET", "ONLINE", crate::net_status::ONLINE_COLOR)
+        } else {
+            Metric::new("NET", "OFFLINE", crate::net_status::OFFLINE_COLOR)
         };
         self.recording = recording;
     }
@@ -255,6 +264,7 @@ impl Widget for Sidebar {
                 ping: ds.get_last_athena_ping_time(),
                 now_ns: (self.monotonic_ns)()?,
                 panda: ui.panda_type,
+                online: crate::net_status::online(),
                 recording: ui.recording_audio,
             });
             Ok(())
@@ -370,6 +380,53 @@ impl Widget for Sidebar {
         ] {
             self.metric(draw, metric, rect.y + offset)?;
         }
+        // Real internet reachability, in the free band below CONNECT and above the
+        // HOME button (y 860..1040).
+        let net = Rect {
+            x: rect.x + 30.0,
+            y: rect.y + 790.0,
+            width: 240.0,
+            height: 56.0,
+        };
+        draw.rounded_outline(
+            net,
+            RoundedOutline {
+                roundness: 0.3,
+                segments: 10,
+                thickness: 2.0,
+                color: paint::color(255, 255, 255, 85),
+            },
+        )?;
+        let tint = self.status.net.color;
+        draw.circle(
+            Point {
+                x: net.x + 24.0,
+                y: net.y + 28.0,
+            },
+            8.0,
+            tint,
+        )?;
+        let label = format!(
+            "{} {}",
+            self.context.tr(self.status.net.label),
+            self.context.tr(self.status.net.value)
+        );
+        let size =
+            openpilot_ui_framework::text_layout::measure(draw, Font::SemiBold, &label, 28.0, 0.0);
+        paint::text(
+            draw,
+            Point {
+                x: float(f64::from(net.x) + 42.0),
+                y: float(f64::from(net.y) + (56.0 - f64::from(size.y)) / 2.0),
+            },
+            Text {
+                value: &label,
+                font: Font::SemiBold,
+                size: 28.0,
+                spacing: 0.0,
+                color: tint,
+            },
+        )?;
         Ok(RenderResult::None)
     }
 }

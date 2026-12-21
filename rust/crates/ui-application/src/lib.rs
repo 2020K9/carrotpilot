@@ -9,6 +9,7 @@ pub mod impact_prompt;
 pub mod indicator_display;
 pub mod layouts;
 pub mod mici;
+pub mod net_status;
 pub mod onroad;
 pub mod overlay_state;
 pub mod paint;

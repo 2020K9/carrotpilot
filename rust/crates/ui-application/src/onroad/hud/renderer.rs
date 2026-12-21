@@ -18,6 +18,7 @@ use openpilot_ui_framework::{
     draw::{Draw, RoundedOutline},
     geometry::{Point, Rect},
     text::Font,
+    text_layout,
     widget::{Frame, RenderResult, Widget, WidgetState},
     Error,
 };
@@ -42,6 +43,7 @@ type OverlayKey = (
     bool,
     i32,
     Option<openpilot_mapsd::noo::State>,
+    bool,
 );
 pub struct Hud {
     jetson: crate::onroad::hud::jetson::JetsonHud,
@@ -283,7 +285,53 @@ impl Hud {
         self.date(draw)?;
         self.tpms(draw)?;
         let model = common::badge(&self.context, &mut self.jetson, draw, rect)?;
-        self.noo.paint(draw, rect, model, self.context.big)
+        self.noo.paint(draw, rect, model, self.context.big)?;
+        Self::net(draw, rect, crate::net_status::online())
+    }
+    /// Real internet reachability, in the free strip under the left speed panel
+    /// (y 1013..1043 inside the 30 px frame; the panel ends at 1045 and alerts at 1010).
+    fn net(draw: &mut dyn Draw, rect: Rect, online: bool) -> Result<(), Error> {
+        let tint = crate::net_status::tint(online);
+        let label = crate::net_status::road_label(online);
+        let size = text_layout::measure(draw, Font::SemiBold, label, 26.0, 0.0);
+        let badge = Rect {
+            x: math::float(f64::from(rect.x) + 22.0),
+            y: math::float(f64::from(rect.y) + f64::from(rect.height) - 37.0),
+            width: math::float((f64::from(size.x) + 44.0).max(88.0)),
+            height: 30.0,
+        };
+        draw.rounded_segments(badge, 0.35, 8, paint::color(0, 0, 0, 150), false)?;
+        draw.rounded_outline(
+            badge,
+            RoundedOutline {
+                roundness: 0.35,
+                segments: 8,
+                thickness: 2.0,
+                color: tint,
+            },
+        )?;
+        draw.circle(
+            Point {
+                x: math::float(f64::from(badge.x) + 14.0),
+                y: math::float(f64::from(badge.y) + 15.0),
+            },
+            5.5,
+            tint,
+        )?;
+        paint::text(
+            draw,
+            Point {
+                x: math::float(f64::from(badge.x) + 28.0),
+                y: math::float(f64::from(badge.y) + (30.0 - f64::from(size.y)) / 2.0),
+            },
+            paint::Text {
+                value: label,
+                font: Font::SemiBold,
+                size: 26.0,
+                spacing: 0.0,
+                color: tint,
+            },
+        )
     }
 }
 impl Widget for Hud {
@@ -394,6 +442,7 @@ impl Widget for Hud {
             self.display < 32,
             self.settings[3],
             self.noo.state,
+            crate::net_status::online(),
         );
         let mut overlay = std::mem::replace(
             &mut self.overlay,

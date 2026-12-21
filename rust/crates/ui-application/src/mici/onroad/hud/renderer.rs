@@ -3,12 +3,20 @@ mod panel;
 mod side;
 mod wheel;
 use super::turn_intent::TurnIntent;
-use crate::{context::Context, onroad::hud::common, paint, state::messages};
+use crate::{
+    context::Context,
+    onroad::{hud::common, model_renderer::math},
+    paint,
+    state::messages,
+};
 use openpilot_ui_framework::{
     animation::Filter,
     assets::Texture,
     canvas::Canvas,
-    draw::Draw,
+    draw::{Draw, RoundedOutline},
+    geometry::{Point, Rect},
+    text::Font,
+    text_layout,
     widget::{Frame, RenderResult, Widget, WidgetState},
     Error,
 };
@@ -35,6 +43,7 @@ type OverlayKey = (
     bool,
     bool,
     Option<openpilot_mapsd::noo::State>,
+    bool,
 );
 pub struct Hud {
     jetson: crate::onroad::hud::jetson::JetsonHud,
@@ -278,6 +287,7 @@ impl Widget for Hud {
             self.top_icons,
             self.critical,
             self.noo.state,
+            crate::net_status::online(),
         );
         let mut overlay = std::mem::replace(
             &mut self.overlay,
@@ -295,12 +305,62 @@ impl Widget for Hud {
                 self.draw_wheel(frame, draw)?;
                 let rect = self.state.rect;
                 let model = common::badge(&self.context, &mut self.jetson, draw, rect)?;
-                self.noo.paint(draw, rect, model, self.context.big)
+                self.noo.paint(draw, rect, model, self.context.big)?;
+                self.net(draw)
             },
         );
         self.overlay = overlay;
         result?;
         self.animate(draw)?;
         Ok(RenderResult::None)
+    }
+}
+impl Hud {
+    /// Real internet reachability in the free strip under the speed digits inside
+    /// the bottom-left speed panel (panel y 115..230; the digits end about y 214).
+    fn net(&self, draw: &mut dyn Draw) -> Result<(), Error> {
+        let rect = self.state.rect;
+        let online = crate::net_status::online();
+        let tint = crate::net_status::tint(online);
+        let label = crate::net_status::road_label(online);
+        let size = text_layout::measure(draw, Font::SemiBold, label, 11.0, 0.0);
+        let badge = Rect {
+            x: math::float((f64::from(rect.x) + 14.0).trunc()),
+            y: math::float((f64::from(rect.y) + f64::from(rect.height) - 25.0).trunc()),
+            width: math::float((f64::from(size.x) + 19.0).max(42.0)),
+            height: 14.0,
+        };
+        draw.rounded_segments(badge, 0.35, 8, paint::color(0, 0, 0, 150), false)?;
+        draw.rounded_outline(
+            badge,
+            RoundedOutline {
+                roundness: 0.35,
+                segments: 8,
+                thickness: 1.5,
+                color: tint,
+            },
+        )?;
+        draw.circle(
+            Point {
+                x: math::float(f64::from(badge.x) + 6.0),
+                y: math::float(f64::from(badge.y) + 7.0),
+            },
+            2.6,
+            tint,
+        )?;
+        paint::text(
+            draw,
+            Point {
+                x: math::float(f64::from(badge.x) + 11.0),
+                y: math::float(f64::from(badge.y) + (14.0 - f64::from(size.y)) / 2.0),
+            },
+            paint::Text {
+                value: label,
+                font: Font::SemiBold,
+                size: 11.0,
+                spacing: 0.0,
+                color: tint,
+            },
+        )
     }
 }
