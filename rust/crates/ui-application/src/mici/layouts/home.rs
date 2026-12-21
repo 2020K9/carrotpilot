@@ -5,7 +5,7 @@ use openpilot_ui_framework::{
     assets::Texture,
     callback::Callback,
     canvas::Canvas,
-    draw::{Draw, RoundedOutline},
+    draw::{Draw},
     geometry::{Point, Rect},
     text::Font,
     text_layout::float,
@@ -329,46 +329,26 @@ impl Widget for Home {
             self.ip.render(frame, draw)?;
         }
         // Real internet reachability, in the free band at the left edge between the
-        // IP text (ends y+164) and the bottom icon row (starts y+192).
+        // IP text (ends y+164) and the bottom icon row (starts y+192): a small dot
+        // and label only, matching the on-road screen (no badge box or outline).
         let online = crate::net_status::online();
         let tint = crate::net_status::tint(online);
-        let label = crate::net_status::home_label(online);
-        let net = Rect {
-            x: rect.x + 8.0,
-            y: rect.y + rect.height - 74.0,
-            width: 150.0,
-            height: 24.0,
-        };
-        draw.rounded_segments(net, 0.35, 8, paint::color(0, 0, 0, 150), false)?;
-        draw.rounded_outline(
-            net,
-            RoundedOutline {
-                roundness: 0.35,
-                segments: 8,
-                thickness: 1.5,
-                color: tint,
-            },
-        )?;
-        draw.circle(
-            Point {
-                x: net.x + 10.0,
-                y: net.y + 12.0,
-            },
-            3.5,
-            tint,
-        )?;
+        let label = crate::net_status::label(online);
+        let dot_x = rect.x + 12.0;
+        let center_y = rect.y + rect.height - 62.0;
+        draw.circle(Point { x: dot_x, y: center_y }, 2.8, tint)?;
         let net_size =
-            openpilot_ui_framework::text_layout::measure(draw, Font::SemiBold, label, 15.0, 0.0);
+            openpilot_ui_framework::text_layout::measure(draw, Font::SemiBold, label, 12.0, 0.0);
         paint::text(
             draw,
             Point {
-                x: float(f64::from(net.x) + 20.0),
-                y: float(f64::from(net.y) + (24.0 - f64::from(net_size.y)) / 2.0),
+                x: dot_x + 6.8,
+                y: float(f64::from(center_y) - f64::from(net_size.y) / 2.0),
             },
             paint::Text {
                 value: label,
                 font: Font::SemiBold,
-                size: 15.0,
+                size: 12.0,
                 spacing: 0.0,
                 color: tint,
             },

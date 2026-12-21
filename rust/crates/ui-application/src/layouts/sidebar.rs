@@ -381,48 +381,26 @@ impl Widget for Sidebar {
             self.metric(draw, metric, rect.y + offset)?;
         }
         // Real internet reachability, in the free band below CONNECT and above the
-        // HOME button (y 860..1040).
-        let net = Rect {
-            x: rect.x + 30.0,
-            y: rect.y + 790.0,
-            width: 240.0,
-            height: 56.0,
-        };
-        draw.rounded_outline(
-            net,
-            RoundedOutline {
-                roundness: 0.3,
-                segments: 10,
-                thickness: 2.0,
-                color: paint::color(255, 255, 255, 85),
-            },
-        )?;
-        let tint = self.status.net.color;
-        draw.circle(
-            Point {
-                x: net.x + 24.0,
-                y: net.y + 28.0,
-            },
-            8.0,
-            tint,
-        )?;
-        let label = format!(
-            "{} {}",
-            self.context.tr(self.status.net.label),
-            self.context.tr(self.status.net.value)
-        );
+        // HOME button (y 860..1040): a small dot and label only, matching the road
+        // screen (no badge box or outline).
+        let online = crate::net_status::online();
+        let tint = crate::net_status::tint(online);
+        let label = self.context.tr(crate::net_status::label(online));
+        let dot_x = rect.x + 40.0;
+        let center_y = rect.y + 818.0;
+        draw.circle(Point { x: dot_x, y: center_y }, 4.2, tint)?;
         let size =
-            openpilot_ui_framework::text_layout::measure(draw, Font::SemiBold, &label, 28.0, 0.0);
+            openpilot_ui_framework::text_layout::measure(draw, Font::SemiBold, &label, 18.0, 0.0);
         paint::text(
             draw,
             Point {
-                x: float(f64::from(net.x) + 42.0),
-                y: float(f64::from(net.y) + (56.0 - f64::from(size.y)) / 2.0),
+                x: dot_x + 10.2,
+                y: float(f64::from(center_y) - f64::from(size.y) / 2.0),
             },
             Text {
                 value: &label,
                 font: Font::SemiBold,
-                size: 28.0,
+                size: 18.0,
                 spacing: 0.0,
                 color: tint,
             },

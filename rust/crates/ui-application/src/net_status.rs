@@ -47,21 +47,12 @@ pub fn probe() -> bool {
     })
 }
 
-/// Short label for the on-road badge.
-pub fn road_label(online: bool) -> &'static str {
+/// Unified short label drawn next to the status dot on every home and road screen.
+pub fn label(online: bool) -> &'static str {
     if online {
         "NET"
     } else {
         "NO NET"
-    }
-}
-
-/// Label for the home screen, where there is room for the full state.
-pub fn home_label(online: bool) -> &'static str {
-    if online {
-        "NET ONLINE"
-    } else {
-        "NET OFFLINE"
     }
 }
 
@@ -79,10 +70,8 @@ mod tests {
 
     #[test]
     fn labels_and_colors_follow_the_probe_result() {
-        assert_eq!(road_label(true), "NET");
-        assert_eq!(road_label(false), "NO NET");
-        assert_eq!(home_label(true), "NET ONLINE");
-        assert_eq!(home_label(false), "NET OFFLINE");
+        assert_eq!(label(true), "NET");
+        assert_eq!(label(false), "NO NET");
         assert_eq!(tint(true), ONLINE_COLOR);
         assert_eq!(tint(false), OFFLINE_COLOR);
         assert_ne!(ONLINE_COLOR, OFFLINE_COLOR);

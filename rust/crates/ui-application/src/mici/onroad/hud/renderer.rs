@@ -13,8 +13,8 @@ use openpilot_ui_framework::{
     animation::Filter,
     assets::Texture,
     canvas::Canvas,
-    draw::{Draw, RoundedOutline},
-    geometry::{Point, Rect},
+    draw::Draw,
+    geometry::Point,
     text::Font,
     text_layout,
     widget::{Frame, RenderResult, Widget, WidgetState},
@@ -317,47 +317,27 @@ impl Widget for Hud {
 }
 impl Hud {
     /// Real internet reachability in the free strip under the speed digits inside
-    /// the bottom-left speed panel (panel y 115..230; the digits end about y 214).
+    /// the bottom-left speed panel (panel ends height-10; the digits end about height-25):
+    /// a small dot and label only, matching the home screen (no badge box or outline).
     fn net(&self, draw: &mut dyn Draw) -> Result<(), Error> {
         let rect = self.state.rect;
         let online = crate::net_status::online();
         let tint = crate::net_status::tint(online);
-        let label = crate::net_status::road_label(online);
-        let size = text_layout::measure(draw, Font::SemiBold, label, 11.0, 0.0);
-        let badge = Rect {
-            x: math::float((f64::from(rect.x) + 14.0).trunc()),
-            y: math::float((f64::from(rect.y) + f64::from(rect.height) - 25.0).trunc()),
-            width: math::float((f64::from(size.x) + 19.0).max(42.0)),
-            height: 14.0,
-        };
-        draw.rounded_segments(badge, 0.35, 8, paint::color(0, 0, 0, 150), false)?;
-        draw.rounded_outline(
-            badge,
-            RoundedOutline {
-                roundness: 0.35,
-                segments: 8,
-                thickness: 1.5,
-                color: tint,
-            },
-        )?;
-        draw.circle(
-            Point {
-                x: math::float(f64::from(badge.x) + 6.0),
-                y: math::float(f64::from(badge.y) + 7.0),
-            },
-            2.6,
-            tint,
-        )?;
+        let label = crate::net_status::label(online);
+        let size = text_layout::measure(draw, Font::SemiBold, label, 12.0, 0.0);
+        let dot_x = math::float((f64::from(rect.x) + 19.0).trunc());
+        let center_y = math::float((f64::from(rect.y) + f64::from(rect.height) - 18.0).trunc());
+        draw.circle(Point { x: dot_x, y: center_y }, 2.8, tint)?;
         paint::text(
             draw,
             Point {
-                x: math::float(f64::from(badge.x) + 11.0),
-                y: math::float(f64::from(badge.y) + (14.0 - f64::from(size.y)) / 2.0),
+                x: dot_x + 6.8,
+                y: math::float(f64::from(center_y) - f64::from(size.y) / 2.0),
             },
             paint::Text {
                 value: label,
                 font: Font::SemiBold,
-                size: 11.0,
+                size: 12.0,
                 spacing: 0.0,
                 color: tint,
             },

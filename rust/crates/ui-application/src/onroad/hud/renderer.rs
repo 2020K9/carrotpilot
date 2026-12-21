@@ -289,45 +289,25 @@ impl Hud {
         Self::net(draw, rect, crate::net_status::online())
     }
     /// Real internet reachability, in the free strip under the left speed panel
-    /// (y 1013..1043 inside the 30 px frame; the panel ends at 1045 and alerts at 1010).
+    /// (inside the 30 px frame; alerts sit above it): a small dot and label only,
+    /// matching the home sidebar (no badge box or outline).
     fn net(draw: &mut dyn Draw, rect: Rect, online: bool) -> Result<(), Error> {
         let tint = crate::net_status::tint(online);
-        let label = crate::net_status::road_label(online);
-        let size = text_layout::measure(draw, Font::SemiBold, label, 26.0, 0.0);
-        let badge = Rect {
-            x: math::float(f64::from(rect.x) + 22.0),
-            y: math::float(f64::from(rect.y) + f64::from(rect.height) - 37.0),
-            width: math::float((f64::from(size.x) + 44.0).max(88.0)),
-            height: 30.0,
-        };
-        draw.rounded_segments(badge, 0.35, 8, paint::color(0, 0, 0, 150), false)?;
-        draw.rounded_outline(
-            badge,
-            RoundedOutline {
-                roundness: 0.35,
-                segments: 8,
-                thickness: 2.0,
-                color: tint,
-            },
-        )?;
-        draw.circle(
-            Point {
-                x: math::float(f64::from(badge.x) + 14.0),
-                y: math::float(f64::from(badge.y) + 15.0),
-            },
-            5.5,
-            tint,
-        )?;
+        let label = crate::net_status::label(online);
+        let size = text_layout::measure(draw, Font::SemiBold, label, 18.0, 0.0);
+        let dot_x = math::float(f64::from(rect.x) + 28.0);
+        let center_y = math::float(f64::from(rect.y) + f64::from(rect.height) - 22.0);
+        draw.circle(Point { x: dot_x, y: center_y }, 4.2, tint)?;
         paint::text(
             draw,
             Point {
-                x: math::float(f64::from(badge.x) + 28.0),
-                y: math::float(f64::from(badge.y) + (30.0 - f64::from(size.y)) / 2.0),
+                x: dot_x + 10.2,
+                y: math::float(f64::from(center_y) - f64::from(size.y) / 2.0),
             },
             paint::Text {
                 value: label,
                 font: Font::SemiBold,
-                size: 26.0,
+                size: 18.0,
                 spacing: 0.0,
                 color: tint,
             },
