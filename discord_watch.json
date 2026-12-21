@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-21T21:03:50+09:00",
+ "updated_at": "2026-12-21T21:23:18+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "d720c460dd753df447522de156a248b7d405958c",
-   "rust": "7388751b5fe0fe545a4272f3868df2cc996eb820"
+   "rust": "e1098f3beafaacbd6bc8cf076c54212f4dfcd16f"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -12,12 +12,12 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "f2924293ea019c41c49ae1fa6e6943dbab6e6451",
-   "happymaj11r/carrot-wip-model_selector": "bab543bbf382bf63780b9adb4b0369ddb765be2e",
+   "carrot-wip": "5c55396cd590caf98e4d7a8860989b003a348c70",
+   "happymaj11r/carrot-wip-model_selector": "3d4c599f490eedf1383946876fb78817edd6cb97",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "jominki354/web_token": "248e9b62c162534da99dd0f1c76020023ef48595",
+   "jominki354/web_token": "70be3a4f28cecc94c3aca2c58bbeb01a40543caf",
    "joongyu01/carrot-wip-dev": "ff24e5a7f58615d56f4039345ba5150d6ec6f5c6",
    "joongyu01/carrot-wip-optimized": "da376f1cf974d3fb6d6c71422bdf20bd62979e18",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
@@ -181,8 +181,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-21T21:03:50+09:00",
+  "updated_at": "2026-12-21T21:23:17+09:00",
   "runs": {
+   "50799757628": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "e1098f3beafaacbd6bc8cf076c54212f4dfcd16f",
+    "updated_at": "2026-12-21T12:23:07Z"
+   },
    "50792917698": {
     "notified": "completed",
     "conclusion": "success",
