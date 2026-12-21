@@ -137,8 +137,16 @@ impl Hud {
             Self::text(draw, &value, [x + 250.0, y - 45.0], 50.0, tint, [1.0, 5.0])?;
             Self::text(draw, &label, [x + 250.0, y - 100.0], 30.0, tint, [1.0, 5.0])?;
         }
-        let (mode, tint) = if self.debug_speed {
-            ("safe".into(), color(255, 165, 0, 230))
+        let cruise_color = if self.debug_speed {
+            None
+        } else {
+            common::carrot_cruise_color(&sm.state)?
+        };
+        let (mode, box_tint, text_tint, mode_size) = if self.debug_speed {
+            ("safe".into(), color(255, 165, 0, 230), common::WHITE, 32.0)
+        } else if let Some(cruise) = cruise_color {
+            // Carrot cruise standby/active: translucent box with the coloured label.
+            ("Carrot".into(), color(0, 0, 0, 166), cruise, 28.0)
         } else {
             let (text, tint) = match messages::longitudinal_plan(&sm.state)?.get_my_driving_mode() {
                 1 => ("eco", color(0, 255, 0, 200)),
@@ -147,7 +155,7 @@ impl Hud {
                 4 => ("high", color(255, 0, 0, 200)),
                 _ => ("", color(255, 255, 255, 200)),
             };
-            (self.context.tr(text), tint)
+            (self.context.tr(text), tint, common::WHITE, 32.0)
         };
         if !mode.is_empty() {
             Self::box_(
@@ -158,15 +166,15 @@ impl Hud {
                     width: 110.0,
                     height: 48.0,
                 },
-                tint,
+                box_tint,
                 (0.25, 8, 2.0, common::WHITE),
             )?;
             Self::text(
                 draw,
                 &mode,
                 [x - 50.0, y + 173.0],
-                32.0,
-                common::WHITE,
+                mode_size,
+                text_tint,
                 [2.0, 4.0],
             )?;
             if messages::gps_location(&sm.state)?.get_has_fix() {

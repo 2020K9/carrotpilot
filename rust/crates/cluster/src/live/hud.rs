@@ -74,6 +74,7 @@ impl Input {
         state.driving_mode = state
             .driving_mode
             .filter(|mode| (1..=4).contains(mode) && plan.alive && plan.valid);
+        state.carrot_cruise_color = self.carrot_cruise_color(car)?;
         state.cruise_override_kph = None;
         state.cruise_override_label = None;
         state.cruise_override_color_mode = 0;
@@ -100,6 +101,38 @@ impl Input {
             }
         }
         Ok(())
+    }
+    /// Parallax/Carrot cruise colour, same checks as carrot `cruise_display.py`.
+    fn carrot_cruise_color(&self, car: Data<'_>) -> Result<Option<[u8; 4]>, Error> {
+        let car_topic = self.subscriber.state.topic("carState")?;
+        if !(car_topic.valid && car_topic.alive) {
+            return Ok(None);
+        }
+        if car.flag("brakeHoldActive", false) || car.field("softHoldActive").int().unwrap_or(0) != 0
+        {
+            return Ok(None);
+        }
+        let waiting = Some([180, 180, 180, 230]);
+        let active = Some([0, 255, 0, 230]);
+        let section = car.field("parallaxAutoState").int().unwrap_or(0);
+        if section == 6 {
+            return Ok(waiting);
+        }
+        if matches!(section, 1 | 3 | 4 | 5) {
+            // A requested section alone does not mean the controller used it.
+            let control = self.subscriber.state.topic("carControl")?;
+            let applied = control.valid
+                && control.alive
+                && self
+                    .data("carControl")?
+                    .field("actuators")
+                    .flag("parallaxActive", false);
+            return Ok(if applied { active } else { waiting });
+        }
+        if section == 0 && car.field("carrotCruise").int().unwrap_or(0) != 0 {
+            return Ok(active);
+        }
+        Ok(None)
     }
     fn steering(
         &self,

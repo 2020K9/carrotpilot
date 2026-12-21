@@ -50,7 +50,7 @@ impl ClusterUiRenderer {
     /// Returns font, texture, TPMS, and native drawing failures.
     pub fn draw_speed_block(&mut self, state: &ClusterUiState, tpms_offset: f64) -> Result<()> {
         self.draw_speed_base(state)?;
-        self.draw_driving_mode_indicator(state.driving_mode)?;
+        self.draw_driving_mode_indicator(state.driving_mode, state.carrot_cruise_color)?;
         self.draw_model_traffic_state(state.traffic_state)?;
         if let Some(gap) = state.cruise_gap {
             self.draw_text_with_stroke(
@@ -158,18 +158,27 @@ impl ClusterUiRenderer {
         )
     }
 
-    fn draw_driving_mode_indicator(&mut self, mode: Option<i64>) -> Result<()> {
-        let (key, color) = match mode {
-            Some(1) => ("driving_mode_eco", [0, 255, 0, 200]),
-            Some(2) => ("driving_mode_safe", [255, 165, 0, 200]),
-            Some(3) => ("driving_mode_normal", [255, 255, 255, 200]),
-            Some(4) => ("driving_mode_sport", [255, 0, 0, 200]),
-            _ => return Ok(()),
-        };
-        let size = if self.language == "ko" {
-            SPEED_DRIVING_MODE_FONT_SIZE
+    fn draw_driving_mode_indicator(
+        &mut self,
+        mode: Option<i64>,
+        carrot_cruise_color: Option<[u8; 4]>,
+    ) -> Result<()> {
+        let (key, color, size) = if let Some(color) = carrot_cruise_color {
+            ("Carrot", color, 22.0)
         } else {
-            22.0
+            let (key, color) = match mode {
+                Some(1) => ("driving_mode_eco", [0, 255, 0, 200]),
+                Some(2) => ("driving_mode_safe", [255, 165, 0, 200]),
+                Some(3) => ("driving_mode_normal", [255, 255, 255, 200]),
+                Some(4) => ("driving_mode_sport", [255, 0, 0, 200]),
+                _ => return Ok(()),
+            };
+            let size = if self.language == "ko" {
+                SPEED_DRIVING_MODE_FONT_SIZE
+            } else {
+                22.0
+            };
+            (key, color, size)
         };
         self.draw_text_with_stroke(
             self.text(key),

@@ -130,6 +130,9 @@ pub struct ClusterUiState {
     pub display_speed_kph: Option<f64>,
     pub traffic_state: i64,
     pub driving_mode: Option<i64>,
+    /// Parallax/Carrot cruise colour (WAITING/ACTIVE) from carrot `cruise_display.py`.
+    #[serde(default)]
+    pub carrot_cruise_color: Option<[u8; 4]>,
     pub git_status: Option<GitBranchStatus>,
     pub actual_fps: Option<f64>,
     pub cluster_core_usage_text: Option<String>,

@@ -4,6 +4,47 @@ use openpilot_ui_framework::{draw::Draw, geometry::Rect, text::Font, text_layout
 
 pub const WHITE: u32 = color(255, 255, 255, 255);
 pub const GREEN: u32 = color(0, 255, 0, 230);
+/// Parallax/Carrot cruise waiting for the controller to apply it (carrot `cruise_display.py`).
+pub const CARROT_WAITING: u32 = color(180, 180, 180, 230);
+/// Parallax/Carrot cruise active (carrot `cruise_display.py`).
+pub const CARROT_ACTIVE: u32 = color(0, 255, 0, 230);
+
+/// Shared live Carrot cruise colour: same checks as carrot `cruise_display.py`.
+pub fn carrot_cruise_color(
+    state: &openpilot_messaging::state::State,
+) -> Result<Option<u32>, crate::Error> {
+    let car_topic = state.topic("carState")?;
+    if !(car_topic.valid && car_topic.alive) {
+        return Ok(None);
+    }
+    let car = messages::car_state(state)?;
+    if car.get_brake_hold_active() || car.get_soft_hold_active() != 0 {
+        return Ok(None);
+    }
+    let section = car.get_parallax_auto_state();
+    if section == 6 {
+        return Ok(Some(CARROT_WAITING));
+    }
+    if matches!(section, 1 | 3 | 4 | 5) {
+        // A requested section alone does not mean the controller used it.
+        let control = state.topic("carControl")?;
+        let applied = control.valid
+            && control.alive
+            && messages::car_control(state)?
+                .get_actuators()?
+                .get_parallax_active();
+        return Ok(Some(if applied {
+            CARROT_ACTIVE
+        } else {
+            CARROT_WAITING
+        }));
+    }
+    Ok(if section == 0 && car.get_carrot_cruise() != 0 {
+        Some(CARROT_ACTIVE)
+    } else {
+        None
+    })
+}
 
 pub fn torque(context: &Context) -> Result<f64, crate::Error> {
     let messages = context.messages.borrow();
@@ -67,32 +108,28 @@ pub fn gear(context: &Context) -> Result<String, crate::Error> {
 
 pub fn driving_mode(context: &Context) -> Result<(String, u32), crate::Error> {
     let messages = context.messages.borrow();
-    let car = messages::car_state(&messages.state)?;
+    let state = &messages.state;
+    let car = messages::car_state(state)?;
     let (text, tint) = if car.get_brake_hold_active() {
         ("brake hold", color(255, 0, 0, 230))
     } else if car.get_soft_hold_active() != 0 {
         ("soft hold", color(255, 165, 0, 230))
-    } else if matches!(car.get_parallax_auto_state(), 1 | 3..=6) {
-        let active = messages::car_control(&messages.state)?
-            .get_actuators()?
-            .get_parallax_active();
-        (
-            "carrot",
-            if active {
-                GREEN
-            } else {
-                color(180, 180, 180, 230)
-            },
-        )
-    } else if car.get_carrot_cruise() != 0 {
-        ("carrot", GREEN)
     } else {
-        match messages::longitudinal_plan(&messages.state)?.get_my_driving_mode() {
-            1 => ("eco", color(0, 255, 0, 200)),
-            2 => ("safe", color(255, 165, 0, 200)),
-            3 => ("norm", color(255, 255, 255, 200)),
-            4 => ("high", color(255, 0, 0, 200)),
-            _ => ("", color(255, 255, 255, 200)),
+        let car_topic = state.topic("carState")?;
+        let section = car.get_parallax_auto_state();
+        // OFF (2) hides the label; a dead or invalid carState does the same.
+        if section == 2 || !(car_topic.valid && car_topic.alive) {
+            ("", 0)
+        } else if let Some(tint) = carrot_cruise_color(state)? {
+            ("Carrot", tint)
+        } else {
+            match messages::longitudinal_plan(state)?.get_my_driving_mode() {
+                1 => ("eco", color(0, 255, 0, 200)),
+                2 => ("safe", color(255, 165, 0, 200)),
+                3 => ("norm", color(255, 255, 255, 200)),
+                4 => ("high", color(255, 0, 0, 200)),
+                _ => ("", color(255, 255, 255, 200)),
+            }
         }
     };
     Ok((context.tr(text), tint))

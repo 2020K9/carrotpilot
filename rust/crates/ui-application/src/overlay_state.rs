@@ -32,6 +32,8 @@ pub struct Key {
     pedals: [bool; 3],
     soft_hold: i16,
     carrot_cruise: i16,
+    parallax_auto_state: u8,
+    parallax_active: bool,
     x_state: i32,
     traffic: i32,
     throttle: bool,
@@ -67,6 +69,8 @@ impl Key {
             self.pedals[2],
             self.soft_hold,
             self.carrot_cruise,
+            self.parallax_auto_state,
+            self.parallax_active,
             self.x_state,
             self.traffic,
             self.throttle,
@@ -160,6 +164,15 @@ impl State {
             ],
             soft_hold: cs.get_soft_hold_active(),
             carrot_cruise: cs.get_carrot_cruise(),
+            parallax_auto_state: cs.get_parallax_auto_state(),
+            parallax_active: {
+                let control = sm.topic("carControl")?;
+                control.valid
+                    && control.alive
+                    && messages::car_control(sm)?
+                        .get_actuators()?
+                        .get_parallax_active()
+            },
             x_state: lp.get_x_state(),
             traffic: lp.get_traffic_state(),
             throttle: lp.get_allow_throttle(),
