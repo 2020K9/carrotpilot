@@ -414,7 +414,7 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 
 | Group | Parameters | Purpose |
 |---|---|---|
-| Information | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowPathEnd`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowRouteInfo`, `ShowPlotMode`, `ShowNavMap` | Debug, tire, time, lane, radar, and route information, map |
+| Information | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowPlotMode` | Debug, tire, time, lane, and radar information, diagnostic plots |
 | Path | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | Path shape and color by driving state |
 | Brightness/on-road view | `ShowCustomBrightness`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, camera/model composition, and the on-device camera while the external HUD is connected |
 | External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
@@ -439,8 +439,6 @@ Onroad, the main UI uses CPU 6 and the external HUD uses CPU 7 with low-priority
 | Orange | Relative lead speed `leadOne.vRel` (m/s) | Rate of change of lead acceleration `leadOne.jLead` (m/s³) |
 
 Negative relative speed means the gap is closing; positive relative speed means it is opening. Lead values display as zero when no lead is detected, and this setting changes only the diagnostic display, with no effect on vehicle control.
-
-An APN label remaining in the `ShowRouteInfo` description refers to route-input state. It is not an indication that CarrotMan or CarrotLink is supported.
 
 `ShowCameraWithCluster=0` keeps the existing default: while the external HUD is connected, the on-device camera is hidden. Set it to `1` to show the on-device camera video.
 
@@ -492,7 +490,7 @@ The 12 system settings cover recording, power, network, maps, sound, and softwar
 | Group | Parameters | Purpose |
 |---|---|---|
 | Recording and power | `RecordRoadCam`, `MaxTimeOffroadMin` | Road-camera storage and delayed shutdown |
-| Network and map | `HotspotOnBoot`, `MapboxStyle` | Boot hotspot and map background style |
+| Network and map | `ShowNavMap` | Driving-view map and Mapbox key registration |
 | Sound | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | Prompt language and volume |
 | Software | `SoftwareMenu` | Carrot Web software-menu availability |
 
