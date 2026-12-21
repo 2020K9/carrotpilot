@@ -21,6 +21,7 @@ pub struct Longitudinal {
     pub pid: Pid,
     pub last: f64,
     pub correction: f64,
+    pub parallax_trim: f64,
     pub stopping_accel: f64,
     pub reads: u8,
 }
@@ -56,6 +57,7 @@ impl Longitudinal {
             pid: Pid::new(config.long_gains.clone(), [-1e308, 1e308]),
             last: 0.,
             correction: 0.,
+            parallax_trim: 0.,
             stopping_accel: 0.,
             reads: 0,
         };
@@ -153,7 +155,7 @@ impl Longitudinal {
                 config.start_accel
             }
             State::Pid => {
-                let relief = if parallax.is_none() {
+                let relief = if parallax.is_none_or(|r| r.decel_only()) {
                     eligible_relief(config, input, limits[1])
                 } else {
                     0.
@@ -182,8 +184,16 @@ impl Longitudinal {
                 output
             }
         };
-        self.last = clip(output, limits[0], limits[1]);
-        Ok([self.last, acceleration, plan.jerk])
+        self.parallax_trim =
+            if active && self.state == State::Pid && !stop && (0. ..=0.2).contains(&input.plan_age)
+            {
+                crate::parallax::brake_trim(parallax, self.parallax_trim, output)
+            } else {
+                0.
+            };
+        let accel = clip(output - self.parallax_trim, limits[0], limits[1]);
+        self.last = if (accel as f32).is_finite() { accel } else { 0. };
+        Ok([accel, acceleration, plan.jerk])
     }
 }
 fn eligible_relief(config: &Config, input: &Inputs, upper: f64) -> f64 {

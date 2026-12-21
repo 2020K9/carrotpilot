@@ -363,7 +363,7 @@ impl Controls {
         // (aim, smoothing time constant applied to it)
         let (aim, filter) = if !lateral {
             (self.curvature, None)
-        } else if let Some(request) = parallax.filter(|request| request.mode == 2) {
+        } else if let Some(request) = parallax.filter(|request| request.steers()) {
             // Parallax steers in place of the model and of every correction
             // of the model's curvature; the limits below still apply.
             (request.curvature, None)
@@ -493,7 +493,7 @@ impl Controls {
             Some(tau) => smooth(aim, self.desired, tau),
             None => aim,
         };
-        let parallax_steers = lateral && parallax.is_some_and(|request| request.mode == 2);
+        let parallax_steers = lateral && parallax.is_some_and(|request| request.steers());
         if !lateral || self.lane_lines || self.config.meb() || parallax_steers {
             self.centering = Centering::default();
             self.centering_strength.pause();
@@ -675,7 +675,8 @@ impl Controls {
             // admitted native voice maneuvers drive the lane-change lamps.
             left: lane_lamps && input.model.lane_left,
             right: lane_lamps && input.model.lane_right,
-            parallax: parallax.is_some(),
+            parallax: parallax
+                .is_some_and(|r| !r.decel_only() || self.longitudinal.parallax_trim > 0.),
             assistant_id: if native_voice {
                 input.model.assistant_id.clone()
             } else {
