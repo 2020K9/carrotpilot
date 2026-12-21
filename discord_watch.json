@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-21T08:25:54+09:00",
+ "updated_at": "2026-12-21T11:25:25+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "849205eb4db486b153ae828ae79a49f8b0fddae1",
@@ -12,14 +12,14 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "faf688a0c94d92852a2d8c2875249f2d611bf709",
-   "happymaj11r/carrot-wip-model_selector": "63a4bdc0547852089a2793b5070aaba9ecdbac4c",
+   "carrot-wip": "97bd415b4cda1cdb5f4aad73aa364b6d5446014e",
+   "happymaj11r/carrot-wip-model_selector": "120aace670a6fea6d9a4d25dc733b4e92472e4b0",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
    "jominki354/web_token": "d572736421ec8c156ba3fda195bde73468c9679a",
    "joongyu01/carrot-wip-dev": "caa19a511491ddc6a72bd8987d6b0866f1bc1896",
-   "joongyu01/carrot-wip-optimized": "eaff66c8ea5d69d1f97585029d3a4fdfad6c12db",
+   "joongyu01/carrot-wip-optimized": "59b70b09d2bd904696162d079574fbd32ba525bf",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
    "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45"
@@ -140,7 +140,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "6071885fed296063dca74958c327ed8333a820c6",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "b855ce6f0c3396cbcc259e8428ca89e80de8ed53",
+   "master-jh": "814cc1bb2f8e9cd990f41837e43f345eb34d3acf",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "4c106d277fba71ef635b3f3693fec318ee26e63f",
@@ -175,7 +175,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-21T08:25:54+09:00",
+  "updated_at": "2026-12-21T11:25:25+09:00",
   "runs": {
    "50591537377": {
     "notified": "completed",
