@@ -55,6 +55,25 @@ log=$store/build.log
 # while a build runs on a comma that booted on its RTC's date, which made
 # "Build complete in 10261201s".
 uptime_s() { cut -d. -f1 /proc/uptime; }
+# unzstd_stream: decompress stdin to stdout. AGNOS 20.8 dropped the zstd
+# program, so its Python environment's zstandard module is used instead.
+unzstd_stream() {
+  if command -v zstd > /dev/null; then
+    zstd -dcq -T0
+    return
+  fi
+  local python
+  for python in /usr/local/venv/bin/python3 python3; do
+    "$python" -I -c 'import zstandard' 2> /dev/null || continue
+    "$python" -I -c '
+import sys, zstandard
+zstandard.ZstdDecompressor().copy_stream(sys.stdin.buffer, sys.stdout.buffer)
+'
+    return
+  done
+  echo 'Neither zstd nor the Python zstandard module is installed' >&2
+  return 127
+}
 started=$(uptime_s)
 export LD_LIBRARY_PATH="$root/rust/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
@@ -186,7 +205,7 @@ clock_floor
 unpack() {  # bundle destination
   local name=$1 destination=$2
   mkdir -p "$destination" || return 1
-  cat device-inputs/"$name".tar.zst.* | zstd -dc -T0 | tar -x -C "$destination"
+  cat device-inputs/"$name".tar.zst.* | unzstd_stream | tar -x -C "$destination"
 }
 bundle_id() { grep " $1\.tar\.zst\." device-inputs/MANIFEST | sha256sum | cut -d' ' -f1; }
 # The path stays the same across SDK updates so cargo reuses what did not change.
@@ -371,6 +390,9 @@ items = items[:5]
 items.append({"key": "local", "label": "Local build", "hint": "Compile here - 5-15 min"})
 print(json.dumps(items, ensure_ascii=False))
 ' "${head:0:12}" 2>> "$log") || options=
+  if (( ! can_compile )); then
+    options=$(python3 -I -c 'import json,sys; print(json.dumps([x for x in json.loads(sys.argv[1]) if x.get("key") != "local"], ensure_ascii=False))' "$options" 2>> "$log") || options=
+  fi
   if [[ -z $options ]]; then
     status 'Previous prebuild list unavailable'
     failure_detail='Could not load the previous prebuild list.\n(Check the GitHub connection)'
@@ -391,11 +413,48 @@ print(json.dumps(items, ensure_ascii=False))
   esac
 }
 
+# AGNOS 20.8 ships neither GCC nor CMake, so there the prebuilt runtime is the
+# only one that can be installed.
+can_compile=0
+[[ -x /usr/bin/gcc ]] && can_compile=1
+
+# A Python carrot branch builds with SCons, which writes these tracked files
+# again. They counted as local source changes: the prebuilt was refused and a
+# device without a compiler stopped at "Compilation failed". No binary is built
+# from them, but the car's DBC is read from here, so this commit's own files
+# have to be back. What they replace is kept in STORE/restored-files.diff.
+restore_build_output() {
+  local files=(':(glob)opendbc_repo/opendbc/dbc/*_generated.dbc'
+    ':(glob)openpilot/selfdrive/assets/fonts/*.fnt'
+    ':(glob)openpilot/selfdrive/assets/fonts/*.png')
+  git diff --quiet HEAD -- "${files[@]}" 2>> "$log" && return 0
+  status 'Restoring generated DBC and font files'
+  git diff --binary HEAD -- "${files[@]}" > "$store/restored-files.diff" 2>> "$log"
+  git checkout -q HEAD -- "${files[@]}" 2>> "$log" || status 'Could not restore the generated files'
+}
+restore_build_output
+if (( ! can_compile )); then
+  changes=$(git diff --name-only HEAD -- . ':(exclude)*.onnx' \
+    ':(exclude)openpilot/selfdrive/carrot/web/assets/alert_camera.svg' \
+    ':(exclude)openpilot/selfdrive/carrot/web/assets/alert_police.svg' 2>> "$log") ||
+    changes='unknown (git diff failed)'
+  if [[ -n $changes ]]; then
+    echo "[$(($(uptime_s) - started))s] Changed files: $(head -n 10 <<< "$changes" | paste -sd ' ')" >> "$log"
+    status 'This OS cannot compile local source changes: using the prebuilt runtime'
+    export CARROT_PREBUILT_IGNORE_LOCAL=1
+  fi
+fi
+
 main_detail="New version ${head:0:9} is available.
 Choose how to install it.
 (No touch: try prebuild only)"
-main_options='[{"key":"prebuild","label":"Install prebuild","hint":"Download prebuilt files - about 30s"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
-fail_options='[{"key":"retry","label":"Retry","hint":"Retry the prebuild for this commit"},{"key":"previous","label":"Previous prebuild","hint":"Pick a recently published build"},{"key":"reselect","label":"Choose again","hint":"Back to the prebuild/local choice"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
+if (( can_compile )); then
+  main_options='[{"key":"prebuild","label":"Install prebuild","hint":"Download prebuilt files - about 30s"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
+  fail_options='[{"key":"retry","label":"Retry","hint":"Retry the prebuild for this commit"},{"key":"previous","label":"Previous prebuild","hint":"Pick a recently published build"},{"key":"reselect","label":"Choose again","hint":"Back to the prebuild/local choice"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
+else
+  main_options='[{"key":"prebuild","label":"Install prebuild","hint":"Download prebuilt files - about 30s"},{"key":"previous","label":"Previous prebuild","hint":"Pick a recently published build"}]'
+  fail_options='[{"key":"retry","label":"Retry","hint":"Retry the prebuild for this commit"},{"key":"previous","label":"Previous prebuild","hint":"Pick a recently published build"},{"key":"reselect","label":"Choose again","hint":"Back to the install choice"}]'
+fi
 
 mode=prebuild
 if ask_choice 'Update install method' "$main_detail" "$main_options" 30 auto; then
@@ -406,6 +465,13 @@ while [[ $mode != local ]]; do
   if [[ $mode == prebuild ]]; then
     prebuild_once; rc=$?
     (( rc == 0 )) && finish_prebuild
+    if (( ! can_compile )) && (( rc == 5 || rc == 6 )); then
+      # Compiling cannot work here, so wait: a phone's hotspot or the home
+      # Wi-Fi may come up minutes after the start. Port 6999 stays open.
+      status "Waiting for the prebuilt runtime for ${head:0:9} (no compiler on this OS)"
+      sleep 5
+      continue
+    fi
     status "Prebuild not usable (exit $rc)"
     failure_text "$rc"
   fi
@@ -427,6 +493,10 @@ while [[ $mode != local ]]; do
   esac
 done
 
+if (( ! can_compile )); then
+  fail 'No prebuilt runtime for this version, and this OS cannot compile it.
+Restart later with internet, or choose another version on port 6999.'
+fi
 # Same compiler, linker, feature flags, SDK paths and cargo profile as
 # rust/tools/prebuild_arm64.sh uses on the ARM64 runner, so a prebuilt set and
 # a local build are the same binaries.

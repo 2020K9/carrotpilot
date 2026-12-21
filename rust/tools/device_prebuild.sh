@@ -47,6 +47,34 @@
 # 6 download or digest failed, 7 ABI or dependency check failed.
 set -uo pipefail
 
+# unzstd_stream: decompress stdin to stdout. AGNOS 20.8 dropped the zstd
+# program, so its Python environment's zstandard module is used instead.
+unzstd_stream() {
+  if command -v zstd > /dev/null; then
+    zstd -dcq -T0
+    return
+  fi
+  local python
+  for python in /usr/local/venv/bin/python3 python3; do
+    "$python" -I -c 'import zstandard' 2> /dev/null || continue
+    "$python" -I -c '
+import sys, zstandard
+zstandard.ZstdDecompressor().copy_stream(sys.stdin.buffer, sys.stdout.buffer)
+'
+    return
+  done
+  echo 'Neither zstd nor the Python zstandard module is installed' >&2
+  return 127
+}
+has_unzstd() {
+  command -v zstd > /dev/null && return 0
+  local python
+  for python in /usr/local/venv/bin/python3 python3; do
+    "$python" -I -c 'import zstandard' 2> /dev/null && return 0
+  done
+  return 1
+}
+
 head= root=. bin=rust/bin store= os=
 base=${CARROT_PREBUILT_URL:-https://github.com/2020K9/carrotpilot/releases/download}
 log= bundle= manifest_file= network_wait=20 network_interval=1 from= list=0 limit=4
@@ -145,8 +173,12 @@ now_cs() { awk '{printf "%d\n", int($1 * 100 + 0.5)}' /proc/uptime 2>/dev/null |
 # comma is running something no release was built from.
 [[ -d $bin && ! -L $bin ]] || refuse 3 'no runtime directory to install into'
 [[ -f $bin/.assets ]] || refuse 3 'runtime files are not unpacked yet'
-git diff --quiet HEAD -- . ':(exclude)docs/**' ||
-  refuse 3 'the checkout has local changes'
+if [[ ${CARROT_PREBUILT_IGNORE_LOCAL:-0} != 1 ]]; then
+  git diff --quiet HEAD -- . ':(exclude)docs/**' ':(exclude)*.onnx' \
+    ':(exclude)openpilot/selfdrive/carrot/web/assets/alert_camera.svg' \
+    ':(exclude)openpilot/selfdrive/carrot/web/assets/alert_police.svg' ||
+    refuse 3 'the checkout has local changes'
+fi
 [[ $(git rev-parse HEAD 2>/dev/null) == "$head" ]] || refuse 3 'the checkout moved'
 
 for tool in sha256sum python3 tar; do
@@ -265,7 +297,7 @@ fetch_binaries() {
     mark 3
     return 1
   fi
-  command -v zstd > /dev/null || { note 'no zstd for the .zst binaries'; release_cache_lock; mark 6; return 1; }
+  has_unzstd || { note 'neither zstd nor Python zstandard for the .zst binaries'; release_cache_lock; mark 6; return 1; }
   say "prebuilt runtime: $total of $all binaries to download ($((bytes / 1000000)) MB unpacked)"
   for name in "${need[@]}"; do
     count=$((count + 1))
@@ -273,7 +305,7 @@ fetch_binaries() {
     local out=$cache/.$name.tmp
     if ! curl -fsSL --retry 2 --connect-timeout 10 --max-time 600 \
          --speed-limit 50000 --speed-time 30 "$base/$tag/$name.zst" 2>> "$log" |
-         zstd -dcq > "$out"; then
+         unzstd_stream > "$out"; then
       note "download or decompression of $name failed"
       rm -f -- "$out"
       release_cache_lock
@@ -423,8 +455,8 @@ PY
     [[ $got_size == "$want_size" ]] || { note "$key of $short is $got_size bytes, manifest says $want_size"; mark 6; continue; }
     [[ $(digest "$candidate") == "$want_sha" ]] || { note "$key digest of $short mismatched"; mark 6; continue; }
     if [[ $key == tar.zst ]]; then
-      command -v zstd > /dev/null || { note 'no zstd for the zst archive'; mark 6; continue; }
-      zstd -t -q "$candidate" >> "$log" 2>&1 || { note "the zst archive of $short is corrupt"; mark 6; continue; }
+      has_unzstd || { note 'neither zstd nor Python zstandard for the zst archive'; mark 6; continue; }
+      unzstd_stream < "$candidate" > /dev/null 2>> "$log" || { note "the zst archive of $short is corrupt"; mark 6; continue; }
     fi
     local tree_candidate=$work/tree-$short-$key
     mkdir -p "$tree_candidate" || return 2
