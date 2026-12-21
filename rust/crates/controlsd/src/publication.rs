@@ -136,6 +136,7 @@ pub fn publish(
         cs.set_uf_accel_cmd(controls.longitudinal.pid.f as f32);
         write_monitoring_decel(input, cs.reborrow());
         cs.set_active_lane_line(controls.lane_lines);
+        cs.set_parallax_steering_active(command.parallax_steering);
         lateral(
             controls,
             &command.log,

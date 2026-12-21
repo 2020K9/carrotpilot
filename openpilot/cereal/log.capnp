@@ -875,6 +875,9 @@ struct ControlsState @0x97ff69c53601abf1 {
   forceDecel @51 :Bool;
 
   activeLaneLine @67 : Bool;
+  # Fork: upstream carrot-wip uses @68, which this fork already uses for
+  # desiredCurvatureTarget. Appended at the next free ordinal.
+  parallaxSteeringActive @76 :Bool; # lateral selection only, independent of longitudinal trim
 
   # *********** Fork (K9 audit): applied lateral tuning ***********
   # The tuning controlsd actually ran on this frame, after the
@@ -1295,6 +1298,19 @@ struct ModelDataV2 {
   # e2e lateral planner
   action @26: Action;
   parallax @28 :ParallaxOutput;
+  nooReadout @29 :NooReadout;
+
+  # Curvature in 1/m at the on-device NOO readout boundary. The Jetson
+  # turn/curb merge has already run. These are not unmodified stock outputs.
+  struct NooReadout {
+    present @0 :Bool;
+    baseBefore @1 :Float32;
+    baseAfter @2 :Float32;
+    baseActive @3 :Bool;
+    parallaxBefore @4 :Float32;
+    parallaxAfter @5 :Float32; # before highway lane assist
+    parallaxActive @6 :Bool; # readout applied, not controls acceptance
+  }
 
   lateralPlannerSolutionDEPRECATED @25: Deprecated.LateralPlannerSolution;
 
@@ -1409,6 +1425,8 @@ struct ModelDataV2 {
     parallaxCurvature @6 :Float32;
     parallaxShouldStop @7 :Bool;
     parallaxSection @8 :UInt8; # mode 3 section echoed for stale request rejection
+    headCurvature @9 :Float32; # Parallax steering candidate before highway lane centering
+    laneAssistOn @10 :Bool; # driver preference, independent of eligibility or fade
   }
 
   # What the Parallax head and the Springbock NOO v8 read-out answered for this

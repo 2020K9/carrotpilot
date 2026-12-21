@@ -120,7 +120,12 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
             }
         });
     let external = crate::wire::external_route_connected(&owner.serv);
-    let stock = owner.serv.vehicle_tbt.active || owner.serv.vehicle_tbt.guidance.is_some();
+    // K9 fork: stock navigation active comes from carState, not the newer
+    // upstream VehicleNaviRouteDrive/vehicle_tbt tracker.
+    let stock = inputs
+        .car
+        .as_ref()
+        .is_some_and(|car| car.vehicle_navi_active);
     if let Some((coordinates, id)) =
         owner
             .route

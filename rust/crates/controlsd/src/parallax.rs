@@ -109,6 +109,9 @@ mod tests {
         fn integer(&mut self, _: &'static str) -> Result<i32, Error> {
             Ok(self.0)
         }
+        fn integer_or(&mut self, _: &'static str, _: i32) -> Result<i32, Error> {
+            Ok(self.0)
+        }
         fn float(&mut self, _: &'static str) -> Result<f64, Error> {
             Ok(0.)
         }

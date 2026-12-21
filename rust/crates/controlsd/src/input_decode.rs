@@ -34,6 +34,9 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         lane_change: meta.get_lane_change_state() != Ok(log_capnp::LaneChangeState::Off),
         lane_change_starting: meta.get_lane_change_state()
             == Ok(log_capnp::LaneChangeState::LaneChangeStarting),
+        lane_change_finishing: meta.get_lane_change_state()
+            == Ok(log_capnp::LaneChangeState::LaneChangeFinishing),
+        meta_desire: ordinal(meta.get_desire()),
         lane_left: meta.get_lane_change_direction() == Ok(log_capnp::LaneChangeDirection::Left),
         lane_right: meta.get_lane_change_direction() == Ok(log_capnp::LaneChangeDirection::Right),
         assistant_id: meta

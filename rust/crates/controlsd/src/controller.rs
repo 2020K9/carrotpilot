@@ -33,6 +33,8 @@ pub struct Command {
     pub right: bool,
     /// Parallax's request is in this command.
     pub parallax: bool,
+    /// Parallax steering is actually steering this frame (not yielded).
+    pub parallax_steering: bool,
     /// `carControl.assistantLaneSignalId` for a native voice indicator.
     pub assistant_id: String,
     pub accel: f32,
@@ -93,6 +95,8 @@ pub struct Controls {
     pub physical_hold: crate::physical_hold::HoldReader,
     /// Stage 1 PIF shadow learner (see pif.rs): reads the loop, writes a log.
     pub pif: crate::pif::Pif,
+    /// carrot-wip ParallaxSteering lateral selection (driver/lane-change yield).
+    pub parallax_steering: crate::parallax_steering::ParallaxSteering,
 }
 impl Controls {
     pub fn new(
@@ -163,6 +167,7 @@ impl Controls {
             physical_hold,
             // A per-process value: two controlsd runs must not share a counter.
             pif: crate::pif::Pif::new((crate::platform::monotonic() * 1000.) as u64 as u32),
+            parallax_steering: crate::parallax_steering::ParallaxSteering::default(),
         })
     }
     pub fn control(
@@ -333,6 +338,9 @@ impl Controls {
             cs.cruise * (1. / 3.6),
         )?;
         let parallax = crate::parallax::candidate(input, longitudinal, params)?;
+        let use_px_steering =
+            self.parallax_steering
+                .select(input.now, cs, &input.model, parallax, lateral);
         let [accel, target, jerk] =
             self.longitudinal
                 .update(&self.config, params, longitudinal, input, parallax, limits)?;
@@ -363,10 +371,21 @@ impl Controls {
         // (aim, smoothing time constant applied to it)
         let (aim, filter) = if !lateral {
             (self.curvature, None)
-        } else if let Some(request) = parallax.filter(|request| request.steers()) {
+        } else if use_px_steering {
             // Parallax steers in place of the model and of every correction
-            // of the model's curvature; the limits below still apply.
-            (request.curvature, None)
+            // of the model's curvature; the limits below still apply. The
+            // ParallaxSteering filter fades out before bends on straights.
+            let raw = parallax.map_or(input.model.desired_curvature, |request| request.curvature);
+            (
+                crate::parallax_steering::ParallaxSteering::target(
+                    cs,
+                    &input.model,
+                    raw,
+                    self.desired,
+                    0.01,
+                ),
+                None,
+            )
         } else if self.config.meb() {
             if input.lateral.lane_lines && !input.lateral.curvatures.is_empty() {
                 (lag()?, Some(tau))
@@ -493,8 +512,7 @@ impl Controls {
             Some(tau) => smooth(aim, self.desired, tau),
             None => aim,
         };
-        let parallax_steers = lateral && parallax.is_some_and(|request| request.steers());
-        if !lateral || self.lane_lines || self.config.meb() || parallax_steers {
+        if !lateral || self.lane_lines || self.config.meb() || use_px_steering {
             self.centering = Centering::default();
             self.centering_strength.pause();
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
@@ -677,6 +695,7 @@ impl Controls {
             right: lane_lamps && input.model.lane_right,
             parallax: parallax
                 .is_some_and(|r| !r.decel_only() || self.longitudinal.parallax_trim > 0.),
+            parallax_steering: self.parallax_steering.active,
             assistant_id: if native_voice {
                 input.model.assistant_id.clone()
             } else {

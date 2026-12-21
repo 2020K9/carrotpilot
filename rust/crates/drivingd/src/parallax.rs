@@ -65,6 +65,10 @@ pub struct Answer {
     wide: f32,
     noo_action: f32,
     stock_action: f32,
+    /// The NOO read-out ran for this frame.
+    noo_run: bool,
+    /// The read-out used Parallax's own curvature as its steering input.
+    steering_with_parallax: bool,
 }
 
 /// Carrot Cruise: disabled, longitudinal, longitudinal and steering, or automatic.
@@ -131,6 +135,9 @@ pub struct Parallax {
     forecast: Option<Forecast>,
     received: f64,
     spent: Duration,
+    /// ParallaxLaneAssist: read at most once per second, default on.
+    lane_assist_on: bool,
+    lane_assist_at: f64,
 }
 
 impl Parallax {
@@ -159,6 +166,8 @@ impl Parallax {
             forecast: None,
             received: 0.,
             spent: Duration::ZERO,
+            lane_assist_on: true,
+            lane_assist_at: f64::NEG_INFINITY,
         })
     }
     /// The peer's model starts from an empty history.
@@ -184,6 +193,14 @@ impl Parallax {
         frame: Frame,
         now: f64,
     ) -> Result<Option<f64>, Error> {
+        if now - self.lane_assist_at >= 1. {
+            self.lane_assist_at = now;
+            self.lane_assist_on = params
+                .get("ParallaxLaneAssist")
+                .ok()
+                .flatten()
+                .is_none_or(|value| value.as_slice() == b"1");
+        }
         if now - self.mode_at >= 1. {
             let next = mode(params);
             if (self.mode == 0) != (next == 0) {
@@ -384,6 +401,7 @@ impl Parallax {
             wide: row.wide,
             noo_action: row.values.get(2062).copied().unwrap_or_default(),
             stock_action: row.stock_action,
+            noo_run: noo,
             ..Answer::default()
         };
         let Some((frame, motion)) = &self.sample else {
@@ -408,7 +426,9 @@ impl Parallax {
                     )
                 };
                 answer.noo_curvature = select(&mut self.alone, None);
-                answer.steering = select(&mut self.both, own);
+                let steering = select(&mut self.both, own);
+                answer.steering_with_parallax = own.is_some() && steering.is_some();
+                answer.steering = steering;
             }
             let expected = wire_mode(car, self.mode);
             answer.prediction = host_action
@@ -444,7 +464,9 @@ impl Parallax {
                 )
             };
             answer.noo_curvature = select(&mut self.alone, None);
-            answer.steering = select(&mut self.both, own);
+            let steering = select(&mut self.both, own);
+            answer.steering_with_parallax = own.is_some() && steering.is_some();
+            answer.steering = steering;
         }
         answer.prediction = forecast.map(|(f, a, s)| Prediction::Local(f, a, s));
         Ok(answer)
@@ -500,21 +522,53 @@ impl Parallax {
                 right: &right,
                 probability: f64::from(prediction.lane_prob[3].max(prediction.lane_prob[5])),
             }),
+            self.lane_assist_on,
         );
-        if let Some(pred) = request {
-            let (accel, own_curvature, should_stop) = match pred {
-                Prediction::Local(_, own, _) => (own.acceleration, own.curvature, own.should_stop),
-                Prediction::Host(own, _) => (own.acceleration, own.curvature, own.should_stop),
-            };
+        let own_head = answer.prediction.as_ref().map(|pred| match pred {
+            Prediction::Local(_, own, _) => f64::from(own.curvature),
+            Prediction::Host(own, _) => f64::from(own.curvature),
+        });
+        let steer_curvature = (request.is_some() && steers(self.mode, section))
+            .then(|| answer.steering.unwrap_or_else(|| own_head.unwrap_or(0.)));
+        {
             let mut action = model.reborrow().get_action()?;
-            action.set_parallax_mode(self.mode);
-            action.set_parallax_acceleration(accel);
-            action.set_parallax_section(section);
-            action.set_parallax_should_stop(should_stop && !matches!(section, 4 | 5));
-            if steers(self.mode, section) {
-                let curvature = answer.steering.unwrap_or_else(|| f64::from(own_curvature));
-                action.set_parallax_curvature((curvature + correction) as f32);
+            action.set_lane_assist_on(self.lane_assist_on);
+            if let Some(pred) = request {
+                let (accel, _own_curvature, should_stop) = match pred {
+                    Prediction::Local(_, own, _) => {
+                        (own.acceleration, own.curvature, own.should_stop)
+                    }
+                    Prediction::Host(own, _) => (own.acceleration, own.curvature, own.should_stop),
+                };
+                action.set_parallax_mode(self.mode);
+                action.set_parallax_acceleration(accel);
+                action.set_parallax_section(section);
+                action.set_parallax_should_stop(should_stop && !matches!(section, 4 | 5));
+                if let Some(curvature) = steer_curvature {
+                    // ParallaxLaneAssist: headCurvature is the request before
+                    // highway lane centering; the logged action includes it.
+                    action.set_head_curvature(curvature as f32);
+                    action.set_parallax_curvature((curvature + correction) as f32);
+                }
             }
+        }
+        {
+            let (parallax_before, parallax_after, parallax_active) = match steer_curvature {
+                Some(curvature) => (
+                    own_head.unwrap_or(0.),
+                    curvature,
+                    answer.steering_with_parallax && answer.steering.is_some(),
+                ),
+                None => (0., 0., false),
+            };
+            let mut trace = model.reborrow().init_noo_readout();
+            trace.set_present(answer.noo_run);
+            trace.set_base_before(model_curvature as f32);
+            trace.set_base_active(answer.noo_curvature.is_some());
+            trace.set_base_after(answer.noo_curvature.unwrap_or(model_curvature) as f32);
+            trace.set_parallax_before(parallax_before as f32);
+            trace.set_parallax_after(parallax_after as f32);
+            trace.set_parallax_active(parallax_active);
         }
         let mut out = model.init_parallax();
         out.set_model_curvature(model_curvature as f32);

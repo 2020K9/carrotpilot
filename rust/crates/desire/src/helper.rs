@@ -62,6 +62,10 @@ pub struct DesireHelper {
     pub atc_retry_timer: f64,
     /// Driver torque cancels of this ATC request; ATC_CANCELS_MAX stops the retries.
     pub atc_cancels: u8,
+    /// A physical driver lane request is still being confirmed during the
+    /// wait; an explicit ATC turn must not be treated as a new lane change.
+    #[serde(skip)]
+    waiting_driver_request: bool,
     #[serde(skip)]
     stalk_counts: Option<[u8; 2]>,
     #[serde(skip)]
@@ -212,6 +216,7 @@ impl Default for DesireHelper {
             merge_done: false,
             atc_retry_timer: 0.0,
             atc_cancels: 0,
+            waiting_driver_request: false,
             fork_against: 0.0,
             stalk_counts: None,
             queued_lane_change: 0,
@@ -1108,6 +1113,18 @@ impl DesireHelper {
             self.tesla_app_request(input, remote.as_deref(), driver, stalk_press);
         }
         let (atc, atc_enabled) = self.atc_blinker(&input.navigation, driver, remote.as_deref());
+        // A tap can finish before the lamp does. Preserve physical driver
+        // ownership for the entire wait, even with matching turn guidance.
+        let confirmed_driver = lever != 0
+            || physical_stalk_press != 0
+            || (car.turn_signal_driver_valid
+                && car.turn_signal_driver_direction == self.driver_blinker_state);
+        if previous_state != State::PreLaneChange {
+            self.waiting_driver_request = false;
+        }
+        if driver_enabled && (confirmed_driver || remote.is_some()) {
+            self.waiting_driver_request = true;
+        }
         if assistant_direction.is_some() {
             // Voice intent travels as a synthesized remote event; it has its
             // own admission and lamp, so it is not a Bluetooth request.
@@ -1293,6 +1310,45 @@ impl DesireHelper {
             if self.press_unmasked && new_type == Maneuver::Turn && atc != blinker {
                 new_type = Maneuver::LaneChange;
             }
+            // At an explicit turn, an opening can pass the 2.5 m lane gate
+            // before it passes the turn classifier's 4 m gate. Keep waiting for
+            // that classifier instead of latching a new automatic lane change.
+            // Never interrupt a crossing, promote a fork, or reinterpret a lever.
+            let target_left = blinker == 1;
+            let target_bsd = if target_left {
+                car.left_blindspot
+            } else {
+                car.right_blindspot
+            };
+            let pending_turn = atc_enabled
+                && !self.waiting_driver_request
+                && !driver_enabled
+                && remote.is_none()
+                && assistant_direction.is_none()
+                && self.carrot_lane_change_count == 0
+                && self.tesla.app_direction == 0
+                && side.is_some()
+                && self.lane_change_state == State::PreLaneChange
+                && self.atc_type == if target_left { "turn left" } else { "turn right" }
+                && (0. ..=40.).contains(&input.navigation.x_dist_to_turn);
+            if pending_turn && new_type == Maneuver::Turn {
+                let clear = vehicle_ready
+                    && car.can_valid
+                    && !target_bsd
+                    && side.is_some_and(|side| {
+                        !side.side_object_detected && side.bsd_hold_counter == 0
+                    })
+                    && !(car.steering_pressed
+                        && if target_left {
+                            car.steering_torque < 0.
+                        } else {
+                            car.steering_torque > 0.
+                        })
+                    && target_front_clear(&input, target_left);
+                if !clear {
+                    new_type = Maneuver::LaneChange;
+                }
+            }
             lever_decided_turn = lever_type == Some(LeverChoice::Turn);
             if self.maneuver_type == Maneuver::LaneChange
                 && new_type == Maneuver::Turn
@@ -1469,6 +1525,9 @@ impl DesireHelper {
                                     blinker,
                                 );
                                 if self.noo_line_blocked {
+                                    can_start = false;
+                                }
+                                if pending_turn && !torque {
                                     can_start = false;
                                 }
                                 if can_start
@@ -2009,6 +2068,41 @@ fn turn_near(nav: &crate::types::Navigation, side: u8, v_ego: f64) -> bool {
     nav.x_turn_info != i32::from(side)
         || !distance.is_finite()
         || distance <= base.max(v_ego.max(0.0) * seconds)
+}
+
+/// carrot `atc_gap.target_front_clear`: nearby vehicles in the target side's
+/// radar leads must not be closer than FRONT_GAP_MIN_M now or after
+/// FRONT_PREDICT_SEC. Rear distances are OEM BSD, not this gate.
+fn target_front_clear(input: &Input, left: bool) -> bool {
+    const FRONT_GAP_MIN_M: f64 = 5.;
+    const FRONT_PREDICT_SEC: f64 = 3.;
+    let index = usize::from(!left);
+    for lead in input.objects[index]
+        .iter()
+        .chain(std::iter::once(&input.leads[index]))
+    {
+        if !lead.status {
+            continue;
+        }
+        let distance = lead.d_rel;
+        if !distance.is_finite() {
+            return false;
+        }
+        if distance < 0. {
+            continue;
+        }
+        let Some(relative_speed) = lead.v_rel else {
+            return false;
+        };
+        if !relative_speed.is_finite() {
+            return false;
+        }
+        if distance < FRONT_GAP_MIN_M || distance + relative_speed * FRONT_PREDICT_SEC < FRONT_GAP_MIN_M
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn classify(

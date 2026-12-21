@@ -31,6 +31,9 @@ pub struct CarState {
     pub vehicle_navi_junction_distance: f64,
     pub vehicle_navi_junction_lane: u8,
     pub vehicle_navi_frw_info: u8,
+    /// Stock navigation lane class: highway (naviMotorway) and controlled access road.
+    pub navi_motorway: bool,
+    pub vehicle_navi_controlled_access_road: bool,
     pub gas_pressed: bool,
     pub brake_pressed: bool,
     pub steering_pressed: bool,

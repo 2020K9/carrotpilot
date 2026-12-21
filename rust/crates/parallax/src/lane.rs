@@ -97,7 +97,16 @@ impl Default for LaneAssist {
 impl LaneAssist {
     /// The curvature to add to Parallax's own. `lanes` is None whenever
     /// Parallax does not steer, or the driver or a lane change does.
-    pub fn update(&mut self, frame: u32, speed: f64, blinker: bool, lanes: Option<Lanes>) -> f64 {
+    /// `enabled` is the ParallaxLaneAssist switch: off fades the correction
+    /// out over FADE_OUT_S; all safety resets (`lanes` None) stay immediate.
+    pub fn update(
+        &mut self,
+        frame: u32,
+        speed: f64,
+        blinker: bool,
+        lanes: Option<Lanes>,
+        enabled: bool,
+    ) -> f64 {
         if self.frame.is_some_and(|last| frame != last.wrapping_add(1)) {
             (self.weight, self.correction, self.since_blinker) = (0., 0., 0.);
         }
@@ -113,7 +122,10 @@ impl LaneAssist {
             self.since_blinker += DT;
         }
         let mut target = 0.;
-        if speed > MIN_SPEED && self.since_blinker >= BLINKER_HOLD_S && lanes.probability > MIN_PROB
+        if enabled
+            && speed > MIN_SPEED
+            && self.since_blinker >= BLINKER_HOLD_S
+            && lanes.probability > MIN_PROB
         {
             if let Some([error, offset, width]) = error(speed, &lanes) {
                 if error.is_finite() && offset.abs() <= MAX_OFFSET && WIDTH.contains(&width) {
@@ -170,7 +182,7 @@ mod tests {
         let run = |speed: f64, blinker: bool, steering: bool| {
             let mut assist = LaneAssist::default();
             (0..100)
-                .map(|f| assist.update(f, speed, blinker, steering.then_some(lanes)))
+                .map(|f| assist.update(f, speed, blinker, steering.then_some(lanes), true))
                 .last()
                 .unwrap()
         };
@@ -178,5 +190,24 @@ mod tests {
         assert_eq!(run(19., false, true), 0.);
         assert_eq!(run(25., true, true), 0.);
         assert_eq!(run(25., false, false), 0.);
+        // ParallaxLaneAssist off: the correction fades out smoothly, never steps.
+        let mut assist = LaneAssist::default();
+        let active: Vec<f64> = (0..100)
+            .map(|f| assist.update(f, 25., false, Some(lanes), true))
+            .collect();
+        assert!(*active.last().unwrap() > 0.);
+        let fade: Vec<f64> = (100..115)
+            .map(|f| assist.update(f, 25., false, Some(lanes), false))
+            .collect();
+        assert!(fade[0] > 0. && fade[0] < *active.last().unwrap());
+        assert!(fade.windows(2).all(|w| w[1] <= w[0]));
+        assert_eq!(*fade.last().unwrap(), 0.);
+        // A hard safety reset still clears at once.
+        let mut assist = LaneAssist::default();
+        for f in 0..100 {
+            assist.update(f, 25., false, Some(lanes), true);
+        }
+        assert!(assist.update(100, 25., false, Some(lanes), false) > 0.);
+        assert_eq!(assist.update(101, 25., false, None, false), 0.);
     }
 }

@@ -79,13 +79,18 @@ impl<T: Transport> Client<T> {
         let mut release = DEFAULT_HOST;
         if self.transport.gadget() {
             if let Some(app) = &self.app {
-                let Ok(pick) = crate::jetson_pick::read(&app.cache) else {
-                    return true;
-                };
-                let Ok(selected) = boot_release(&pick, SPRINGBOK_HOST) else {
-                    return true;
-                };
-                release = selected;
+                match crate::jetson_pick::read(&app.cache) {
+                    Ok(pick) if pick == "springbok-v1" => {
+                        let Ok(selected) = boot_release(&pick, SPRINGBOK_HOST) else {
+                            return true;
+                        };
+                        release = selected;
+                    }
+                    Ok(pick) => {
+                        release = crate::jetson_pick::release_bytes_for_key(&pick);
+                    }
+                    Err(_) => return true,
+                }
             }
         }
         !same_signed_release(hello, release)
@@ -96,11 +101,13 @@ impl<T: Transport> Client<T> {
         }
         let mut release = DEFAULT_HOST;
         let mut springbok = false;
-        if self.transport.gadget() {
-            if let Some(app) = &self.app {
-                let pick = crate::jetson_pick::read(&app.cache)?;
-                springbok = pick == "springbok-v1";
+        if let Some(app) = &self.app {
+            let pick = crate::jetson_pick::read(&app.cache)?;
+            if pick == "springbok-v1" {
+                springbok = true;
                 release = boot_release(&pick, SPRINGBOK_HOST)?;
+            } else {
+                release = crate::jetson_pick::release_bytes_for_key(&pick);
             }
         }
         let pin: Value = serde_json::from_slice(release)?;

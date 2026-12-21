@@ -284,7 +284,7 @@ fn springbok_pick() -> Result<Option<Pick>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{adapter::Adapter, wire::Version, Deadline};
+    use crate::{adapter::Adapter, session_contract::SessionContract, wire::Version, Deadline};
 
     /// The same file as `n16-kr-v9`, so it is not offered twice in `model_name`.
     const LEGACY_KEY: &str = "n16-kr-t6w5";
@@ -302,28 +302,52 @@ mod tests {
             assert_eq!(pick.spec.sha256, model.sha256);
             assert!(pick.url.starts_with("https://"), "{}", model.key);
             assert!(supports_v2(&pick.spec), "{}", model.key);
-            assert_eq!(
-                pick.spec.packed_count(Version::V2).unwrap(),
-                12 + crate::model_spec::NAVIGATION_FLOATS
-            );
-            assert_eq!(
-                pick.spec.packed_count(Version::V3).unwrap(),
-                12 + crate::model_spec::NAVIGATION_FLOATS
-            );
+            assert_eq!(host_parallax_for_cache(cache.path()), model.host_parallax);
+            let release: serde_json::Value =
+                serde_json::from_slice(release_bytes(cache.path())).unwrap();
+            assert!(release["signature"].as_str().is_some_and(|s| !s.is_empty()));
+            if let Some(mode) = model.host_parallax {
+                assert_eq!(release["model"]["sha256"], model.sha256);
+                assert_eq!(pick.spec.packed_count(Version::V2).unwrap(), 12);
+                assert_eq!(pick.spec.packed_count(Version::V3).unwrap(), 12);
+                let raw = serde_json::to_value(&pick.spec).unwrap();
+                let session =
+                    SessionContract::parse_with_parallax(raw, Version::V2, Some(mode)).unwrap();
+                assert_eq!(session.packed_count(), mode.ipc_packed_floats());
+                assert_eq!(session.output_count().unwrap(), crate::parallax_wire::REPLY);
+                let mut adapter = Adapter::for_session(&session).unwrap();
+                let output = vec![0.01f32; crate::parallax_wire::REPLY];
+                let pred = adapter
+                    .parse(
+                        &output,
+                        Deadline::after(std::time::Duration::from_secs(1)).unwrap(),
+                    )
+                    .unwrap();
+                assert!(pred.noo_aux.is_none());
+            } else {
+                assert_eq!(
+                    pick.spec.packed_count(Version::V2).unwrap(),
+                    12 + crate::model_spec::NAVIGATION_FLOATS
+                );
+                assert_eq!(
+                    pick.spec.packed_count(Version::V3).unwrap(),
+                    12 + crate::model_spec::NAVIGATION_FLOATS
+                );
+                let mut adapter = Adapter::for_spec(&pick.spec).unwrap();
+                let output = vec![0.01f32; pick.spec.output_count().unwrap()];
+                let pred = adapter
+                    .parse(
+                        &output,
+                        Deadline::after(std::time::Duration::from_secs(1)).unwrap(),
+                    )
+                    .unwrap();
+                let expect_noo = matches!(model.key, "n16-kr-v9" | "ls2-nav-v2-a0");
+                assert_eq!(pred.noo_aux.is_some(), expect_noo, "{}", model.key);
+            }
             assert_eq!(model_name(model.sha256), Some(model.name));
             assert_eq!(hud_name(model.sha256), Some(model.hud_name));
-
-            let mut adapter = Adapter::for_spec(&pick.spec).unwrap();
-            let output = vec![0.01f32; pick.spec.output_count().unwrap()];
-            let pred = adapter
-                .parse(
-                    &output,
-                    Deadline::after(std::time::Duration::from_secs(1)).unwrap(),
-                )
-                .unwrap();
-            let expect_noo = matches!(model.key, "n16-kr-v9" | "ls2-nav-v2-a0");
-            assert_eq!(pred.noo_aux.is_some(), expect_noo, "{}", model.key);
         }
+        assert_eq!(release_bytes(cache.path()), DEFAULT_RELEASE);
 
         assert!(save(cache.path(), "unknown-model").is_err());
     }
