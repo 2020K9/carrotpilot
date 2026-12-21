@@ -7,11 +7,14 @@ use std::{
 };
 
 const FILE: &str = "orin-model";
+const DEFAULT_RELEASE: &[u8] = include_bytes!("../data/host_release.json");
+const SPRINGBOK_HOST: &[u8] = include_bytes!("../data/springbok_host_release.json");
 pub const SPRINGBOK_URL: &str = "https://huggingface.co/commaai/openpilot_driving_models/resolve/64907183bd7315d3f263eed10e0339e611b4e1e0/96459b27-133d-440c-9c50-3eb0f95bcb58/32768/big_driving_supercombo.onnx";
 pub(crate) const SPRINGBOK_K9_URL: &str = "https://github.com/2020K9/carrotpilot/releases/download/k9-springbok-833d8f965c5db6dc/big_driving_supercombo.onnx";
 pub const SPRINGBOK_SHA: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
 pub const SCARAB_SHA: &str = "962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548";
 pub const N16_SHA: &str = "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a";
+pub const SPRINGBOCK_NOO_V8_SHA: &str = crate::parallax_wire::MODEL_SHA;
 pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e";
 pub const KR_V9_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
 pub const LS2_NAV_V2_A0_SHA: &str =
@@ -37,6 +40,8 @@ pub struct Pick {
     /// The ONNX download for a Jetson that has not got the model.
     pub url: String,
     pub spec: ModelSpec,
+    /// Signed Jetson runtime policy for upstream host-side Parallax / NOO v8.
+    pub host_parallax: Option<crate::parallax_wire::Mode>,
 }
 
 struct OrinModel {
@@ -46,6 +51,8 @@ struct OrinModel {
     hud_name: &'static str,
     url: &'static str,
     spec_json: &'static [u8],
+    release_json: &'static [u8],
+    host_parallax: Option<crate::parallax_wire::Mode>,
 }
 
 const MODELS: &[OrinModel] = &[
@@ -56,6 +63,18 @@ const MODELS: &[OrinModel] = &[
         hud_name: "N16 Nav",
         url: "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx",
         spec_json: include_bytes!("../data/n16.json"),
+        release_json: DEFAULT_RELEASE,
+        host_parallax: None,
+    },
+    OrinModel {
+        key: "springbock-noo-v8",
+        sha256: SPRINGBOCK_NOO_V8_SHA,
+        name: "Springbock NOO v8",
+        hud_name: "SB NOO v8",
+        url: "https://upload.shind0.synology.me/models/carrot-parallax-v35-74830595ed4276e9/big_driving_supercombo.onnx",
+        spec_json: include_bytes!("../data/parallax.json"),
+        release_json: include_bytes!("../data/noo-release.json"),
+        host_parallax: Some(crate::parallax_wire::Mode::NooV8),
     },
     OrinModel {
         key: "n16-kr-v8",
@@ -65,6 +84,8 @@ const MODELS: &[OrinModel] = &[
         // K9: served from this fork's release asset, not the QNAP share.
         url: "https://github.com/2020K9/carrotpilot/releases/download/n16-kr-v8/82c9330e32bee390.onnx",
         spec_json: include_bytes!("../data/n16.json"),
+        release_json: DEFAULT_RELEASE,
+        host_parallax: None,
     },
     OrinModel {
         key: "n16-kr-v9",
@@ -73,6 +94,8 @@ const MODELS: &[OrinModel] = &[
         hud_name: "N16 v9",
         url: KR_V9_URL,
         spec_json: include_bytes!("../data/n16_kr_v9.json"),
+        release_json: DEFAULT_RELEASE,
+        host_parallax: None,
     },
     OrinModel {
         key: "ls2-nav-v2-a0",
@@ -81,6 +104,8 @@ const MODELS: &[OrinModel] = &[
         hud_name: "LS2N A0",
         url: LS2_NAV_V2_A0_URL,
         spec_json: include_bytes!("../data/ls2_nav_v2_a0.json"),
+        release_json: DEFAULT_RELEASE,
+        host_parallax: None,
     },
     OrinModel {
         key: "n16-kr-t6w5",
@@ -89,6 +114,8 @@ const MODELS: &[OrinModel] = &[
         hud_name: "N16 T6w5",
         url: KR_V9_URL,
         spec_json: include_bytes!("../data/n16_kr_v9.json"),
+        release_json: DEFAULT_RELEASE,
+        host_parallax: None,
     },
 ];
 
@@ -106,7 +133,45 @@ pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
             && spec.output_slices.len() == expected.output_slices.len()
             && expected.output_slices.keys().all(|k| spec.range(k).ok() == expected.range(k).ok());
     }
-    spec.stateful() && spec.navigation() && MODELS.iter().any(|model| model.sha256 == spec.sha256)
+    spec.stateful()
+        && MODELS.iter().any(|model| {
+            model.sha256 == spec.sha256 && (model.host_parallax.is_some() || spec.navigation())
+        })
+}
+
+pub fn release_bytes_for_key(key: &str) -> &'static [u8] {
+    if key == "springbok-v1" {
+        return SPRINGBOK_HOST;
+    }
+    MODELS
+        .iter()
+        .find(|model| model.key == key)
+        .map_or(DEFAULT_RELEASE, |model| model.release_json)
+}
+
+pub fn release_bytes(cache: &Path) -> &'static [u8] {
+    read(cache)
+        .map(|key| release_bytes_for_key(&key))
+        .unwrap_or(DEFAULT_RELEASE)
+}
+
+pub fn release_json(cache: &Path) -> Option<serde_json::Value> {
+    serde_json::from_slice(release_bytes(cache)).ok()
+}
+
+pub fn host_parallax_for_cache(cache: &Path) -> Option<crate::parallax_wire::Mode> {
+    let key = read(cache).ok()?;
+    MODELS
+        .iter()
+        .find(|model| model.key == key)
+        .and_then(|model| model.host_parallax)
+}
+
+/// Model cache directory shared by jetlinkd, wifi helper, HUD snapshot and carrot-server.
+pub fn default_cache_dir() -> std::path::PathBuf {
+    std::env::var_os("JETLINK_MODEL_CACHE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/data/jetlink"))
 }
 
 pub fn model_name(sha256: &str) -> Option<&'static str> {
@@ -185,6 +250,7 @@ pub fn resolve_key_logged(cache: Option<&Path>, key: &str) -> Result<Option<Pick
         name: model.name.into(),
         url: model.url.into(),
         spec,
+        host_parallax: model.host_parallax,
     }))
 }
 
@@ -195,8 +261,7 @@ pub fn resolve(cache: &Path) -> Result<Option<Pick>, Error> {
 /// openpilot 1.0 Springbok: the model URL follows the K9-signed host release so
 /// a signed boot bundle and the ONNX it was built for cannot drift apart.
 fn springbok_pick() -> Result<Option<Pick>, Error> {
-    let release: serde_json::Value =
-        serde_json::from_slice(include_bytes!("../data/springbok_host_release.json"))?;
+    let release: serde_json::Value = serde_json::from_slice(SPRINGBOK_HOST)?;
     let url = if release.is_null() {
         SPRINGBOK_URL
     } else if release["model"]["sha256"] == SPRINGBOK_SHA
@@ -212,6 +277,7 @@ fn springbok_pick() -> Result<Option<Pick>, Error> {
         name: "Springbok 1.0".into(),
         url: url.into(),
         spec,
+        host_parallax: None,
     }))
 }
 
