@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-22T04:10:19+09:00",
+ "updated_at": "2026-12-22T10:28:06+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "d720c460dd753df447522de156a248b7d405958c",
@@ -12,13 +12,13 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "67da04a7dbc353ac426201367fba5f39cc37b175",
-   "happymaj11r/carrot-wip-model_selector": "19c577d56eb06f7ea4d1522d28a6dfa85c4aefe6",
+   "carrot-wip": "bb2e1232bf0f269e011c7345560e737063df04a2",
+   "happymaj11r/carrot-wip-model_selector": "7c5d8b3111d75b7e15e5c2d42ab510225415f167",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "jominki354/web_token": "c9ced580077894f497504e701c27e69ea78fea4d",
-   "joongyu01/carrot-wip-dev": "ff24e5a7f58615d56f4039345ba5150d6ec6f5c6",
+   "jominki354/web_token": "fd10fde396ad04b245de9bb6dc7206270cda30fd",
+   "joongyu01/carrot-wip-dev": "29254bbe90943c9741b513be5b18c984c9dc4c11",
    "joongyu01/carrot-wip-optimized": "da376f1cf974d3fb6d6c71422bdf20bd62979e18",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
@@ -146,7 +146,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "6071885fed296063dca74958c327ed8333a820c6",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "504a5d166cd0fa84d4063f764c5d9de462af2636",
+   "master-jh": "bc1b35ca64fdf18d5673878d410ce8e1d45255c4",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "4c106d277fba71ef635b3f3693fec318ee26e63f",
@@ -181,7 +181,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-22T04:10:19+09:00",
+  "updated_at": "2026-12-22T10:28:06+09:00",
   "runs": {
    "50799757628": {
     "notified": "completed",
