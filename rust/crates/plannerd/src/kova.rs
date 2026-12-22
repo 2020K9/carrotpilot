@@ -473,6 +473,7 @@ mod tests {
             noo: None,
             long_active_checks: true,
             boot_ns: 1_000_000_000,
+            queue_checks: false,
         }
     }
 

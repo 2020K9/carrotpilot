@@ -24,6 +24,8 @@ pub struct Longitudinal {
     pub parallax_trim: f64,
     pub stopping_accel: f64,
     pub reads: u8,
+    /// carrot `LongControl.recent_gas_time`: seconds since the pedal was down.
+    pub recent_gas_time: f64,
 }
 /// carrot `is_ray_pedal_control`: the Ray EV Comma Pedal keeps adjustable
 /// speed PID gains instead of Hyundai's fixed longitudinal tuning.
@@ -60,6 +62,7 @@ impl Longitudinal {
             parallax_trim: 0.,
             stopping_accel: 0.,
             reads: 0,
+            recent_gas_time: 0.,
         };
         out.refresh_stop(params)?;
         if config.brand == "hyundai" && !ray_pedal_control(config) {
@@ -120,7 +123,17 @@ impl Longitudinal {
         input: &Inputs,
         parallax: Option<Parallax>,
         limits: [f64; 2],
+        entry_accel: Option<f64>,
     ) -> Result<[f64; 3], Error> {
+        // On re-entry the reset plan can still contain the driver's positive
+        // aEgo. Never add propulsion toward a close, slowing lead during that
+        // handover.
+        self.recent_gas_time = if input.car.gas {
+            1.0
+        } else {
+            (self.recent_gas_time - 0.01).max(0.)
+        };
+        let no_parallax = parallax.is_none();
         self.reads += 1;
         if self.reads >= 100 {
             self.reads = 0;
@@ -184,6 +197,40 @@ impl Longitudinal {
                 output
             }
         };
+        let mut output = output;
+        if self.state == State::Pid {
+            if config.brand == "hyundai"
+                && !ray_pedal_control(config)
+                && self.recent_gas_time > 0.
+                && output > 0.
+                && !input.car.gas
+                && (0.3..3.0).contains(&input.car.speed)
+            {
+                let lead = &input.radar.lead;
+                if lead.status
+                    && lead.radar
+                    && 0. < lead.distance
+                    && lead.distance < 8.
+                    && lead.relative_speed < -0.2
+                {
+                    output = 0.;
+                }
+            }
+            // A preview may replace stale propulsion, never soften an MPC
+            // braking request.
+            if let Some(entry) = entry_accel {
+                if active
+                    && !stop
+                    && !input.car.gas
+                    && !input.car.brake
+                    && no_parallax
+                    && (0. ..=0.12).contains(&input.plan_age)
+                    && (-openpilot_control_policy::lead_entry::MAX_ENTRY_BRAKE..=0.).contains(&entry)
+                {
+                    output = output.min(entry);
+                }
+            }
+        }
         self.parallax_trim =
             if active && self.state == State::Pid && !stop && (0. ..=0.2).contains(&input.plan_age)
             {

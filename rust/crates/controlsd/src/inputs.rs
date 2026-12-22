@@ -34,7 +34,18 @@ pub struct CarState {
     pub parallax_auto: u8,
     pub cancel: bool,
     pub cruise_enabled: bool,
+    pub cruise_available: bool,
+    pub cruise_cancel: bool,
+    pub activate_cruise: i32,
     pub cruise_standstill: bool,
+    pub left_blinker: bool,
+    pub right_blinker: bool,
+    pub stock_aeb: bool,
+    pub stock_fcw: bool,
+    pub acc_faulted: bool,
+    pub door_open: bool,
+    pub seatbelt_unlatched: bool,
+    pub button_events: bool,
     pub cruise: f64,
     pub cluster: f64,
     pub cluster_ratio: f64,
@@ -125,6 +136,9 @@ pub struct LongPlan {
     pub traffic_state: i32,
     pub signal_blocked: bool,
     pub desired_distance: f64,
+    pub lead_source: bool,
+    pub signal_assist_action: i32,
+    pub signal_observation_color: u8,
 }
 #[derive(Default)]
 pub struct LateralPlan {
@@ -141,12 +155,22 @@ pub struct Lead {
     pub relative_speed: f64,
     pub radar: bool,
     pub path: f64,
+    pub radar_track_id: i32,
+    pub model_prob: f64,
+    pub y_rel: f64,
+    pub a_lead_k: f64,
+    pub v_lead: f64,
 }
 #[derive(Default)]
 pub struct Radar {
     pub lead: Lead,
     pub lead_two: bool,
     pub cut_in: bool,
+    pub leads_cut_in: bool,
+    pub can_error: bool,
+    pub radar_fault: bool,
+    pub wrong_config: bool,
+    pub radar_unavailable_temporary: bool,
 }
 #[derive(Default)]
 pub struct Carrot {
@@ -202,6 +226,13 @@ pub struct Inputs {
     pub plan_age: f64,
     /// modelV2, longitudinalPlan and carState are valid and under 150 ms old.
     pub parallax_inputs: bool,
+    /// carrot `entry_fresh` per topic: alive, valid and under 120 ms old.
+    pub car_control_fresh: bool,
+    pub car_state_fresh: bool,
+    pub radar_fresh: bool,
+    pub plan_fresh: bool,
+    /// radarState `logMonoTime`, the lead entry observer's clock.
+    pub radar_stamp_ns: u64,
     /// Monotonic seconds of this control frame.
     pub now: f64,
     pub frame: i64,
@@ -212,6 +243,82 @@ pub struct Inputs {
 }
 
 impl Inputs {
+    pub fn entry_car(&self) -> openpilot_control_policy::lead_entry::CarState {
+        let cs = &self.car;
+        openpilot_control_policy::lead_entry::CarState {
+            v_ego: cs.speed,
+            a_ego: cs.accel,
+            can_valid: cs.can_valid,
+            drive: cs.drive,
+            cruise_available: cs.cruise_available,
+            cruise_standstill: cs.cruise_standstill,
+            gas_pressed: cs.gas,
+            brake_pressed: cs.brake,
+            standstill: cs.standstill,
+            brake_hold_active: cs.brake_hold,
+            parking_brake: cs.parking_brake,
+            soft_hold_active: cs.soft_hold,
+            stock_aeb: cs.stock_aeb,
+            stock_fcw: cs.stock_fcw,
+            acc_faulted: cs.acc_faulted,
+            door_open: cs.door_open,
+            seatbelt_unlatched: cs.seatbelt_unlatched,
+            carrot_cruise: cs.carrot_cruise,
+            left_blinker: cs.left_blinker,
+            right_blinker: cs.right_blinker,
+            steering_pressed: cs.steering_pressed,
+            button_events: cs.button_events,
+            steering_angle_deg: cs.steer_angle,
+            activate_cruise: cs.activate_cruise,
+        }
+    }
+
+    pub fn entry_radar(&self) -> openpilot_control_policy::lead_entry::Radar {
+        let radar = &self.radar;
+        openpilot_control_policy::lead_entry::Radar {
+            lead: openpilot_control_policy::lead_entry::RadarLead {
+                status: radar.lead.status,
+                radar: radar.lead.radar,
+                radar_track_id: radar.lead.radar_track_id,
+                model_prob: radar.lead.model_prob,
+                y_rel: radar.lead.y_rel,
+                a_lead_k: radar.lead.a_lead_k,
+                v_lead: radar.lead.v_lead,
+                v_rel: radar.lead.relative_speed,
+                d_rel: radar.lead.distance,
+            },
+            lead_two_status: radar.lead_two,
+            cut_in_risk_status: radar.cut_in,
+            leads_cut_in: radar.leads_cut_in,
+            errors: openpilot_control_policy::lead_entry::RadarErrors {
+                can_error: radar.can_error,
+                radar_fault: radar.radar_fault,
+                wrong_config: radar.wrong_config,
+                radar_unavailable_temporary: radar.radar_unavailable_temporary,
+            },
+        }
+    }
+
+    pub fn entry_plan(&self) -> openpilot_control_policy::lead_entry::Plan {
+        use openpilot_control_policy::lead_entry::PlanSource;
+        let plan = &self.longitudinal;
+        openpilot_control_policy::lead_entry::Plan {
+            desired_distance: plan.desired_distance,
+            source: if plan.lead_source {
+                PlanSource::Lead0
+            } else if plan.cruise_source {
+                PlanSource::Cruise
+            } else {
+                PlanSource::Other
+            },
+            x_state: plan.x_state,
+            signal_assist_action: plan.signal_assist_action,
+            signal_observation_color: plan.signal_observation_color,
+            should_stop: plan.stop,
+            fcw: plan.fcw,
+        }
+    }
+
     pub fn startup_inputs(&self) -> openpilot_control_policy::lateral_readiness::Inputs<'_> {
         use openpilot_control_policy::lateral_readiness::{Car, Inputs as StartupInputs, Lane};
         StartupInputs {

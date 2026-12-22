@@ -48,6 +48,7 @@ pub mod path_geometry;
 )]
 pub mod platform;
 pub mod preview;
+pub mod queue_follow;
 #[cfg(feature = "native-skip-miri")]
 pub mod publication;
 pub mod radar;

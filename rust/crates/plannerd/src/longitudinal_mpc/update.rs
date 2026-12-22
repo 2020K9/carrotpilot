@@ -120,13 +120,14 @@ impl LongitudinalMpc {
                 1.0
             },
         })?;
-        let comfort_reliefs = self.gaps(
+        let (comfort_reliefs, queue_trial) = self.gaps(
             &input,
             mode,
             following,
             &[lead0, lead1],
             &physical,
             &obstacles,
+            input.rolling_relief,
         );
         for (index, row) in self.reference.iter_mut().enumerate() {
             row[1] = input.reference.x[index];
@@ -165,21 +166,35 @@ impl LongitudinalMpc {
         let mut warning = self.run(clock)?;
         if comfort_reliefs.iter().flatten().any(|v| *v != 0.)
             && self.solution_status == 0
-            && self.comfort_states.iter().any(|state| state.relief > 0.)
         {
-            let reserve_ok = [lead0, lead1].iter().enumerate().all(|(index, lead)| {
-                if !comfort_reliefs.iter().any(|row| row[index] != 0.) {
-                    return true;
-                }
-                let gaps = std::array::from_fn(|i| lead[i][0] - self.x[i][0]);
-                let danger = std::array::from_fn(|i| {
-                    physical[i][index]
+            let reserve_ok = if queue_trial {
+                let gap: [f64; 13] = std::array::from_fn(|i| lead0[i][0] - self.x[i][0]);
+                let margin: [f64; 13] = std::array::from_fn(|i| {
+                    physical[i][0]
                         - self.x[i][0]
                         - self.parameters[i][5]
                             * trajectory::safe_distance(self.x[i][1], following, brake, stop)
                 });
-                crate::braking_gap::has_reserve(&self.speed, &gaps, &danger, &TIMES, stop)
-            });
+                let near = |i: usize| TIMES[i] <= 3.;
+                gap.iter().all(|v| v.is_finite())
+                    && margin.iter().all(|v| v.is_finite())
+                    && (0..13).filter(|i| near(*i)).all(|i| gap[i] >= stop)
+                    && (0..13).filter(|i| near(*i)).all(|i| margin[i] >= 0.5)
+            } else {
+                [lead0, lead1].iter().enumerate().all(|(index, lead)| {
+                    if !comfort_reliefs.iter().any(|row| row[index] != 0.) {
+                        return true;
+                    }
+                    let gaps = std::array::from_fn(|i| lead[i][0] - self.x[i][0]);
+                    let danger = std::array::from_fn(|i| {
+                        physical[i][index]
+                            - self.x[i][0]
+                            - self.parameters[i][5]
+                                * trajectory::safe_distance(self.x[i][1], following, brake, stop)
+                    });
+                    crate::braking_gap::has_reserve(&self.speed, &gaps, &danger, &TIMES, stop)
+                })
+            };
             if !reserve_ok {
                 for (row, relief) in self.gap_margins.iter_mut().zip(comfort_reliefs) {
                     for i in 0..2 {

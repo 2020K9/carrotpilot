@@ -97,6 +97,21 @@ impl Decoded {
                     "modelV2",
                 ])?,
             boot_ns: boot_ns(),
+            queue_checks: views.control()?.get_long_active()
+                && views.0.all_checks(&[
+                    "carControl",
+                    "carState",
+                    "radarState",
+                    "modelV2",
+                    "controlsState",
+                    "selfdriveState",
+                ])?
+                && views
+                    .0
+                    .topic("radarState")?
+                    .log_mono_time
+                    .abs_diff(views.0.topic("carState")?.log_mono_time)
+                    <= 150_000_000,
         })
     }
 }

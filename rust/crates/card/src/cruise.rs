@@ -2,6 +2,7 @@
 mod assistant_speed;
 mod buttons;
 mod integer;
+mod lead_entry;
 mod number;
 mod parallax_auto;
 mod pedals;
@@ -37,6 +38,10 @@ pub struct CruiseCarrot {
     parallax_curves: bool,
     parallax_auto: parallax_auto::Auto,
     parallax_state: u8,
+    /// carrot-wip `Cruise.lead_entry`: previews a closing lead before auto engage.
+    lead_entry: Option<openpilot_control_policy::lead_entry::LeadEntryPreview>,
+    /// The preview acceleration of this cycle (only read by the auto-engage check).
+    preview_accel: Option<f64>,
     writes: Vec<(String, Vec<u8>)>,
     prints: Vec<String>,
 }
@@ -53,13 +58,15 @@ impl CruiseCarrot {
             params.get_bool("DisengageOnAccelerator")?,
             params.get_bool("SoftHoldOnCancel")?,
         );
+        let pcm_cruise = cp.get_pcm_cruise();
+        let openpilot_longitudinal = cp.get_openpilot_longitudinal_control();
         Ok(Self {
             s,
             params,
-            pcm_cruise: cp.get_pcm_cruise(),
+            pcm_cruise,
             brand: cp.get_brand()?.to_str()?.to_owned(),
             fingerprint: cp.get_car_fingerprint()?.to_str()?.to_owned(),
-            openpilot_longitudinal: cp.get_openpilot_longitudinal_control(),
+            openpilot_longitudinal,
             commands: CommandReader::new(root, "cruise", started),
             assistant_speed: assistant_speed::AssistantSpeed::new(started),
             assistant_speed_valid: false,
@@ -68,6 +75,9 @@ impl CruiseCarrot {
             parallax_curves: false,
             parallax_auto: Default::default(),
             parallax_state: 0,
+            lead_entry: (openpilot_longitudinal && !pcm_cruise)
+                .then(|| openpilot_control_policy::lead_entry::LeadEntryPreview::new(false)),
+            preview_accel: None,
             writes: Vec::new(),
             prints: Vec::new(),
         })
@@ -109,7 +119,8 @@ impl CruiseCarrot {
             return Ok(());
         }
         let unit = if is_metric { 1. } else { 1.609344 };
-        self.s.auto_cruise_control = f64::from(self.int("AutoCruiseControl")?) * unit;
+        // Mode index, independent of speed units (carrot-wip bb2e123).
+        self.s.auto_cruise_control = f64::from(self.int("AutoCruiseControl")?);
         self.s.soft_hold_on_cancel = self.params.get_bool("SoftHoldOnCancel")?;
         self.s.auto_gas_tok_speed = f64::from(self.int("AutoGasTokSpeed")?) * unit;
         self.s.auto_gas_cancel_speed = f64::from(self.int("AutoGasCancelSpeed")?) * unit;
@@ -206,6 +217,33 @@ impl CruiseCarrot {
             self.s._cruise_ready = false;
             self.s._paddle_decel_active = false;
             self.s._soft_hold_active = 0;
+        }
+        if self.lead_entry.is_some() {
+            let data = lead_entry::inputs(cs, sm, now)?;
+            let allowed = self.s.auto_cruise_control == 1.
+                && !cc.get_enabled()
+                && !cc.get_long_active()
+                && cc.get_lat_active()
+                && self.s.cruise_on_dist > 0.
+                && !self.s._cruise_cancel_state
+                && self.s._cancel_timer == 0
+                && self.s.auto_cruise_control_cancel_timer == 0
+                && self.s._soft_hold_active == 0
+                && !self.s._paddle_decel_active
+                && !self.s.carrot_cruise_active
+                && data.car_control_fresh;
+            if let Some(entry) = self.lead_entry.as_mut() {
+                self.preview_accel = entry.update(
+                    &data.car,
+                    &data.radar,
+                    &data.plan,
+                    data.radar_stamp_ns,
+                    now,
+                    data.fresh,
+                    allowed,
+                    false,
+                );
+            }
         }
         self.prepare_brake_gas(cs)?;
         if cc.get_enabled() {

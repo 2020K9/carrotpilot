@@ -97,6 +97,8 @@ pub struct Controls {
     pub pif: crate::pif::Pif,
     /// carrot-wip ParallaxSteering lateral selection (driver/lane-change yield).
     pub parallax_steering: crate::parallax_steering::ParallaxSteering,
+    /// carrot-wip `lead_entry` controller observer (longitudinal PID handover).
+    pub lead_entry: Option<openpilot_control_policy::lead_entry::LeadEntryPreview>,
 }
 impl Controls {
     pub fn new(
@@ -130,6 +132,7 @@ impl Controls {
             });
         }
         let turn_speed = params.integer("AutoTurnControlSpeedTurn")?;
+        let openpilot_long = config.openpilot_long;
         let longitudinal = Longitudinal::new(&config, params)?;
         let lateral = Lateral::new(&config, &interface, params)?;
         let vm = VehicleModel::new(config.physical.clone());
@@ -168,6 +171,9 @@ impl Controls {
             // A per-process value: two controlsd runs must not share a counter.
             pif: crate::pif::Pif::new((crate::platform::monotonic() * 1000.) as u64 as u32),
             parallax_steering: crate::parallax_steering::ParallaxSteering::default(),
+            lead_entry: openpilot_long.then(|| {
+                openpilot_control_policy::lead_entry::LeadEntryPreview::new(true)
+            }),
         })
     }
     pub fn control(
@@ -341,9 +347,43 @@ impl Controls {
         let use_px_steering =
             self.parallax_steering
                 .select(input.now, cs, &input.model, parallax, lateral);
-        let [accel, target, jerk] =
-            self.longitudinal
-                .update(&self.config, params, longitudinal, input, parallax, limits)?;
+        let entry_accel = if let Some(lead_entry) = self.lead_entry.as_mut() {
+            use openpilot_control_policy::lead_entry::CRAWL_LIMIT;
+            let moving = cs.speed >= CRAWL_LIMIT;
+            let allowed = (moving || (lateral && !self.config.pcm_cruise))
+                && (!input.selfdrive.enabled
+                    || longitudinal
+                    || (moving && (cs.gas || self.longitudinal.recent_gas_time > 0.90)))
+                && parallax.is_none()
+                && !cs.cruise_cancel
+                && cs.activate_cruise >= 0
+                && input.car_state_fresh;
+            let car = input.entry_car();
+            let radar = input.entry_radar();
+            let plan = input.entry_plan();
+            let preview = lead_entry.update(
+                &car,
+                &radar,
+                &plan,
+                input.radar_stamp_ns,
+                input.now,
+                input.radar_fresh && input.plan_fresh,
+                allowed,
+                longitudinal,
+            );
+            if longitudinal { preview } else { None }
+        } else {
+            None
+        };
+        let [accel, target, jerk] = self.longitudinal.update(
+            &self.config,
+            params,
+            longitudinal,
+            input,
+            parallax,
+            limits,
+            entry_accel,
+        )?;
         self.lane_lines = input.lateral.lane_lines
             && input.carrot.turn_speed.abs() > f64::from(params.integer("UseLaneLineCurveSpeed")?);
         let tau = params.float("LatSmoothSec")? * 0.01;

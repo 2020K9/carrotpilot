@@ -1,4 +1,4 @@
-use super::{obstacles::Obstacles, trajectory, Input, LongitudinalMpc, PlannerMode, TIMES};
+use super::{obstacles::Obstacles, trajectory, Input, LongitudinalMpc, MpcSource, PlannerMode, TIMES};
 use crate::gap_recovery::{GapForecast, GapSample};
 use openpilot_control_policy::math::maximum;
 
@@ -11,7 +11,8 @@ impl LongitudinalMpc {
         trajectories: &[[[f64; 2]; 13]; 2],
         physical: &[[f64; 2]; 13],
         obstacles: &Obstacles,
-    ) -> [[f64; 2]; 13] {
+        rolling_relief: f64,
+    ) -> ([[f64; 2]; 13], bool) {
         let speed = self.initial[1];
         let predicted_speed = self
             .x
@@ -31,6 +32,11 @@ impl LongitudinalMpc {
         });
         self.gap_margins.fill([0.; 2]);
         let mut reliefs = [[0.; 2]; 13];
+        let mut queue_trial = false;
+        let stop_distance = input.carrot.config.stop_distance;
+        let tesla_stop_active = input
+            .tesla_stop_distance
+            .is_some_and(|d| !input.reset && d.is_finite() && (0. ..255.).contains(&d));
         for (index, lead) in [&input.radar.lead_one, &input.radar.lead_two]
             .into_iter()
             .enumerate()
@@ -96,7 +102,7 @@ impl LongitudinalMpc {
                 distance: if eligible { lead.d_rel } else { 0. },
                 relative_speed: if eligible { lead.v_rel } else { 0. },
             });
-            let relief = comfort.comfort_relief(crate::braking_gap::ComfortInput {
+            let mut relief = comfort.comfort_relief(crate::braking_gap::ComfortInput {
                 dt: self.dt,
                 enabled: eligible && margins[0] <= 0.01,
                 base_tf: following,
@@ -108,6 +114,40 @@ impl LongitudinalMpc {
                 times: &TIMES,
                 stop_distance: input.carrot.config.stop_distance,
             });
+            if index == 0
+                && eligible
+                && rolling_relief > 0.
+                && rolling_relief <= 0.5
+                && !tesla_stop_active
+                && 0.1 < speed
+                && speed < 2.3
+                && 0.1 < lead.v_lead
+                && lead.v_lead <= 2.5
+                && lead.v_rel >= -0.45
+                && stop_distance >= 4.5 + rolling_relief
+                && matches!(self.source, MpcSource::Lead0 | MpcSource::Cruise)
+                && input.carrot.lead_response == 5
+                && relief.iter().all(|v| *v == 0.)
+                && !input.radar.lead_two.status
+                && (0..13).all(|i| obstacles.rows[i][0] == physical[i][0])
+            {
+                // Only shift the soft distance residual, never the obstacle or
+                // danger constraint. Spend no more than the predicted reserve
+                // and fade out within three seconds.
+                let reserve: [f64; 13] =
+                    std::array::from_fn(|i| (distances[i] - stop_distance).min(danger[i] - 0.5));
+                let near_ok = TIMES
+                    .iter()
+                    .zip(reserve)
+                    .filter(|(time, _)| **time <= 3.)
+                    .all(|(_, value)| value >= 0.);
+                if reserve.iter().all(|v| v.is_finite()) && near_ok {
+                    relief = std::array::from_fn(|i| {
+                        rolling_relief.min(reserve[i].max(0.)) * (3. - TIMES[i]).clamp(0., 1.)
+                    });
+                    queue_trial = relief.iter().any(|v| *v != 0.);
+                }
+            }
             for (i, margin) in margins.into_iter().enumerate() {
                 self.gap_margins[i][index] = margin - relief[i];
                 reliefs[i][index] = relief[i];
@@ -115,7 +155,7 @@ impl LongitudinalMpc {
         }
         self.displayed_gap(input, physical, obstacles);
         self.gap_reference(&predicted_speed, obstacles);
-        reliefs
+        (reliefs, queue_trial)
     }
 
     pub(super) fn displayed_gap(

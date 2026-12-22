@@ -197,6 +197,39 @@ impl LongitudinalPlanner {
         self.mpc.acceleration_limits(turn_limits[0], turn_limits[1]);
         self.mpc
             .current_state(self.desired_speed.value(), self.desired_acceleration)?;
+        let queue_enabled = carrot.lead_response == 5
+            && input.carrot.personality == crate::types::Personality::Aggressive
+            && self.mpc.mode == PlannerMode::Acc
+            && !reset
+            && !input.force_deceleration
+            && !carrot.lane_change_active
+            && input.queue_checks
+            && !self.fcw
+            && self.mpc.solution_status == 0
+            && carrot.soft_hold_active == 0
+            && !input.carrot.radar.lead_two.status
+            && !input.carrot.radar.lead_cut_in_risk.status
+            && !input.carrot.radar.leads_cut_in
+            && cutin.is_none()
+            && turn_limits[1] > 0.
+            && carrot.stop_distance >= 1000.
+            && carrot.cruise_speed > 0.
+            && carrot.x_state == crate::carrot::XState::Lead
+            && !carrot.carrot_stay_stop
+            && carrot.user_stop_distance < 0.
+            && !carrot.prepare_control_active
+            && !carrot.start_decision.as_ref().is_some_and(|d| d.hold)
+            && !matches!(carrot.signal_observation_color, 1 | 3)
+            && !(self.tesla_stop.is_some()
+                && self.stop_line_decision.as_ref().is_some_and(|d| d.active));
+        let rolling_relief = self.queue_follow.update(&crate::queue_follow::Input {
+            car,
+            lead: &input.carrot.radar.lead_one,
+            now: input.carrot.radar_ns as f64 * 1e-9,
+            stop_distance: carrot.config.stop_distance,
+            enabled: queue_enabled,
+            stopping: self.should_stop,
+        });
         let change_cost_starting = carrot.config.change_cost_starting;
         let gap_enabled =
             !reset && !car.gas_pressed && !input.force_deceleration && !carrot.lane_change_active;
@@ -219,6 +252,7 @@ impl LongitudinalPlanner {
                     && !input.force_deceleration
                     && !self.should_stop,
                 tesla_stop_distance,
+                rolling_relief,
             },
             mono_clock,
         )?;

@@ -327,14 +327,16 @@ impl Context {
 
     fn forecast(&self, motion: Motion) -> Result<Forecast, Error> {
         let state = &self.state;
-        // The previous frame's grid, or the real one before a skipped frame.
-        let mut views = state.views.iter().rev();
-        let newest = views.next().ok_or(Error("no camera frame yet"))?;
-        let source = if newest.real {
-            newest
-        } else {
-            views.next().filter(|v| v.real).unwrap_or(newest)
-        };
+        // The previous frame's grid, or the newest real frame before a skipped
+        // one. The whole bridge is kept, so after several skipped frames the
+        // source is still a frame that was received (carrot-wip 8214bed).
+        let newest = state.views.back().ok_or(Error("no camera frame yet"))?;
+        let source = state
+            .views
+            .iter()
+            .rev()
+            .find(|view| view.real)
+            .unwrap_or(newest);
         let mut cells = vec![0.; SLOTS * CELLS * WIDTH];
         let mut slot_valid = [false; SLOTS];
         let mut poses = [[0.; 4]; SLOTS];
@@ -529,7 +531,9 @@ impl State {
             row.slot = Some(slot);
         }
         self.views.push_back(view);
-        if self.views.len() > 2 {
+        // SOURCE_LAG + max_bridge + 2 views in carrot-wip, one of them the
+        // frame being started: three stored views here.
+        if self.views.len() > 3 {
             self.views.pop_front();
         }
     }

@@ -49,6 +49,9 @@ pub struct Input<'a> {
     pub long_active_checks: bool,
     /// carState `logMonoTime`-domain now (boot time ns).
     pub boot_ns: u64,
+    /// carControl.longActive, all checks of the six topics and the radarState /
+    /// carState timestamp spread within 150 ms (queue follow admission).
+    pub queue_checks: bool,
 }
 
 pub struct LongitudinalPlanner {
@@ -97,6 +100,7 @@ pub struct LongitudinalPlanner {
     tesla_blended: bool,
     /// Kova controller (Param ControlMode 2), None in Rust mode.
     pub kova: Option<crate::kova::Kova>,
+    queue_follow: crate::queue_follow::QueueFollow,
 }
 
 impl LongitudinalPlanner {
@@ -149,6 +153,7 @@ impl LongitudinalPlanner {
             signal_constraints: crate::signal::longitudinal::Constraints::default(),
             model_course: crate::signal::course::Session::for_vehicle(vehicle.model_course),
             model_course_active: false,
+            queue_follow: crate::queue_follow::QueueFollow::default(),
         })
     }
 

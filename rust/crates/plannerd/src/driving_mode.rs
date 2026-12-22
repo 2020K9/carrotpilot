@@ -42,11 +42,8 @@ impl DrivingMode {
         Self::try_from(value).unwrap_or(Self::Normal)
     }
     pub fn lead_response(self, requested: i32) -> i32 {
-        let ceiling = match self {
-            Self::Eco => 2,
-            Self::Safe => 3,
-            Self::Normal | Self::High => 5,
-        };
+        // Safe keeps the selected response (carrot-wip bb2e123): only Eco caps it.
+        let ceiling = if self == Self::Eco { 2 } else { 5 };
         requested.clamp(0, ceiling)
     }
     pub const fn comfort_brake_factor(self) -> f64 {

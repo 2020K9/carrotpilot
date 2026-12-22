@@ -298,6 +298,14 @@ impl CruiseCarrot {
                                 false,
                                 false,
                             );
+                        } else if self.preview_accel.is_some() && self.s._activate_cruise == 0 {
+                            self.control(
+                                1,
+                                CancelTimer::Immediate,
+                                "Cruise on (lead preview)",
+                                false,
+                                false,
+                            );
                         } else {
                             self.add_log(&format!(
                                 "leadCar d={:.1},v={:.1},{v:.1}, {safe:.1}",
@@ -519,6 +527,10 @@ pub(super) mod tests {
             parallax_curves: false,
             parallax_auto: Default::default(),
             parallax_state: 0,
+            lead_entry: Some(
+                openpilot_control_policy::lead_entry::LeadEntryPreview::new(false),
+            ),
+            preview_accel: None,
             writes: Vec::new(),
             prints: Vec::new(),
         }

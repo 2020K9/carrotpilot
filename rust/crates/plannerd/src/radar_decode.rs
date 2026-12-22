@@ -35,6 +35,7 @@ pub fn radar(value: radar_state::Reader<'_>) -> Result<Radar, Error> {
         lead_one: lead(value.get_lead_one()?),
         lead_two: lead(value.get_lead_two()?),
         lead_cut_in_risk: lead(value.get_lead_cut_in_risk()?),
+        leads_cut_in: value.get_leads_cut_in()?.len() > 0,
     })
 }
 

@@ -1327,7 +1327,7 @@ impl<T: Transport> Client<T> {
         identity.insert("runtime_version".to_owned(), "1.22.0".to_owned());
         Ok(identity)
     }
-    /// Upstream `noo_v8.py::warm_parallax`: exercise V4.2.2 before serving IPC
+    /// Upstream `noo_v8.py::warm_parallax`: exercise V4.2.7 before serving IPC
     /// with 36 contiguous synthetic frames and confirm the reset frame clears it.
     fn warm_parallax(&mut self, mode: crate::parallax_wire::Mode) -> Result<u32, Error> {
         let warped = vec![0u8; contract::WARPED_BYTES];

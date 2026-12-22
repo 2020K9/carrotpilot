@@ -99,6 +99,16 @@ fn decode_parallax(model: log_capnp::model_data_v2::Reader) -> Result<Option<Par
     }))
 }
 
+/// carrot `entry_fresh`: alive, valid, received and stamped within 120 ms.
+fn entry_fresh(state: &State, name: &str, now: f64) -> bool {
+    state.topic(name).is_ok_and(|topic| {
+        topic.alive
+            && topic.valid
+            && (0. ..=0.12).contains(&(now - topic.receive_time))
+            && (0. ..=0.12).contains(&(now - topic.log_mono_time as f64 * 1e-9))
+    })
+}
+
 /// `carrot_cruise.candidate`: published less than 150 ms ago and alive.
 fn recent(topic: &Topic, now: f64) -> bool {
     topic.valid
@@ -150,7 +160,18 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         parallax_auto: car.get_parallax_auto_state(),
         cancel: car.get_cruise_cancel_state() || car.get_activate_cruise() < 0,
         cruise_enabled: cruise.get_enabled(),
+        cruise_available: cruise.get_available(),
+        cruise_cancel: car.get_cruise_cancel_state(),
+        activate_cruise: i32::from(car.get_activate_cruise()),
         cruise_standstill: cruise.get_standstill(),
+        left_blinker: car.get_left_blinker(),
+        right_blinker: car.get_right_blinker(),
+        stock_aeb: car.get_stock_aeb(),
+        stock_fcw: car.get_stock_fcw(),
+        acc_faulted: car.get_acc_faulted(),
+        door_open: car.get_door_open(),
+        seatbelt_unlatched: car.get_seatbelt_unlatched(),
+        button_events: car.get_button_events()?.len() > 0,
         cruise: f64::from(car.get_v_cruise()),
         cluster: f64::from(car.get_v_cruise_cluster()),
         cluster_ratio: f64::from(car.get_v_clu_ratio()),
@@ -214,6 +235,10 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         signal_blocked: plan.get_signal_assist_action() == 1
             || matches!(plan.get_signal_observation_color(), 1 | 3),
         desired_distance: f64::from(plan.get_desired_distance()),
+        lead_source: plan.get_longitudinal_plan_source()
+            == Ok(log_capnp::longitudinal_plan::LongitudinalPlanSource::Lead0),
+        signal_assist_action: i32::from(plan.get_signal_assist_action()),
+        signal_observation_color: plan.get_signal_observation_color(),
     };
     let lateral = service!(state, "lateralPlan", LateralPlan);
     let lateral = LateralPlan {
@@ -232,9 +257,21 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
             relative_speed: f64::from(lead.get_v_rel()),
             radar: lead.get_radar(),
             path: f64::from(lead.get_d_path()),
+            radar_track_id: lead.get_radar_track_id(),
+            model_prob: f64::from(lead.get_model_prob()),
+            y_rel: f64::from(lead.get_y_rel()),
+            a_lead_k: f64::from(lead.get_a_lead_k()),
+            v_lead: f64::from(lead.get_v_lead()),
         },
         lead_two: radar.get_lead_two()?.get_status(),
         cut_in: radar.get_lead_cut_in_risk()?.get_status(),
+        leads_cut_in: radar.get_leads_cut_in()?.len() > 0,
+        can_error: radar.get_radar_errors()?.get_can_error(),
+        radar_fault: radar.get_radar_errors()?.get_radar_fault(),
+        wrong_config: radar.get_radar_errors()?.get_wrong_config(),
+        radar_unavailable_temporary: radar
+            .get_radar_errors()?
+            .get_radar_unavailable_temporary(),
     };
     let output = service!(state, "carOutput", CarOutput).get_actuators_output()?;
     let carrot = if state.topic("carrotMan")?.fresh(now, 1.) {
@@ -322,6 +359,11 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         plan_age: (state.frame() - state.topic("longitudinalPlan")?.receive_frame) as f64 * 0.01,
         long_time: state.topic("longitudinalPlan")?.log_mono_time,
         model_time: state.topic("modelV2")?.log_mono_time,
+        car_control_fresh: entry_fresh(state, "carControl", now),
+        car_state_fresh: entry_fresh(state, "carState", now),
+        radar_fresh: entry_fresh(state, "radarState", now),
+        plan_fresh: entry_fresh(state, "longitudinalPlan", now),
+        radar_stamp_ns: state.topic("radarState")?.log_mono_time,
         ..Inputs::default()
     };
     if input.assistance_valid {
