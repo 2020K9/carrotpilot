@@ -41,7 +41,20 @@ jobs:
           lfs: false
           persist-credentials: false
           fetch-depth: 1
+      - name: Reuse the previous prebuilt when no binary input changed
+        id: reuse
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          if python3 rust/tools/prebuilt_reuse.py "$RUNNER_TEMP/dist" "$OS_VERSION"; then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Make room on the runner
+        if: steps.reuse.outputs.reuse != 'true'
         run: |
           set -euo pipefail
           df -h /
@@ -50,6 +63,7 @@ jobs:
           sudo apt-get clean
           df -h /
       - name: Check the build inputs
+        if: steps.reuse.outputs.reuse != 'true'
         run: |
           set -euo pipefail
           test "$(uname -m)" = aarch64
@@ -74,6 +88,7 @@ jobs:
           grep -q "AGNOS_VERSION=\"$OS_VERSION\"" launch_env.sh ||
             echo "::warning::launch_env.sh does not name $OS_VERSION; the device refuses this set if /VERSION differs"
       - name: Install build tools
+        if: steps.reuse.outputs.reuse != 'true'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
@@ -92,6 +107,7 @@ jobs:
           python3 rust/tools/test_device_build_plan.py
           python3 rust/tools/tests/test_prebuilt_mtime.py
       - name: Restore the build cache
+        if: steps.reuse.outputs.reuse != 'true'
         id: restore-cache
         uses: actions/cache/restore@v4
         with:
@@ -99,12 +115,13 @@ jobs:
           key: rust-20.8-target-${{ github.sha }}
           restore-keys: rust-20.8-target-
       - name: Build and package
+        if: steps.reuse.outputs.reuse != 'true'
         run: bash rust/tools/prebuild_arm64.sh "$OS_VERSION" "$RUNNER_TEMP/dist"
       - name: Save the build cache
         # Also after a failed compile, so the next try starts from what built.
         # rust/target/.prebuilt-source-index is written only after a successful
         # build, so a cache from a failed build rebuilds as before.
-        if: always() && steps.restore-cache.outcome == 'success' && steps.restore-cache.outputs.cache-hit != 'true'
+        if: always() && steps.reuse.outputs.reuse != 'true' && steps.restore-cache.outcome == 'success' && steps.restore-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: rust/target
