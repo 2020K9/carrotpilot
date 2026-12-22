@@ -127,8 +127,13 @@ impl<T: Transport> Client<T> {
                 .get("carrot_update")
                 .filter(|value| value.is_object())
                 .filter(|value| serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() <= 16384))
-                .cloned()
-                .unwrap_or_else(|| serde_json::json!({}));
+                .cloned();
+            // No carrot_update object: the gate is gone and the runtime server
+            // already owns the USB link. Close now so the caller reconnects with
+            // a fresh HELLO instead of waiting here forever.
+            let Some(update) = update else {
+                return Err(Error::Closed);
+            };
             self.report("updating", "boot-update", Some(hello), None);
             if let Ok(mut status) = self.status.lock() {
                 status["host_update"] = update.clone();
@@ -152,6 +157,7 @@ impl<T: Transport> Client<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::owner::Backend;
 
     #[test]
     fn wifi_wait_hint_only_for_existing_signed_jetson() {
@@ -212,6 +218,116 @@ mod tests {
             Err(Error::Closed)
         }
         fn close(&mut self) {}
+    }
+
+    struct ScriptedWire {
+        replies: std::collections::VecDeque<super::super::Message>,
+        sent: Vec<Vec<u8>>,
+    }
+    impl Transport for ScriptedWire {
+        fn version(&self) -> crate::wire::Version {
+            crate::wire::Version::V2
+        }
+        fn send(&mut self, bytes: &[u8], _: Deadline) -> Result<(), Error> {
+            self.sent.push(bytes.to_vec());
+            Ok(())
+        }
+        fn receive(&mut self, _: Deadline) -> Result<super::super::Message, Error> {
+            self.replies.pop_front().ok_or(Error::Closed)
+        }
+        fn close(&mut self) {}
+    }
+    fn json_message(kind: u16, sequence: u32, value: Value) -> super::super::Message {
+        let payload = serde_json::to_vec(&value).unwrap();
+        super::super::Message {
+            header: crate::wire::Header {
+                kind,
+                sequence,
+                flags: 0,
+                length: u32::try_from(payload.len()).unwrap(),
+                reserved: 0,
+            },
+            payload,
+        }
+    }
+
+    #[test]
+    fn boot_update_reconnects_when_gate_has_already_switched_to_runtime() {
+        for state in [
+            serde_json::json!({}),
+            serde_json::json!({"engine_state": "none"}),
+            serde_json::json!({"carrot_update": null}),
+        ] {
+            let cache = tempfile::tempdir().unwrap();
+            let hello = serde_json::json!({
+                "protocol": 2,
+                "carrot_host": "jetson",
+                "carrot_boot_update_v1": true,
+                "engine_state": "none",
+                "loaded": null,
+            });
+            let wire = ScriptedWire {
+                replies: [json_message(2, 1, hello), json_message(13, 3, state)].into(),
+                sent: Vec::new(),
+            };
+            let mut client = Client::app(wire, cache.path().to_owned());
+            let err = client.connect().unwrap_err();
+            assert!(matches!(err, Error::Closed), "{err}");
+            // HELLO, signed manifest, one state query. No second attempt or wait.
+            assert_eq!(client.transport.sent.len(), 3);
+            let kinds: Vec<u16> = client
+                .transport
+                .sent
+                .iter()
+                .map(|bytes| {
+                    let header = crate::wire::Header::decode_version(
+                        bytes[..32].try_into().unwrap(),
+                        crate::wire::Version::V2,
+                    )
+                    .unwrap();
+                    header.kind
+                })
+                .collect();
+            assert_eq!(kinds, [1, 0x4003, 12]);
+            let snapshot = client.status.lock().unwrap().clone();
+            assert_ne!(snapshot["state"], "updating");
+            assert!(snapshot.get("host_update").is_none());
+        }
+    }
+
+    #[test]
+    fn boot_update_keeps_waiting_while_gate_reports_update_in_progress() {
+        let cache = tempfile::tempdir().unwrap();
+        let hello = serde_json::json!({
+            "protocol": 2,
+            "carrot_host": "jetson",
+            "carrot_boot_update_v1": true,
+            "engine_state": "none",
+            "loaded": null,
+        });
+        let wire = ScriptedWire {
+            replies: [
+                json_message(2, 1, hello),
+                json_message(
+                    13,
+                    3,
+                    serde_json::json!({"carrot_update": {"state": "downloading"}}),
+                ),
+                json_message(
+                    13,
+                    5,
+                    serde_json::json!({"carrot_update": {"state": "ready"}}),
+                ),
+            ]
+            .into(),
+            sent: Vec::new(),
+        };
+        let mut client = Client::app(wire, cache.path().to_owned());
+        let err = client.connect().unwrap_err();
+        assert!(matches!(err, Error::Closed), "{err}");
+        assert_eq!(client.transport.sent.len(), 5);
+        let snapshot = client.status.lock().unwrap().clone();
+        assert_eq!(snapshot["host_update"]["state"], "ready");
     }
 
     #[test]
