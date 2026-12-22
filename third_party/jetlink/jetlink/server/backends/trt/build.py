@@ -84,38 +84,23 @@ def strongly_typed_only() -> bool:
   return not hasattr(trt.BuilderFlag, 'FP16')
 
 
-def _onnx_has_fp16(onnx_path: Path) -> bool:
-  """Return True if the ONNX already carries native FLOAT16 tensors (e.g. Springbok)."""
-  try:
-    import onnx
-    model = onnx.load(str(onnx_path), load_external_data=False)
-    f16 = onnx.TensorProto.FLOAT16
-    if any(t.data_type == f16 for t in model.graph.initializer):
-      return True
-    for vi in (*model.graph.input, *model.graph.output, *model.graph.value_info):
-      tt = vi.type.tensor_type
-      if tt.HasField('elem_type') and tt.elem_type == f16:
-        return True
-  except Exception as exc:
-    log.warning("onnx fp16 probe skipped (%s)", exc)
-  return False
+def network_flags() -> int:
+  """The flags for create_network.
 
-
-def network_flags(strongly_typed: bool | None = None) -> int:
-  """The flags for create_network."""
-  if strongly_typed is None:
-    strongly_typed = strongly_typed_only()
-  if not strongly_typed:
+  0 on TensorRT 10: a weakly typed network with the FP16 flag set on the
+  config, which is the build the car was validated against. On 11 the network
+  is strongly typed whether asked or not; asking makes the intent visible and
+  keeps working should a later release grow a second mode again.
+  """
+  if not strongly_typed_only():
     return 0
   flag = getattr(getattr(trt, 'NetworkDefinitionCreationFlag', None), 'STRONGLY_TYPED', None)
   return 0 if flag is None else 1 << int(flag)
 
 
-def configure_precision(config, fp16: bool, strongly_typed: bool | None = None) -> str:
+def configure_precision(config, fp16: bool) -> str:
   """Ask for fp16 the way this TensorRT allows. Returns what was done, for the log."""
-  if strongly_typed is None:
-    strongly_typed = strongly_typed_only()
-  if strongly_typed:
+  if strongly_typed_only():
     return 'strongly typed network; precision follows the ONNX'
   if fp16:
     config.set_flag(trt.BuilderFlag.FP16)
@@ -232,11 +217,8 @@ def build_engine(onnx_path: str | Path, out_path: str | Path,
     patch_file(str(onnx_path), str(patched))
     report('patch', 1.0, 'patched')
 
-    st_flag = getattr(getattr(trt, 'NetworkDefinitionCreationFlag', None), 'STRONGLY_TYPED', None)
-    use_strongly_typed = strongly_typed_only() or (st_flag is not None and _onnx_has_fp16(patched))
-
     builder = trt.Builder(logger)
-    network = builder.create_network(network_flags(use_strongly_typed))
+    network = builder.create_network(network_flags())
     parser = trt.OnnxParser(network, logger)
     report('parse', 0.0, 'parsing onnx')
     if not parser.parse_from_file(str(patched)):
@@ -260,7 +242,7 @@ def build_engine(onnx_path: str | Path, out_path: str | Path,
     report('parse', 1.0, f'{network.num_layers} layers')
 
     config = builder.create_builder_config()
-    precision = configure_precision(config, fp16, use_strongly_typed)
+    precision = configure_precision(config, fp16)
     log.info("tensorrt %s: %s", trt.__version__, precision)
     config.builder_optimization_level = optimization_level
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, workspace)
@@ -293,7 +275,7 @@ def build_engine(onnx_path: str | Path, out_path: str | Path,
     'trt_version': trt.__version__,
     'device': device_tag(),
     'fp16': fp16,
-    'strongly_typed': use_strongly_typed,
+    'strongly_typed': strongly_typed_only(),
     'optimization_level': optimization_level,
     'build_seconds': round(time.time() - t0, 1),
     'onnx': onnx_path.name,
