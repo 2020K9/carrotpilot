@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-22T19:30:14+09:00",
+ "updated_at": "2026-12-23T00:19:49+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "e40cdcc51fe2cc63d5aef219948f5bf77ab0bdb1",
@@ -13,13 +13,13 @@
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
    "carrot-wip": "4b53cd1c4293e4c1ac935b648cf81b31bdadc5f7",
-   "happymaj11r/carrot-wip-model_selector": "e33aabe299bd98644993a111ee12f62549ac3510",
+   "happymaj11r/carrot-wip-model_selector": "bbb3357bbcd2bc48c15fa6da196235af6ebea79e",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "jominki354/web_token": "515a66ce49621d4c0bd45057aefbe6c086df8aec",
+   "jominki354/web_token": "a86877a3c4bf7e200b846ab75e123a73c1ffd3a2",
    "joongyu01/carrot-wip-dev": "93c8a8b7c85f652484e7124f2163ad50dde99429",
-   "joongyu01/carrot-wip-optimized": "da376f1cf974d3fb6d6c71422bdf20bd62979e18",
+   "joongyu01/carrot-wip-optimized": "622c0e84c43a45f3b3e956e366463fc22ef2b972",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
    "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45"
@@ -147,7 +147,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "6071885fed296063dca74958c327ed8333a820c6",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "a2c7196ea1be153aa66f586d95d54e0061b85fef",
+   "master-jh": "70a758473208a032a611f09cebd059f338d9473a",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "4c106d277fba71ef635b3f3693fec318ee26e63f",
@@ -182,7 +182,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-22T19:30:14+09:00",
+  "updated_at": "2026-12-23T00:19:49+09:00",
   "runs": {
    "51028473600": {
     "notified": "completed",
