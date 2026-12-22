@@ -49,7 +49,9 @@ impl Hud {
                 value: &speed,
                 position: [
                     x + 18.0,
-                    (y + height * 0.48 - f64::from(measured.y) * 0.5).trunc() - 2.0,
+                    // Lifted to the panel top (was - 2) so the NET label gets a taller
+                    // strip below the digits at the bottom of the same panel.
+                    (y + height * 0.48 - f64::from(measured.y) * 0.5).trunc() - 8.0,
                 ],
                 size: 80.0,
                 font: Font::Display,

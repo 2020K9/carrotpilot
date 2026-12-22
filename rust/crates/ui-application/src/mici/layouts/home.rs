@@ -329,26 +329,26 @@ impl Widget for Home {
             self.ip.render(frame, draw)?;
         }
         // Real internet reachability, in the free band at the left edge between the
-        // IP text (ends y+164) and the bottom icon row (starts y+192): a small dot
-        // and label only, matching the on-road screen (no badge box or outline).
+        // IP text (ends y+164) and the bottom icon row (starts y+192): dot and label
+        // 22 px (~25 px tall), matching the on-road screen (no badge box or outline).
         let online = crate::net_status::online();
         let tint = crate::net_status::tint(online);
         let label = crate::net_status::label(online);
-        let dot_x = rect.x + 12.0;
+        let dot_x = rect.x + 14.0;
         let center_y = rect.y + rect.height - 62.0;
-        draw.circle(Point { x: dot_x, y: center_y }, 2.8, tint)?;
+        draw.circle(Point { x: dot_x, y: center_y }, 5.0, tint)?;
         let net_size =
-            openpilot_ui_framework::text_layout::measure(draw, Font::SemiBold, label, 12.0, 0.0);
+            openpilot_ui_framework::text_layout::measure(draw, Font::SemiBold, label, 22.0, 0.0);
         paint::text(
             draw,
             Point {
-                x: dot_x + 6.8,
+                x: dot_x + 9.5,
                 y: float(f64::from(center_y) - f64::from(net_size.y) / 2.0),
             },
             paint::Text {
                 value: label,
                 font: Font::SemiBold,
-                size: 12.0,
+                size: 22.0,
                 spacing: 0.0,
                 color: tint,
             },

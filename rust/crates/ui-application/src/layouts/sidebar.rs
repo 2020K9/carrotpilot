@@ -380,27 +380,27 @@ impl Widget for Sidebar {
         ] {
             self.metric(draw, metric, rect.y + offset)?;
         }
-        // Real internet reachability, in the free band below CONNECT and above the
-        // HOME button (y 860..1040): a small dot and label only, matching the road
-        // screen (no badge box or outline).
+        // Real internet reachability, in the free band below CONNECT (ends 780) and
+        // above the HOME button (starts 860): dot and label 34 px (~40 px tall, centred
+        // at 820), matching the road screen (no badge box or outline).
         let online = crate::net_status::online();
         let tint = crate::net_status::tint(online);
         let label = self.context.tr(crate::net_status::label(online));
         let dot_x = rect.x + 40.0;
-        let center_y = rect.y + 818.0;
-        draw.circle(Point { x: dot_x, y: center_y }, 4.2, tint)?;
+        let center_y = rect.y + 820.0;
+        draw.circle(Point { x: dot_x, y: center_y }, 8.0, tint)?;
         let size =
-            openpilot_ui_framework::text_layout::measure(draw, Font::SemiBold, &label, 18.0, 0.0);
+            openpilot_ui_framework::text_layout::measure(draw, Font::SemiBold, &label, 34.0, 0.0);
         paint::text(
             draw,
             Point {
-                x: dot_x + 10.2,
+                x: dot_x + 16.0,
                 y: float(f64::from(center_y) - f64::from(size.y) / 2.0),
             },
             Text {
                 value: &label,
                 font: Font::SemiBold,
-                size: 18.0,
+                size: 34.0,
                 spacing: 0.0,
                 color: tint,
             },

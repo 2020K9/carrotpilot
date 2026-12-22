@@ -288,26 +288,26 @@ impl Hud {
         self.noo.paint(draw, rect, model, self.context.big)?;
         Self::net(draw, rect, crate::net_status::online())
     }
-    /// Real internet reachability, in the free strip under the left speed panel
-    /// (inside the 30 px frame; alerts sit above it): a small dot and label only,
-    /// matching the home sidebar (no badge box or outline).
+    /// Real internet reachability in the free strip at the bottom of the left speed
+    /// panel (panel ends 1075, the boxes above it end 1035): dot and label 30 px
+    /// (~35 px tall, centred at 1056), matching the home sidebar (no badge box).
     fn net(draw: &mut dyn Draw, rect: Rect, online: bool) -> Result<(), Error> {
         let tint = crate::net_status::tint(online);
         let label = crate::net_status::label(online);
-        let size = text_layout::measure(draw, Font::SemiBold, label, 18.0, 0.0);
+        let size = text_layout::measure(draw, Font::SemiBold, label, 30.0, 0.0);
         let dot_x = math::float(f64::from(rect.x) + 28.0);
-        let center_y = math::float(f64::from(rect.y) + f64::from(rect.height) - 22.0);
-        draw.circle(Point { x: dot_x, y: center_y }, 4.2, tint)?;
+        let center_y = math::float(f64::from(rect.y) + f64::from(rect.height) - 24.0);
+        draw.circle(Point { x: dot_x, y: center_y }, 7.0, tint)?;
         paint::text(
             draw,
             Point {
-                x: dot_x + 10.2,
+                x: dot_x + 13.5,
                 y: math::float(f64::from(center_y) - f64::from(size.y) / 2.0),
             },
             paint::Text {
                 value: label,
                 font: Font::SemiBold,
-                size: 18.0,
+                size: 30.0,
                 spacing: 0.0,
                 color: tint,
             },
