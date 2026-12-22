@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-22T16:45:33+09:00",
+ "updated_at": "2026-12-22T17:22:19+09:00",
  "repos": {
   "2020K9/carrotpilot": {
-   "carrot-wip": "950c4c574871fff26a9446330299f6d79665b2f0",
-   "rust": "6a9ad082361780bbfba9140aee8fc6c57622cb56"
+   "carrot-wip": "e40cdcc51fe2cc63d5aef219948f5bf77ab0bdb1",
+   "rust": "5e9e9218bf2f9a7cb74077f5817489dad95a9926"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -12,12 +12,12 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "4d966f5bccb2c8420ced28410d1c488ee257247f",
+   "carrot-wip": "fecac60f13db92ac94a95a6f01d4b906eae9bf5c",
    "happymaj11r/carrot-wip-model_selector": "fe51d3022230216eb9d6e6c85b7f64962ed71f09",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "jominki354/web_token": "942ed3c86f7b497e5125d272c136c37852d16bc5",
+   "jominki354/web_token": "f138a9c1e57b09ec64b01916fb10d33a79732206",
    "joongyu01/carrot-wip-dev": "29254bbe90943c9741b513be5b18c984c9dc4c11",
    "joongyu01/carrot-wip-optimized": "da376f1cf974d3fb6d6c71422bdf20bd62979e18",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
@@ -147,7 +147,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "6071885fed296063dca74958c327ed8333a820c6",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "c9a5bd3f2f94416bc2502c7a38d621856deaa868",
+   "master-jh": "f5f92820754369dc47b882d7c96b0f778e609b2c",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "4c106d277fba71ef635b3f3693fec318ee26e63f",
@@ -182,8 +182,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-22T16:45:33+09:00",
+  "updated_at": "2026-12-22T17:22:19+09:00",
   "runs": {
+   "51009696478": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "5e9e9218bf2f9a7cb74077f5817489dad95a9926",
+    "updated_at": "2026-12-22T08:22:06Z"
+   },
    "50799757628": {
     "notified": "completed",
     "conclusion": "success",
