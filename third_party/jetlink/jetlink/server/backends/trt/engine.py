@@ -179,15 +179,21 @@ class TrtEngine:
       cudart.event_record(self.device_state.reply, self.stream, external=capturing)
       self.device_state.enqueue_feedback()
 
-  def capture_graph(self) -> bool:
+  def capture_graph(self, *, force: bool = False) -> bool:
     """Capture the per-frame sequence into a CUDA graph.
 
     A replay skips the per-launch CPU work, worth a couple of ms and most of the
     launch jitter. Valid only because no buffer ever moves. Call after at least
     one warm run.
+
+    Disabled by default: CUDA graph replay on Jetson produced intermittent
+    NOT_FINITE (4) outputs. Set CARROT_TRT_CUDA_GRAPH=1 to opt back in; an
+    engine that requires capture (NOO turn) passes force=True.
     """
     if self.graph_exec is not None:
       return True
+    if not force and os.getenv('CARROT_TRT_CUDA_GRAPH', '0') != '1':
+      return False
     capturing = False
     graph = None
     try:

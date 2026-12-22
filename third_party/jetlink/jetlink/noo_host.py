@@ -56,7 +56,7 @@ class Policy:
         cudart.graph_exec_destroy(self.turn.graph_exec)
         self.turn.graph_exec = None
       self.turn.gpu_inputs = {'state_feat_q', 'state_desire_q'}
-      if not self.turn.capture_graph():
+      if not self.turn.capture_graph(force=True):
         raise RuntimeError('NOO graph capture failed')
       stock.state_taps = taps
       self.executor = stack.enter_context(ThreadPoolExecutor(1, thread_name_prefix='noo-px'))

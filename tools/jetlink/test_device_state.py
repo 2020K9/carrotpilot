@@ -168,6 +168,7 @@ def make_engine(runtime, enabled, monkeypatch, dtype=np.float16):
 @pytest.mark.parametrize('graph', [False, True])
 @pytest.mark.parametrize('dtype', [np.float16, np.float32])
 def test_recurrence_matches_host_path_and_reset_discards_trailing_feedback(runtime, monkeypatch, graph, dtype):
+  monkeypatch.setenv('CARROT_TRT_CUDA_GRAPH', '1' if graph else '0')
   results = []
   for enabled in (False, True):
     e, q, host = make_engine(runtime, enabled, monkeypatch, dtype)
@@ -237,6 +238,7 @@ def test_state_is_not_transferred_to_host_and_explicit_upload_is_rejected(runtim
 
 @pytest.mark.parametrize('enabled', [False, True])
 def test_capture_failure_ends_capture_and_refuses_device_mode(runtime, monkeypatch, enabled):
+  monkeypatch.setenv('CARROT_TRT_CUDA_GRAPH', '1')
   e, q, host = make_engine(runtime, enabled, monkeypatch)
   e.context.execute_async_v3 = lambda stream: False
   if enabled:
@@ -244,6 +246,26 @@ def test_capture_failure_ends_capture_and_refuses_device_mode(runtime, monkeypat
   else:
     assert not e.capture_graph()
   assert runtime.cuda.capturing is None and e.graph_exec is None
+  e.close()
+
+
+def test_cuda_graph_disabled_by_default_and_opt_in(runtime, monkeypatch):
+  e, q, host = make_engine(runtime, True, monkeypatch)
+  q.step_into(np.ones((2, 2), np.uint8), np.zeros(2, np.float32), host)
+  q.feedback(e.run())
+  monkeypatch.delenv('CARROT_TRT_CUDA_GRAPH', raising=False)
+  assert not e.capture_graph()
+  assert e.graph_exec is None
+  assert 'unavailable' in e.warm()
+  q.reset()
+  q.step_into(np.ones((2, 2), np.uint8), np.zeros(2, np.float32), host)
+  q.feedback(e.run())
+  monkeypatch.setenv('CARROT_TRT_CUDA_GRAPH', '1')
+  assert e.capture_graph()
+  assert e.graph_exec is not None
+  q.reset()
+  q.step_into(np.ones((2, 2), np.uint8), np.zeros(2, np.float32), host)
+  q.feedback(e.run())
   e.close()
 
 
