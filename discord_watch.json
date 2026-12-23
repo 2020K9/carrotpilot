@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-23T09:52:40+09:00",
+ "updated_at": "2026-12-23T15:44:10+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "f40c6b0fdda09f4138617e085f6fe4096a5ceeb9",
@@ -12,14 +12,14 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "89ebd4b44429ea4c490e4e3e778677ba0f636aa9",
-   "happymaj11r/carrot-wip-model_selector": "cf618ef6820d7c6faa03d34fdef333603bf53bed",
+   "carrot-wip": "00aecb433768626f84f466a3a5d724fa3715a07e",
+   "happymaj11r/carrot-wip-model_selector": "b7414654eb13acd5db4485a1584c21c9cc22cfe4",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "jominki354/web_token": "64f8007d96dada08aaf0a83b85805a686d9d0bad",
-   "joongyu01/carrot-wip-dev": "93c8a8b7c85f652484e7124f2163ad50dde99429",
-   "joongyu01/carrot-wip-optimized": "622c0e84c43a45f3b3e956e366463fc22ef2b972",
+   "jominki354/web_token": "57dd992804b9546174649bf384fadb34ad851ff4",
+   "joongyu01/carrot-wip-dev": "a816d5363e8cb6e6ad06271c5c749187854cf159",
+   "joongyu01/carrot-wip-optimized": "4752ba9bfc590af79c60589243361391310f1403",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
    "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45"
@@ -147,7 +147,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "6071885fed296063dca74958c327ed8333a820c6",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "a1fda5b2449cbfc59c886d4ecae06bc1ac55a49f",
+   "master-jh": "f3d61d5271f22d58ff3734e5dd4fc9567b21473d",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "4c106d277fba71ef635b3f3693fec318ee26e63f",
@@ -182,7 +182,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-23T09:52:40+09:00",
+  "updated_at": "2026-12-23T15:44:10+09:00",
   "runs": {
    "51158234041": {
     "notified": "completed",
