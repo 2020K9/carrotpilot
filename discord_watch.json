@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-23T23:24:47+09:00",
+ "updated_at": "2026-12-24T05:02:21+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "f40c6b0fdda09f4138617e085f6fe4096a5ceeb9",
@@ -17,12 +17,14 @@
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "jominki354/web_token": "fa460132bea3e0fdc0db1d9cdbff0828219416cf",
+   "jominki354/web_token": "a41f9e5dde2993596f37b6bfdb234381312f463c",
    "joongyu01/carrot-wip-dev": "a816d5363e8cb6e6ad06271c5c749187854cf159",
    "joongyu01/carrot-wip-optimized": "ec49ccf723300ebcf464a6b1a403259a980a84f0",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
-   "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45"
+   "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45",
+   "jominki354/onroad_ui": "2d9fa822dc94003415a99f0e60c3a74f90a02c55",
+   "jominki354/rust-env": "5befe13d88fcb647c0eb1a4d7021ebba3bfda7b5"
   },
   "bin9208/openpilot-rust": {
    "claude/atc-gap-seek": "5fab03a9fdefd1d11fa8a011b2a6892bf80dbba9",
@@ -147,7 +149,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "6071885fed296063dca74958c327ed8333a820c6",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "07719bcd57dc500a5ee6afc03ac9ca9b794ffbed",
+   "master-jh": "e0dfacd413f63d7524838e6a18882b304b11d545",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "4c106d277fba71ef635b3f3693fec318ee26e63f",
@@ -182,7 +184,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-23T23:24:47+09:00",
+  "updated_at": "2026-12-24T05:02:21+09:00",
   "runs": {
    "51304791202": {
     "notified": "completed",
