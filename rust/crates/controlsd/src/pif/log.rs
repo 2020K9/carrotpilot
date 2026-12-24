@@ -7,8 +7,9 @@
 
 /// `LateralLearn.version`. A log that predates the group reads as zero, and a
 /// log that predates the IV-diagnostics fields (version 1) reads those as
-/// zeros, which is why the audit only trusts them from version 2 on.
-pub const VERSION: i32 = 2;
+/// zeros, which is why the audit only trusts them from version 2 on. Version 3
+/// adds `kd`/`kdTarget` (2026-12-24) and mode 2 (apply switch on).
+pub const VERSION: i32 = 3;
 
 /// `LateralEvent.version`: its own field set did not change with the IV
 /// diagnostics, so it keeps saying 1.
@@ -22,8 +23,10 @@ pub struct LearnLog {
     pub kp: f32,
     pub ki: f32,
     pub kf: f32,
+    pub kd: f32,
     pub kp_target: f32,
     pub ki_target: f32,
+    pub kd_target: f32,
     pub kf_l: f32,
     pub kf_m: f32,
     pub kf_h: f32,
@@ -97,8 +100,10 @@ impl Default for LearnLog {
             kp: f32::NAN,
             ki: f32::NAN,
             kf: f32::NAN,
+            kd: f32::NAN,
             kp_target: f32::NAN,
             ki_target: f32::NAN,
+            kd_target: f32::NAN,
             kf_l: f32::NAN,
             kf_m: f32::NAN,
             kf_h: f32::NAN,

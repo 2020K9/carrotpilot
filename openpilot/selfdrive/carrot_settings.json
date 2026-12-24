@@ -233,7 +233,8 @@
                     "LateralTorqueKpV",
                     "LateralTorqueKiV",
                     "LateralTorqueKf",
-                    "LateralTorqueKd"
+                    "LateralTorqueKd",
+                    "LateralPifApply"
                   ]
                 },
                 {
@@ -920,6 +921,23 @@
       "max": 10000,
       "default": 0,
       "unit": 10
+    },
+    {
+      "group": "조향토크",
+      "name": "LateralPifApply",
+      "title": "P·I·F·D 자동학습 적용",
+      "descr": "켜면 주행 중 학습기에 충분한 근거가 쌓였을 때만 조향 P·I·F·D 게인을 웹 설정 범위 안에서 천천히 바꿔 실제 조향에 적용합니다. 수동 조향·정지·저속 구간에서는 적용하지 않고, 끄면 차량 기본값으로 천천히 돌아갑니다. 커스텀 토크(LateralTorqueCustom)가 켜져 있으면 동작하지 않습니다.",
+      "egroup": "LAT_TQ",
+      "etitle": "Apply P·I·F·D auto-learning",
+      "edescr": "When on, learned steering P·I·F·D gains are applied slowly within the web setting range once enough driving evidence is collected. Skipped while steering manually, stopped or at low speed; turning it off slews back to vehicle defaults. Ignored while Custom Torque (LateralTorqueCustom) is on.",
+      "cgroup": "转向",
+      "ctitle": "应用 P·I·F·D 自动学习",
+      "cdescr": "开启后，只有在行驶中积累了足够依据时，才会在网页设置范围内缓慢应用学习到的转向 P·I·F·D 增益。手动转向、停车和低速时不应用；关闭后缓慢恢复车辆默认值。开启自定义扭矩(LateralTorqueCustom)时不生效。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "레인리스/레인모드",

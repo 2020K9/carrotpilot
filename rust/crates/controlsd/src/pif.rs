@@ -1,17 +1,20 @@
-//! Stage 1 of the K9 P/I/F online-learning design (`handoff-tmp/k9-pif-
-//! adaptive-learning-spec.md`): a shadow learner.
+//! K9 P/I/F/D online-learning design (`handoff-tmp/k9-pif-adaptive-
+//! learning-spec.md`), shadow learner plus the opt-in apply switch.
 //!
 //! What it does: every frame it watches the lateral loop and computes what the
-//! P/I/F gains *would* be asked to be, why, and with what evidence, and writes
+//! P/I/F/D gains *would* be asked to be, why, and with what evidence, and writes
 //! that into `ControlsState.lateralLearn`. On a steering fault, CAN drop or
 //! sustained saturation it keeps a 1 s / 3 s snapshot of the frames before the
 //! event in `ControlsState.lateralEvent`.
 //!
-//! What it never does: it has no write path to `Pid`, `Torque` or anything the
-//! card sees. `Sample` is plain data copied out of the controller, the learner
-//! owns every value it changes, and `Command` only carries the log snapshots.
-//! A drive's torque is therefore identical to the same code without this
-//! module (mode 1 = shadow; modes 2/3 do not exist yet and are clamped to 1).
+//! Mode 1 (default) is shadow only: it has no write path to `Pid`, `Torque` or
+//! anything the card sees. `Sample` is plain data copied out of the controller,
+//! the learner owns every value it changes, and `Command` only carries the log
+//! snapshots, so a drive's torque is identical to the same code without this
+//! module. Only when the Carrot Web switch `LateralPifApply` is on (mode 2) and
+//! `LateralTorqueCustom == 0` does `lateral.rs` slew `pid.gains.p/i/f/d`
+//! towards the learner's values, once there is enough driving evidence and on
+//! gated frames only.
 //!
 //! It also cannot fail the frame: no unwrap, no panicking indexing, every input
 //! is finite-checked before use, and `update` returns an error only for a
@@ -33,9 +36,12 @@ use ring::{Ring, RING};
 
 /// `LateralPifMode`: 0 off, 1 shadow. 2/3 are reserved by the design and are
 /// clamped to shadow here, so a stray value can never do more than log.
+/// `LateralPifApply` (web switch, default off) promotes a shadow run to
+/// MODE_APPLY, which the log reports as mode 2 (limited apply).
 pub const MODE_OFF: i32 = 0;
 pub const MODE_SHADOW: i32 = 1;
-pub const MODE_MAX: i32 = 1;
+pub const MODE_APPLY: i32 = 2;
+pub const MODE_MAX: i32 = MODE_SHADOW;
 
 /// `torqued`'s learning floor (10 km/h) and the bottom of band L.
 pub const V_MIN: f64 = 10. / 3.6;
@@ -47,15 +53,34 @@ pub const BAND_M_MAX: f64 = 15.;
 /// Sanity ceiling: no K9 lateral learning above 144 km/h.
 pub const V_MAX: f64 = 40.;
 
-pub const KP_MIN: f64 = 0.80;
-pub const KP_MAX: f64 = 1.50;
+// The learning clamps cover the whole Carrot Web range of the matching
+// LateralTorque* setting (carrot_settings.json: KpV/KiV/Kf 0..200, Kd
+// 0..10000, all x 0.01): the user asked for learning over as wide a range as
+// the web settings allow. (2026-12-24: was Kp 0.80..1.50, Ki 0.10..0.40,
+// Kf 0.50..1.30 and no Kd.)
+pub const KP_MIN: f64 = 0.0;
+pub const KP_MAX: f64 = 2.0;
 pub const KP_STEP_UP: f64 = 0.01;
-/// Fraction of `Kp_crit` the learner allows itself.
+/// Fraction of `Kp_crit` the stability diagnostic logs (the learner no longer
+/// clamps `Kp` to it: the user asked for the full web range).
 pub const KP_CEIL_COEF: f64 = 0.75;
 /// EPS first-order lag assumed until a step-steer log measures it (spec ⚠️).
 pub const KP_TAU_S: f64 = 0.25;
-pub const KI_MIN: f64 = 0.10;
-pub const KI_MAX: f64 = 0.40;
+pub const KI_MIN: f64 = 0.0;
+pub const KI_MAX: f64 = 2.0;
+pub const KD_MIN: f64 = 0.0;
+pub const KD_MAX: f64 = 100.0;
+/// Kd learning steps (absolute gain, the web unit is x 0.01).
+pub const KD_STEP_UP: f64 = 0.01;
+pub const KD_STEP_DOWN: f64 = 0.005;
+/// Kd budgets per 10 minutes: additive, not log-space (Kd starts at 0).
+pub const KD_UP_BUDGET: f64 = 0.10;
+pub const KD_DOWN_BUDGET: f64 = 0.10;
+/// Evidence minimums before `LateralPifApply` may touch the controller gains:
+/// ten 10 s evaluation windows (100 s of evaluated driving) and that long of
+/// clean gated samples, plus at least one valid 60 s IV estimate for Kf.
+pub const APPLY_MIN_WINDOWS: u32 = 10;
+pub const APPLY_MIN_CLEAN_S: f64 = 100.;
 /// The sign hypothesis flips to -1 below this agreement with the angle-model
 /// acceleration (spec ⚠️ #6), and only comes back to +1 above [`YAW_BACK`].
 pub const YAW_FLIP: f64 = -0.2;
@@ -159,6 +184,7 @@ pub struct Sample {
     pub gain_p: f64,
     pub gain_i: f64,
     pub gain_f: f64,
+    pub gain_d: f64,
     pub delay: f64,
     pub nnff: bool,
     pub error: f64,
@@ -236,8 +262,10 @@ pub struct Pif {
     kf: [KfBand; 3],
     kp: f64,
     ki: f64,
+    kd: f64,
     kp_target: f64,
     ki_target: f64,
+    kd_target: f64,
     metrics: Metrics,
     driver: driver::Driver,
     hold: u16,
@@ -272,7 +300,12 @@ pub struct Pif {
     ki_down_until: f64,
     up_credit: f64,
     down_credit: f64,
+    kd_up_credit: f64,
+    kd_down_credit: f64,
     credit_epoch: f64,
+    /// Gated (hold == 0) seconds collected this run: the apply evidence clock.
+    clean_s: f64,
+    last_speed: f64,
     band_frames: [u32; 3],
     band_saturated: [u32; 3],
     bias: f64,
@@ -306,8 +339,10 @@ impl Default for Pif {
             ],
             kp: 1.,
             ki: 0.1,
+            kd: 0.,
             kp_target: 1.,
             ki_target: 0.1,
+            kd_target: 0.,
             metrics: Metrics::default(),
             driver: driver::Driver::default(),
             hold: 0,
@@ -339,7 +374,11 @@ impl Default for Pif {
             ki_down_until: -1e9,
             up_credit: 0.,
             down_credit: 0.,
+            kd_up_credit: 0.,
+            kd_down_credit: 0.,
             credit_epoch: 0.,
+            clean_s: 0.,
+            last_speed: 0.,
             band_frames: [0; 3],
             band_saturated: [0; 3],
             bias: f64::NAN,
@@ -381,6 +420,9 @@ impl Pif {
         if sample.gain_i.is_finite() && sample.gain_i > 0. {
             self.ki = sample.gain_i.clamp(KI_MIN, KI_MAX);
         }
+        if sample.gain_d.is_finite() && sample.gain_d >= 0. {
+            self.kd = sample.gain_d.clamp(KD_MIN, KD_MAX);
+        }
         let kf = if sample.gain_f.is_finite() && sample.gain_f > 0. {
             sample.gain_f.clamp(KF_MIN, KF_MAX)
         } else {
@@ -389,9 +431,10 @@ impl Pif {
         for entry in &mut self.kf {
             *entry = KfBand::new(kf, sample.factor);
         }
-        self.ki = self.ki.min(KI_MAX.min(0.35 * self.kp).max(KI_MIN));
+        self.ki = self.ki.clamp(KI_MIN, KI_MAX);
         self.kp_target = self.kp;
         self.ki_target = self.ki;
+        self.kd_target = self.kd;
         self.kp_cap = kp_critical(sample.delay, KP_TAU_S, self.kf_gain(2))
             .map(|value| (KP_CEIL_COEF * value).min(KP_MAX))
             .unwrap_or(KP_MAX);
@@ -410,11 +453,37 @@ impl Pif {
         self.kp_up_streak = 0;
         self.saturation_held = 0.;
         self.trigger_mask = 0;
+        self.clean_s = 0.;
     }
-    /// Every frame. `params` is read only for `LateralPifMode`, on the same
-    /// ten-frame cadence `lateral.rs` uses for its keys. A read that fails (an
-    /// unregistered key, a corrupt value) leaves the learner in shadow mode:
-    /// the shadow learner must never be able to fail a control frame.
+    /// Whether the web switch is on and the controller is in apply mode. While
+    /// this is true and [`Self::apply_target`] is `None` the controller holds
+    /// the gains it already has; when it turns false the controller slews back
+    /// to the vehicle defaults (see `lateral.rs`).
+    pub fn apply_enabled(&self) -> bool {
+        self.mode == MODE_APPLY
+    }
+    /// The gains the controller may run with, or `None` when there is not
+    /// enough driving evidence yet (10 evaluation windows, 100 s of clean
+    /// gated samples, at least one valid 60 s IV estimate for Kf) or this frame
+    /// is gated (manual steering, standstill, low speed, saturation, fault...).
+    pub fn apply_target(&self) -> Option<[f64; 4]> {
+        if self.mode != MODE_APPLY || self.paused || self.hold != 0 {
+            return None;
+        }
+        let windows_ok =
+            self.metrics.windows >= APPLY_MIN_WINDOWS && self.clean_s >= APPLY_MIN_CLEAN_S;
+        let kf_ok = self.iv.iter().any(|iv| iv.estimate().is_some());
+        if !(windows_ok && kf_ok) {
+            return None;
+        }
+        let kf = kf_at(self.last_speed, self.kf[0].kf, self.kf[1].kf, self.kf[2].kf);
+        Some([self.kp, self.ki, kf, self.kd])
+    }
+    /// Every frame. `params` is read only for `LateralPifMode` and the web
+    /// switch `LateralPifApply`, on the same ten-frame cadence `lateral.rs`
+    /// uses for its keys. A read that fails (an unregistered key, a corrupt
+    /// value) leaves the learner in shadow mode: the shadow learner must never
+    /// be able to fail a control frame.
     pub fn update(&mut self, sample: &Sample, params: &mut impl Parameters) -> PifLog {
         self.frame = self.frame.wrapping_add(1);
         let t = self.frame as f64 * DT;
@@ -424,21 +493,32 @@ impl Pif {
             self.credit_epoch = (t / 600.).floor();
             self.up_credit = 0.;
             self.down_credit = 0.;
+            self.kd_up_credit = 0.;
+            self.kd_down_credit = 0.;
         }
         if self.mode_read < 0 || self.frame.is_multiple_of(10) {
             let mode = params
                 .integer_or("LateralPifMode", MODE_SHADOW)
                 .unwrap_or(MODE_SHADOW)
                 .clamp(0, MODE_MAX);
-            if mode != self.mode_read {
+            let apply = params.boolean_or("LateralPifApply", false).unwrap_or(false);
+            let logged = if mode == MODE_OFF {
+                MODE_OFF
+            } else if apply {
+                MODE_APPLY
+            } else {
+                MODE_SHADOW
+            };
+            if logged != self.mode_read {
                 if self.mode_read >= 0 {
                     self.epoch = self.epoch.wrapping_add(1);
                     self.rearm();
                 }
-                self.mode_read = mode;
+                self.mode_read = logged;
             }
         }
         self.mode = self.mode_read.max(0);
+        self.last_speed = sample.speed;
 
         let speed = sample.speed;
         let a_yaw_raw = speed * sample.yaw_rate;
@@ -673,6 +753,7 @@ impl Pif {
             }
         }
         if self.hold == 0 {
+            self.clean_s += DT;
             self.iv[index].push(a_des, a_yaw, delayed[index]);
             if speed >= EVAL_MIN_SPEED {
                 self.metrics.push(sample.error, slow_demand, sample.p);
@@ -693,7 +774,8 @@ impl Pif {
         // The targets are what the learner would ask for right now, so they
         // follow every path that moved a gain (tick, episode), not just tick.
         self.kp_target = self.kp;
-        self.ki_target = self.ki.min(0.35 * self.kp);
+        self.ki_target = self.ki;
+        self.kd_target = self.kd;
         PifLog {
             learn: Some(self.snapshot(sample, index, a_yaw, a_des, yaw_sign)),
             event,
@@ -895,11 +977,10 @@ impl Pif {
             .map(|value| (KP_CEIL_COEF * value).min(KP_MAX))
             .unwrap_or(KP_MAX);
         // Kf evidence lives per speed band (band L is below 30 km/h); only the
-        // Kp/Ki judgement needs the faster road.
+        // Kp/Ki/Kd judgement needs the faster road.
         if speed < EVAL_MIN_SPEED {
             return;
         }
-        let cap = self.kp_cap;
         if let Some(report) = self.metrics.window() {
             if report.hunt > 1.0 {
                 let cut = (0.05 * report.hunt.min(2.0)).min(0.05);
@@ -907,16 +988,20 @@ impl Pif {
                 self.kp = (self.kp - step).clamp(KP_MIN, KP_MAX);
                 self.kp_no_up_until = t + 60.;
                 self.kp_up_streak = 0;
+                // Hunting: more derivative damping to stop the oscillation.
+                self.kd_add(KD_STEP_UP * report.hunt.min(2.0));
             } else if report.under > 0.10
                 && report.hunt < 0.5
                 && t >= self.kp_no_up_until
-                && self.kp < cap
+                && self.kp < KP_MAX
             {
                 self.kp_up_streak = self.kp_up_streak.saturating_add(1);
                 if self.kp_up_streak >= 3 {
-                    self.kp = (self.kp + KP_STEP_UP).clamp(KP_MIN, cap.min(KP_MAX));
+                    self.kp = (self.kp + KP_STEP_UP).clamp(KP_MIN, KP_MAX);
                     self.kp_up_streak = 0;
                 }
+                // Clean but short: derivative damping is not needed, back it off.
+                self.kd_sub(KD_STEP_DOWN);
             } else {
                 self.kp_up_streak = 0;
             }
@@ -933,8 +1018,7 @@ impl Pif {
                 && !self.kf_conflict
                 && t >= self.ki_up_until;
             if ready {
-                let ki_cap = KI_MAX.min(0.35 * self.kp);
-                self.ki = (self.ki + 0.01).clamp(KI_MIN, ki_cap);
+                self.ki = (self.ki + 0.01).clamp(KI_MIN, KI_MAX);
                 self.ki_up_until = t + 120.;
             }
         }
@@ -944,12 +1028,39 @@ impl Pif {
         }
         self.clamp_ki();
         self.kp_target = self.kp;
-        self.ki_target = self.ki.min(0.35 * self.kp);
+        self.ki_target = self.ki;
+        self.kd_target = self.kd;
     }
-    /// `Ki <= 0.35 * Kp`, enforced on the stored value, not only on the target.
+    /// `Ki` stays inside the setting range (the old `Ki <= 0.35 * Kp` coupling
+    /// was another ceiling below the web range and is gone, 2026-12-24).
     fn clamp_ki(&mut self) {
-        let high = KI_MAX.min(0.35 * self.kp).max(KI_MIN);
-        self.ki = self.ki.clamp(KI_MIN, high);
+        self.ki = self.ki.clamp(KI_MIN, KI_MAX);
+    }
+    /// Add to `Kd` inside its 10-minute budget.
+    fn kd_add(&mut self, amount: f64) {
+        if !amount.is_finite() || amount <= 0. {
+            return;
+        }
+        let next = (self.kd + amount).clamp(KD_MIN, KD_MAX);
+        let spent = next - self.kd;
+        if spent <= 0. || self.kd_up_credit + spent > KD_UP_BUDGET {
+            return;
+        }
+        self.kd_up_credit += spent;
+        self.kd = next;
+    }
+    /// Subtract from `Kd` inside its 10-minute budget.
+    fn kd_sub(&mut self, amount: f64) {
+        if !amount.is_finite() || amount <= 0. {
+            return;
+        }
+        let next = (self.kd - amount).clamp(KD_MIN, KD_MAX);
+        let spent = self.kd - next;
+        if spent <= 0. || self.kd_down_credit + spent > KD_DOWN_BUDGET {
+            return;
+        }
+        self.kd_down_credit += spent;
+        self.kd = next;
     }
     fn episode(&mut self, t: f64, speed: f64, episode: &driver::Episode) {
         self.episodes = self.episodes.saturating_add(1);
@@ -974,14 +1085,21 @@ impl Pif {
             return;
         }
         match decision.class {
-            driver::Class::Assist => self.bump_up(0.010 * decision.weight, index),
+            driver::Class::Assist => {
+                self.bump_up(0.010 * decision.weight, index);
+                // Pulling towards the path: responsiveness matters more than damping.
+                self.kd_sub(0.005 * decision.weight);
+            }
             driver::Class::Counter => {
                 self.bump_down(0.025 * decision.weight * decision.phi[0], index, 0);
                 self.bump_down(0.040 * decision.weight * decision.phi[1], index, 1);
                 self.bump_down(0.010 * decision.weight * decision.phi[2], index, 2);
+                // Counter-steering against the path: a little more damping.
+                self.kd_add(0.010 * decision.weight);
             }
             driver::Class::Hunt => {
                 self.bump_down(0.040 * decision.weight, index, 0);
+                self.kd_add(0.020 * decision.weight);
                 self.kp_no_up_until = t + 300.;
             }
             _ => {}
@@ -991,17 +1109,12 @@ impl Pif {
         if !amount.is_finite() || amount <= 0. {
             return;
         }
-        // The stability cap applies to every way Kp can grow, the driver
-        // evidence included. The budget is spent by the log change that is
-        // actually made: Kp and the band's Kf move together.
-        let high = if self.kp_cap.is_finite() {
-            self.kp_cap.min(KP_MAX).max(KP_MIN)
-        } else {
-            KP_MAX
-        };
-        // If the stability cap sits below the current Kp, an "up" judgement
-        // may not push it further: it holds, and spends nothing.
-        let kp = (self.kp * amount.exp()).min(high).max(self.kp);
+        // The full web setting range is the ceiling (2026-12-24: the old
+        // 0.75 * Kp_crit cap was below the default 1.0 and stopped Kp learning
+        // upward; `kp_cap` is still logged as a stability diagnostic). The
+        // budget is spent by the log change that is actually made: Kp and the
+        // band's Kf move together.
+        let kp = (self.kp * amount.exp()).min(KP_MAX).max(self.kp);
         let (kf_before, kf) = match self.kf.get(index) {
             Some(entry) => (entry.kf, bump(entry.kf, amount, KF_MIN, KF_MAX)),
             None => (f64::NAN, f64::NAN),
@@ -1068,8 +1181,10 @@ impl Pif {
             kp: self.kp as f32,
             ki: self.ki as f32,
             kf: kf as f32,
+            kd: self.kd as f32,
             kp_target: self.kp_target as f32,
             ki_target: self.ki_target as f32,
+            kd_target: self.kd_target as f32,
             kf_l: self.kf[0].kf as f32,
             kf_m: self.kf[1].kf as f32,
             kf_h: self.kf[2].kf as f32,
@@ -1090,7 +1205,7 @@ impl Pif {
             },
             bias: self.bias as f32,
             carry: self.metrics.carry_over() as f32,
-            ki_cap: (KI_MAX.min(0.35 * self.kp)) as f32,
+            ki_cap: KI_MAX as f32,
             kf_conflict: self.kf_conflict,
             kf_at_bound: self.kf.iter().any(|band| band.at_bound),
             i_high: self.i_high,
@@ -1517,8 +1632,173 @@ mod tests {
             let log = pif.update(&input, &mut params).learn.unwrap();
             assert!((KP_MIN..=KP_MAX).contains(&pif.kp), "kp = {}", pif.kp);
             assert!((KI_MIN..=KI_MAX).contains(&pif.ki), "ki = {}", pif.ki);
+            assert!((KD_MIN..=KD_MAX).contains(&pif.kd), "kd = {}", pif.kd);
             assert!((KF_MIN..=KF_MAX).contains(&pif.kf[0].kf));
             assert!(log.kp.is_finite());
         }
+    }
+
+    struct SwitchParams {
+        apply: bool,
+    }
+    impl Parameters for SwitchParams {
+        fn integer(&mut self, _: &'static str) -> Result<i32, Error> {
+            Ok(1)
+        }
+        fn integer_or(&mut self, _: &'static str, default: i32) -> Result<i32, Error> {
+            Ok(default)
+        }
+        fn float(&mut self, _: &'static str) -> Result<f64, Error> {
+            Ok(0.)
+        }
+        fn boolean(&mut self, _: &'static str) -> Result<bool, Error> {
+            Ok(self.apply)
+        }
+        fn string(&mut self, _: &'static str) -> Result<Option<String>, Error> {
+            Ok(if self.apply {
+                Some("1".to_string())
+            } else {
+                None
+            })
+        }
+        fn put_integer(&mut self, _: &'static str, _: i32) -> Result<(), Error> {
+            Ok(())
+        }
+        fn put_boolean(&mut self, _: &'static str, _: bool) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    /// A synthetic plant `a = g * u` driven by an exogenous 0.1 Hz demand `z`:
+    /// enough valid IV evidence after 60 s, clean metrics after 10 s windows.
+    fn plant_sample(i: usize) -> Sample {
+        let t = i as f64 * DT;
+        let speed = 20.;
+        let g = 2.3;
+        let z = 0.9 * (2. * std::f64::consts::PI * 0.1 * t).sin();
+        let u_internal = z / g * 0.8;
+        let mut input = sample(speed, (g * u_internal) / speed, z / (speed * speed), 0.005);
+        input.actual_accel = g * u_internal;
+        input.u_req = -u_internal;
+        input.p = input.error;
+        input
+    }
+
+    #[test]
+    fn learning_ranges_cover_the_whole_web_setting_range() {
+        // carrot_settings.json: LateralTorqueKpV/KiV/Kf 0..200 x 0.01, Kd 0..10000 x 0.01.
+        assert_eq!((KP_MIN, KP_MAX), (0.0, 2.0));
+        assert_eq!((KI_MIN, KI_MAX), (0.0, 2.0));
+        assert_eq!((KF_MIN, KF_MAX), (0.0, 2.0));
+        assert_eq!((KD_MIN, KD_MAX), (0.0, 100.0));
+    }
+
+    #[test]
+    fn the_apply_switch_promotes_to_apply_mode_and_waits_for_evidence() {
+        let mut pif = Pif::default();
+        let mut params = SwitchParams { apply: true };
+        let log = pif
+            .update(&sample(20., 0.02, 0.05, 0.1), &mut params)
+            .learn
+            .expect("apply mode logs");
+        assert_eq!(log.mode, MODE_APPLY);
+        assert!(pif.apply_enabled());
+        assert!(pif.apply_target().is_none(), "no evidence yet");
+
+        for i in 0..12_000 {
+            pif.update(&plant_sample(i), &mut params);
+        }
+        assert!(
+            pif.metrics.windows >= APPLY_MIN_WINDOWS,
+            "windows = {}",
+            pif.metrics.windows
+        );
+        assert!(
+            pif.clean_s >= APPLY_MIN_CLEAN_S,
+            "clean_s = {}",
+            pif.clean_s
+        );
+        let target = pif.apply_target().expect("enough evidence");
+        assert!((target[0] - pif.kp).abs() < 1e-12);
+        assert!((target[1] - pif.ki).abs() < 1e-12);
+        assert!(
+            target[2].is_finite() && (0.5..1.5).contains(&target[2]),
+            "kf = {}",
+            target[2]
+        );
+        assert!((target[3] - pif.kd).abs() < 1e-12);
+
+        // A gated frame (manual steering) holds the application.
+        let mut pressed = plant_sample(12_000);
+        pressed.pressed = true;
+        pif.update(&pressed, &mut params);
+        assert!(pif.apply_target().is_none());
+        // Low speed / standstill too.
+        let mut slow = plant_sample(12_001);
+        slow.speed = 2.0;
+        pif.update(&slow, &mut params);
+        assert!(pif.apply_target().is_none());
+    }
+
+    #[test]
+    fn the_apply_switch_defaults_to_shadow_and_the_key_is_registered() {
+        assert!(openpilot_params::metadata("LateralPifApply").is_some());
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        let log = pif
+            .update(&sample(20., 0.02, 0.05, 0.1), &mut params)
+            .learn
+            .unwrap();
+        assert_eq!(log.mode, MODE_SHADOW);
+        assert!(!pif.apply_enabled());
+        assert!(pif.apply_target().is_none());
+        let mut switched = SwitchParams { apply: true };
+        let mut log = None;
+        for _ in 0..10 {
+            log = pif
+                .update(&sample(20., 0.02, 0.05, 0.1), &mut switched)
+                .learn;
+        }
+        assert_eq!(log.expect("apply mode logs").mode, MODE_APPLY);
+    }
+
+    #[test]
+    fn hunting_raises_kd_and_a_clean_shortfall_lowers_it() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        // 1 Hz oscillation at speed: hunt > 1 every 10 s window.
+        for i in 0..3_500 {
+            let t = i as f64 * DT;
+            let error = 0.35 * (2. * std::f64::consts::PI * 1.0 * t).sin();
+            let mut input = sample(20., 0., 0.0025, error);
+            input.actual_accel = 0.;
+            input.p = error;
+            pif.update(&input, &mut params);
+        }
+        assert!(pif.kd > 0.0, "kd = {}", pif.kd);
+        let high = pif.kd;
+        // Steady shortfall with no hunting: derivative damping backs off.
+        for _ in 0..10_000 {
+            let mut input = sample(20., 0., 0.0025, 0.3);
+            input.actual_accel = 0.;
+            input.p = 0.3;
+            pif.update(&input, &mut params);
+        }
+        assert!(pif.kd < high, "kd = {} (was {})", pif.kd, high);
+    }
+
+    #[test]
+    fn kp_can_learn_above_the_old_stability_cap() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        // Clean, steady under-track at 72 km/h: U = 0.30 -> Kp up after 3 windows.
+        for _ in 0..4_500 {
+            let mut input = sample(20., 0., 0.0025, 0.3);
+            input.actual_accel = 0.;
+            input.p = 0.3;
+            pif.update(&input, &mut params);
+        }
+        assert!(pif.kp > 1.0, "kp = {}", pif.kp);
+        assert!(pif.kp <= KP_MAX);
     }
 }

@@ -449,6 +449,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // The learner logs only; the key must exist here or a read is an UnknownKey
     // error and would end the control frame.
     {"LateralPifMode", {PERSISTENT, INT, "1"}},
+    // 2026-12-24: P·I·F·D 자동학습 적용 ON/OFF 스위치 (Carrot Web 토글). 켜짐 +
+    // LateralTorqueCustom == 0일 때 학습값을 pid.gains.p/i/f/d에 slew 제한으로
+    // 적용하고, 끄면 차량 기본값으로 slew 복귀한다.
+    {"LateralPifApply", {PERSISTENT, BOOL, "0"}},
 
     {"CustomSteerMax", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaUp", {PERSISTENT, INT, "0"}},

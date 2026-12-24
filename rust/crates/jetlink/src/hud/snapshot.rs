@@ -304,6 +304,55 @@ fn integer(bytes: Option<Vec<u8>>) -> i64 {
         .map_or(0, |value| value as i64)
 }
 
+/// The P·I·F·D learner's held gains from the latest `controlsState` event
+/// (`ControlsState.lateralLearn`): Kp, Ki, Kf, Kd as decimal text, sent as
+/// Params (`LateralPifKp/Ki/Kf/Kd`) for the Jetson HUD's learned-only steering
+/// lines (it shows them in web units x 100: 1.00 -> 100). Empty while the
+/// learner is off (mode <= 0) or values are not finite, so the HUD shows '-'.
+fn learned_pif_params(cached: &Map<String, Value>) -> Vec<(&'static str, String)> {
+    const KEYS: [&str; 4] = [
+        "LateralPifKp",
+        "LateralPifKi",
+        "LateralPifKf",
+        "LateralPifKd",
+    ];
+    let Some(encoded) = cached.get("controlsState").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let Ok(bytes) = STANDARD.decode(encoded) else {
+        return Vec::new();
+    };
+    let Ok(message) = capnp::serialize::read_message(Cursor::new(bytes), ReaderOptions::new())
+    else {
+        return Vec::new();
+    };
+    let Ok(root) = message.get_root::<event::Reader<'_>>() else {
+        return Vec::new();
+    };
+    let Ok(event::Which::ControlsState(Ok(state))) = root.which() else {
+        return Vec::new();
+    };
+    let Ok(learn) = state.get_lateral_learn() else {
+        return Vec::new();
+    };
+    if learn.get_mode() <= 0 {
+        return Vec::new();
+    }
+    let values = [
+        learn.get_kp_applied(),
+        learn.get_ki_applied(),
+        learn.get_kf_applied(),
+        learn.get_kd_applied(),
+    ];
+    KEYS.iter()
+        .zip(values)
+        .filter_map(|(key, value)| {
+            let value = f64::from(value);
+            (value.is_finite() && value >= 0.).then(|| (*key, format!("{value:.4}")))
+        })
+        .collect()
+}
+
 struct Builder {
     subscriber: MultiSubscriber,
     state: State,
@@ -418,6 +467,10 @@ impl Builder {
                     Some(((*key).to_owned(), json!(value)))
                 })
                 .collect();
+            for (key, value) in learned_pif_params(&self.cached) {
+                self.settings
+                    .insert(key.to_owned(), json!(STANDARD.encode(value)));
+            }
             self.next_params = now + 1.;
         }
         if now >= self.next_network {
@@ -667,5 +720,55 @@ mod tests {
         assert!(matches!(reader.which().unwrap(), event::LiveDelay(_)));
         // Anything that is not one of these events is left out, never guessed.
         assert!(capnp_fields(b"not a cereal event").is_none());
+    }
+
+    #[test]
+    fn learned_pif_gains_travel_as_params_only_while_the_learner_is_on() {
+        let mut out = capnp::message::Builder::new_default();
+        let mut event_root = out.init_root::<event::Builder<'_>>();
+        event_root.set_log_mono_time(3);
+        let mut state = event_root.init_controls_state();
+        let mut learn = state.reborrow().init_lateral_learn();
+        learn.set_mode(2);
+        learn.set_kp_applied(1.035);
+        learn.set_ki_applied(0.1);
+        learn.set_kf_applied(0.995);
+        learn.set_kd_applied(0.5);
+        let mut cached = Map::new();
+        cached.insert(
+            "controlsState".into(),
+            json!(STANDARD.encode(capnp::serialize::write_message_to_words(&out))),
+        );
+        let values: std::collections::HashMap<_, _> =
+            learned_pif_params(&cached).into_iter().collect();
+        assert_eq!(
+            values.get("LateralPifKp").map(String::as_str),
+            Some("1.0350")
+        );
+        assert_eq!(
+            values.get("LateralPifKi").map(String::as_str),
+            Some("0.1000")
+        );
+        assert_eq!(
+            values.get("LateralPifKf").map(String::as_str),
+            Some("0.9950")
+        );
+        assert_eq!(
+            values.get("LateralPifKd").map(String::as_str),
+            Some("0.5000")
+        );
+        assert!(learned_pif_params(&Map::new()).is_empty());
+        // Learner off (mode 0): nothing is carried, the HUD shows '-'.
+        let mut out = capnp::message::Builder::new_default();
+        let mut event_root = out.init_root::<event::Builder<'_>>();
+        event_root.set_log_mono_time(4);
+        let mut state = event_root.init_controls_state();
+        state.reborrow().init_lateral_learn().set_mode(0);
+        let mut off = Map::new();
+        off.insert(
+            "controlsState".into(),
+            json!(STANDARD.encode(capnp::serialize::write_message_to_words(&out))),
+        );
+        assert!(learned_pif_params(&off).is_empty());
     }
 }

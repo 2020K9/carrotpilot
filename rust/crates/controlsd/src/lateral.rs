@@ -72,7 +72,20 @@ pub struct Request<'a> {
     pub curvature: f64,
     pub limited: bool,
     pub curvature_limited: bool,
+    /// LateralPifApply is on (P·I·F·D learning apply mode).
+    pub pif_enabled: bool,
+    /// The learner's gains [p, i, f, d] when it has enough driving evidence.
+    pub pif_target: Option<[f64; 4]>,
 }
+
+/// Largest change of a learned gain per second: a jump from the vehicle
+/// defaults to a learned gain takes seconds, not one frame.
+pub const PIF_SLEW_P_PER_S: f64 = 0.02;
+pub const PIF_SLEW_I_PER_S: f64 = 0.01;
+pub const PIF_SLEW_F_PER_S: f64 = 0.02;
+pub const PIF_SLEW_D_PER_S: f64 = 0.05;
+/// The controller runs at 100 Hz.
+pub const PIF_DT: f64 = 0.01;
 
 #[derive(Default)]
 pub struct Log {
@@ -101,6 +114,12 @@ pub struct Lateral {
     pub neural: Option<Neural>,
     /// What the last refresh/live call actually applied (read by publication).
     pub applied: Applied,
+    /// The learner's gains currently replace the vehicle defaults.
+    pub pif_applied: bool,
+    /// Previous error and low-passed error rate for the PID D term.
+    pub(crate) error_prev: f64,
+    pub(crate) error_rate: f64,
+    pub(crate) have_error_prev: bool,
 }
 impl Lateral {
     pub fn new(
@@ -118,6 +137,10 @@ impl Lateral {
             frame: 0,
             neural: None,
             applied: Applied::default(),
+            pif_applied: false,
+            error_prev: 0.,
+            error_rate: 0.,
+            have_error_prev: false,
         };
         if !config.angle {
             match &config.tuning {
@@ -155,6 +178,9 @@ impl Lateral {
     }
     pub fn reset(&mut self) {
         self.saturation = 0.;
+        self.error_prev = 0.;
+        self.error_rate = 0.;
+        self.have_error_prev = false;
         if self.torque.is_none() {
             if let Some(pid) = &mut self.pid {
                 pid.reset();
@@ -190,6 +216,79 @@ impl Lateral {
                 self.applied.source = 1;
             }
         }
+        self.record();
+    }
+    /// Apply the P·I·F·D learner's gains (LateralTorqueCustom 0 only, so the
+    /// manual table in `refresh` is never overridden). While `enabled` is on
+    /// and a `target` exists, the PID gains slew towards it at the per-second
+    /// limits; a gated frame (`target == None`) holds the current gains; once
+    /// the switch is off they slew back to the vehicle defaults.
+    pub(crate) fn apply_pif(&mut self, enabled: bool, target: Option<[f64; 4]>) {
+        if self.custom > 0 {
+            self.pif_applied = false;
+            return;
+        }
+        let Some(defaults) = self.defaults.as_ref() else {
+            return;
+        };
+        let defaults_gains = defaults.gains.clone();
+        let (dp, di, df, dd) = (
+            f64::from(coefficient(&defaults_gains.p)),
+            f64::from(coefficient(&defaults_gains.i)),
+            defaults_gains.f,
+            f64::from(coefficient(&defaults_gains.d)),
+        );
+        if !(dp.is_finite() && di.is_finite() && df.is_finite() && dd.is_finite()) {
+            return;
+        }
+        let desired = if enabled {
+            match target {
+                Some(values) if values.iter().all(|value| value.is_finite()) => values,
+                // Not enough evidence or this frame is gated: hold.
+                _ => return,
+            }
+        } else {
+            if !self.pif_applied {
+                return;
+            }
+            [dp, di, df, dd]
+        };
+        let Some(pid) = self.pid.as_mut() else {
+            return;
+        };
+        let current = [
+            f64::from(coefficient(&pid.gains.p)),
+            f64::from(coefficient(&pid.gains.i)),
+            pid.gains.f,
+            f64::from(coefficient(&pid.gains.d)),
+        ];
+        if current.iter().any(|value| !value.is_finite()) {
+            return;
+        }
+        let rates = [
+            PIF_SLEW_P_PER_S,
+            PIF_SLEW_I_PER_S,
+            PIF_SLEW_F_PER_S,
+            PIF_SLEW_D_PER_S,
+        ];
+        let mut next = [0.; 4];
+        for (index, rate) in rates.iter().enumerate() {
+            let limit = rate * PIF_DT;
+            next[index] = current[index] + (desired[index] - current[index]).clamp(-limit, limit);
+        }
+        pid.gains.p = Gain::constant(next[0]);
+        pid.gains.i = Gain::constant(next[1]);
+        pid.gains.f = next[2];
+        pid.gains.d = Gain::constant(next[3]);
+        let at_defaults = !enabled
+            && (next[0] - dp).abs() < 1e-9
+            && (next[1] - di).abs() < 1e-9
+            && (next[2] - df).abs() < 1e-9
+            && (next[3] - dd).abs() < 1e-9;
+        if at_defaults {
+            pid.gains = defaults_gains;
+        }
+        self.pif_applied = !at_defaults;
         self.record();
     }
     pub(crate) fn refresh(&mut self, params: &mut impl Parameters) -> Result<(), Error> {
@@ -255,6 +354,7 @@ impl Lateral {
             curvature,
             limited,
             curvature_limited,
+            ..
         } = request;
         let cs = &input.car;
         if config.angle {
@@ -321,5 +421,115 @@ impl Lateral {
             0.
         };
         Ok((output, angle, log))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_control_policy::pid::Gains;
+
+    fn lateral_with_torque() -> Lateral {
+        let gains = Gains::constants(1.0, 0.1, 1.0);
+        let torque = Torque {
+            gains: gains.clone(),
+            factor: 2.3,
+            offset: 0.,
+            friction: 0.1,
+            steering_angle: true,
+            deadzone: 0.,
+        };
+        Lateral {
+            saturation: 0.,
+            limit: 0.5,
+            pid: Some(Pid::new(gains.clone(), [-1., 1.])),
+            torque: Some(torque.clone()),
+            defaults: Some(torque),
+            custom: 0,
+            frame: 0,
+            neural: None,
+            applied: Applied::default(),
+            pif_applied: false,
+            error_prev: 0.,
+            error_rate: 0.,
+            have_error_prev: false,
+        }
+    }
+
+    #[test]
+    fn pif_gains_slew_towards_the_target_and_hold_when_gated() {
+        let mut lateral = lateral_with_torque();
+        for _ in 0..10 {
+            lateral.apply_pif(true, Some([1.2, 0.2, 1.2, 0.5]));
+        }
+        // 10 frames = 0.1 s: P +0.002, I +0.001, F +0.002, D +0.005.
+        assert!(
+            (lateral.applied.p - 1.002).abs() < 1e-6,
+            "p = {}",
+            lateral.applied.p
+        );
+        assert!(
+            (lateral.applied.i - 0.101).abs() < 1e-6,
+            "i = {}",
+            lateral.applied.i
+        );
+        assert!(
+            (lateral.applied.f - 1.002).abs() < 1e-6,
+            "f = {}",
+            lateral.applied.f
+        );
+        assert!(
+            (lateral.applied.d - 0.005).abs() < 1e-6,
+            "d = {}",
+            lateral.applied.d
+        );
+        assert!(lateral.pif_applied);
+        let held = (
+            lateral.applied.p,
+            lateral.applied.i,
+            lateral.applied.f,
+            lateral.applied.d,
+        );
+        // Gated frame (target None while the switch is on): hold the gains.
+        for _ in 0..100 {
+            lateral.apply_pif(true, None);
+        }
+        assert_eq!(
+            held,
+            (
+                lateral.applied.p,
+                lateral.applied.i,
+                lateral.applied.f,
+                lateral.applied.d
+            )
+        );
+    }
+
+    #[test]
+    fn pif_gains_return_to_defaults_when_switched_off() {
+        let mut lateral = lateral_with_torque();
+        for _ in 0..100 {
+            lateral.apply_pif(true, Some([1.2, 0.2, 1.2, 0.5]));
+        }
+        assert!(lateral.pif_applied);
+        assert!(lateral.applied.p > 1.01);
+        for _ in 0..300 {
+            lateral.apply_pif(false, None);
+        }
+        assert!((lateral.applied.p - 1.0).abs() < 1e-6);
+        assert!((lateral.applied.i - 0.1).abs() < 1e-6);
+        assert!((lateral.applied.f - 1.0).abs() < 1e-6);
+        assert!(lateral.applied.d.abs() < 1e-6);
+        assert!(!lateral.pif_applied);
+    }
+
+    #[test]
+    fn custom_table_is_never_overridden_by_the_learner() {
+        let mut lateral = lateral_with_torque();
+        lateral.record();
+        lateral.custom = 1;
+        lateral.apply_pif(true, Some([1.2, 0.2, 1.2, 0.5]));
+        assert!((lateral.applied.p - 1.0).abs() < 1e-6);
+        assert!(!lateral.pif_applied);
     }
 }

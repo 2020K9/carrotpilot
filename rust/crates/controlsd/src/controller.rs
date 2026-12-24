@@ -171,9 +171,8 @@ impl Controls {
             // A per-process value: two controlsd runs must not share a counter.
             pif: crate::pif::Pif::new((crate::platform::monotonic() * 1000.) as u64 as u32),
             parallax_steering: crate::parallax_steering::ParallaxSteering::default(),
-            lead_entry: openpilot_long.then(|| {
-                openpilot_control_policy::lead_entry::LeadEntryPreview::new(true)
-            }),
+            lead_entry: openpilot_long
+                .then(|| openpilot_control_policy::lead_entry::LeadEntryPreview::new(true)),
         })
     }
     pub fn control(
@@ -371,7 +370,11 @@ impl Controls {
                 allowed,
                 longitudinal,
             );
-            if longitudinal { preview } else { None }
+            if longitudinal {
+                preview
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -593,6 +596,10 @@ impl Controls {
                 curvature = pid.update(step)? + (cs.steer_curvature - no_roll);
             }
         }
+        // What the P·I·F·D learner would like the gains to be (LateralPifApply
+        // on, enough evidence, this frame gated off => None = hold).
+        let pif_enabled = self.pif.apply_enabled();
+        let pif_target = self.pif.apply_target();
         let (torque, angle, log) = self.lateral.update(
             &self.interface,
             params,
@@ -605,6 +612,8 @@ impl Controls {
                 curvature: desired,
                 limited: self.safety_limited,
                 curvature_limited,
+                pif_enabled,
+                pif_target,
             },
         )?;
         if log.saturated {
@@ -704,6 +713,7 @@ impl Controls {
             gain_p: f64::from(held.p),
             gain_i: f64::from(held.i),
             gain_f: f64::from(held.f),
+            gain_d: f64::from(held.d),
             delay,
             nnff: self.interface.use_nnff || self.interface.use_nnff_lite,
             error: log.error,

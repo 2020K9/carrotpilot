@@ -6,6 +6,11 @@ use crate::{
     Error,
 };
 use openpilot_control_policy::{math::interp, pid::Step};
+
+/// Low-pass time constant of the error derivative used by the D term (s).
+const ERROR_RATE_TAU_S: f64 = 0.08;
+/// Sanity cap of the error rate (m/s^3) fed to the PID.
+const ERROR_RATE_MAX: f64 = 50.;
 impl Lateral {
     pub(crate) fn torque_update(
         &mut self,
@@ -21,11 +26,17 @@ impl Lateral {
             curvature,
             limited,
             curvature_limited,
+            pif_enabled,
+            pif_target,
             ..
         } = request;
         self.refresh(params)?;
+        // The learner's gains (LateralPifApply, custom table off) slew in here.
+        self.apply_pif(pif_enabled, pif_target);
         let cs = &input.car;
         if !active {
+            self.have_error_prev = false;
+            self.error_rate = 0.;
             return Ok((-0., cs.steer_angle, Log::default()));
         }
         let angle = vm.steer(-curvature, cs.speed, live.roll)?.to_degrees() + live.offset;
@@ -69,6 +80,21 @@ impl Lateral {
             .ok_or(Error::Contract("torque response"))?
             .response(interface, torque, input, acceleration)?;
         let mut step = Step::new(error, cs.speed, feedforward);
+        // Filtered error rate for the D term. Kd defaults to 0, so without a
+        // learned Kd this term stays exactly zero (the output is unchanged).
+        let raw_rate = if self.have_error_prev && error.is_finite() && self.error_prev.is_finite() {
+            (error - self.error_prev) / crate::lateral::PIF_DT
+        } else {
+            0.
+        };
+        self.error_prev = error;
+        self.have_error_prev = true;
+        let alpha = crate::lateral::PIF_DT / (ERROR_RATE_TAU_S + crate::lateral::PIF_DT);
+        self.error_rate += alpha * (raw_rate - self.error_rate);
+        if !self.error_rate.is_finite() {
+            self.error_rate = 0.;
+        }
+        step.error_rate = self.error_rate.clamp(-ERROR_RATE_MAX, ERROR_RATE_MAX);
         step.freeze = limited || cs.steering_pressed || cs.speed < 5.;
         let pid = self.pid.as_mut().ok_or(Error::Contract("torque PID"))?;
         let output = pid.update(step)?;

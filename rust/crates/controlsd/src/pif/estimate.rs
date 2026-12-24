@@ -305,8 +305,10 @@ pub struct KfBand {
     pub conflict: bool,
 }
 
-pub const KF_MIN: f64 = 0.50;
-pub const KF_MAX: f64 = 1.30;
+/// The Kf range follows the whole Carrot Web setting range of LateralTorqueKf
+/// (0..200 x 0.01 = 0..2.0). Until 2026-12-24 it was the narrower 0.50..1.30.
+pub const KF_MIN: f64 = 0.0;
+pub const KF_MAX: f64 = 2.0;
 /// Log-space slew per second, from the spec's +0.03 / -0.05 per minute.
 const KF_UP_PER_S: f64 = 0.03 / 60.;
 const KF_DOWN_PER_S: f64 = 0.05 / 60.;
@@ -472,7 +474,7 @@ mod tests {
         for _ in 0..10_000 {
             band.update(
                 Some(Estimate {
-                    g: 5.2, // twice the assumed plant: Kf wants 0.5
+                    g: 1.0e6, // a plant far stronger than assumed: Kf wants 0
                     n_eff: 4_000.,
                     var_z: 1.,
                     confidence: 1.,
@@ -483,6 +485,24 @@ mod tests {
         }
         assert!(band.kf <= KF_MIN + 1e-3);
         assert!(band.at_bound);
+    }
+
+    #[test]
+    fn kf_can_climb_to_the_web_range_maximum() {
+        let mut band = KfBand::new(1., 2.0);
+        for _ in 0..100_000 {
+            band.update(
+                Some(Estimate {
+                    g: 1.0, // factor / g = 2.0, the web maximum
+                    n_eff: 4_000.,
+                    var_z: 1.,
+                    confidence: 1.,
+                }),
+                2.0,
+                1.,
+            );
+        }
+        assert!((band.kf - KF_MAX).abs() < 1e-3, "kf = {}", band.kf);
     }
 
     #[test]

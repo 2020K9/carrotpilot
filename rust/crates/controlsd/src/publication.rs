@@ -208,8 +208,10 @@ fn learn_log(
     out.set_kp_applied(learn.kp);
     out.set_ki_applied(learn.ki);
     out.set_kf_applied(learn.kf);
+    out.set_kd_applied(learn.kd);
     out.set_kp_target(learn.kp_target);
     out.set_ki_target(learn.ki_target);
+    out.set_kd_target(learn.kd_target);
     out.set_kf_l(learn.kf_l);
     out.set_kf_m(learn.kf_m);
     out.set_kf_h(learn.kf_h);

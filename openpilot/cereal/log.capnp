@@ -1001,7 +1001,7 @@ struct ControlsState @0x97ff69c53601abf1 {
   # numbers up to @39 follow the design in handoff-tmp/k9-pif-adaptive-
   # learning-spec.md; @40+ are the stage-1 diagnostics this fork writes.
   struct LateralLearn {
-    mode @0 :Int32;             # LateralPifMode: 0 off, 1 shadow (2/3 not implemented)
+    mode @0 :Int32;             # 0 off, 1 shadow, 2 apply (LateralPifApply on)
     modeEpoch @1 :UInt32;       # increments on every mode change
     holdReason @2 :UInt16;      # every gate bit that held learning off this frame
     kpApplied @3 :Float32;      # mode 1: the shadow Kp the learner holds (NOT applied)
@@ -1085,6 +1085,10 @@ struct ControlsState @0x97ff69c53601abf1 {
     ivRejectMaskM @74 :UInt16;
     ivRejectMaskH @75 :UInt16;
     yawSignSwitchCount @76 :UInt32; # sign-hypothesis flips since this run began
+
+    # ---- Kd learning (@77+, version 3) ----
+    kdApplied @77 :Float32;     # learned Kd (mode 2: slewed into pid.gains.d)
+    kdTarget @78 :Float32;      # Kd target the learner holds
   }
 
   # Sticky snapshot of the windows before a steering error event. Each peak
