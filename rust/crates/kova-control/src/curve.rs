@@ -197,33 +197,18 @@ fn approach_speed(
     low
 }
 
-/// The curve estimate of one model frame.
-#[allow(clippy::too_many_arguments)]
-pub fn estimate_curve(
+/// The model path points `estimate_curve` reads (6 s or 180 m ahead): their
+/// distances along the path, their curvatures (yaw rate / speed, None where
+/// not finite or under `MIN_MOVING_SPEED_MPS`) and whether the path reached
+/// that end. kova_curvefix_1223: moved out of `estimate_curve` as it was;
+/// `model_path_curvatures` reads the same points.
+fn path_points(
     times_s: &[f64],
     x_m: &[f64],
     y_m: &[f64],
     model_speeds_mps: &[f64],
     yaw_radps: &[f64],
-    ego_mps: f64,
-    ego_accel_mps2: f64,
-    cruise_mps: f64,
-    limits: &CurveLimits,
-) -> CurveEstimate {
-    let empty = CurveEstimate {
-        approach: None,
-        complete: false,
-    };
-    if times_s.len() != x_m.len()
-        || times_s.len() != y_m.len()
-        || times_s.len() != model_speeds_mps.len()
-        || times_s.len() != yaw_radps.len()
-        || !(ego_mps.is_finite() && ego_accel_mps2.is_finite() && cruise_mps.is_finite())
-        || ego_mps < MIN_MOVING_SPEED_MPS
-        || cruise_mps <= 0.
-    {
-        return empty;
-    }
+) -> (Vec<f64>, Vec<Option<f64>>, bool) {
     let mut distances: Vec<f64> = Vec::new();
     let mut curvatures: Vec<Option<f64>> = Vec::new();
     let mut distance = 0.0;
@@ -265,45 +250,117 @@ pub fn estimate_curve(
         });
         complete = t == CURVE_LOOKAHEAD_S || distance == PREVIEW_DISTANCE_M;
     }
+    (distances, curvatures, complete)
+}
 
+/// (index of the first point, signed median curvature) of every three
+/// neighbouring points with a curvature each over 1 m or more.
+/// kova_curvefix_1223: moved out of `estimate_curve` as it was.
+fn supported_curvatures(
+    distances: &[f64],
+    curvatures: &[Option<f64>],
+) -> Vec<(usize, f64)> {
+    let mut supported = Vec::new();
+    if curvatures.len() < 3 {
+        return supported;
+    }
+    for i in 0..curvatures.len() - 2 {
+        let (a, b, c) = (curvatures[i], curvatures[i + 1], curvatures[i + 2]);
+        let (Some(a), Some(b), Some(c)) = (a, b, c) else {
+            continue;
+        };
+        if distances[i + 2] - distances[i] < 1.0 {
+            continue;
+        }
+        supported.push((i, median3(a, b, c)));
+    }
+    supported
+}
+
+/// KOVA kova_curvefix_1223: the signed curvatures (1/m, + to the right as
+/// controls' desired curvature) the curve slowdown reads on the model path:
+/// the median of every three neighbouring points `estimate_curve` uses (6 s
+/// or 180 m ahead, the same rule), without its ego and cruise speed checks.
+/// Empty when the path lists differ in length or no three points count.
+pub fn model_path_curvatures(
+    times_s: &[f64],
+    x_m: &[f64],
+    y_m: &[f64],
+    model_speeds_mps: &[f64],
+    yaw_radps: &[f64],
+) -> Vec<f64> {
+    if times_s.len() != x_m.len()
+        || times_s.len() != y_m.len()
+        || times_s.len() != model_speeds_mps.len()
+        || times_s.len() != yaw_radps.len()
+    {
+        return Vec::new();
+    }
+    let (distances, curvatures, _) = path_points(times_s, x_m, y_m, model_speeds_mps, yaw_radps);
+    supported_curvatures(&distances, &curvatures)
+        .into_iter()
+        .map(|(_, curvature)| curvature)
+        .collect()
+}
+
+/// The curve estimate of one model frame.
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_curve(
+    times_s: &[f64],
+    x_m: &[f64],
+    y_m: &[f64],
+    model_speeds_mps: &[f64],
+    yaw_radps: &[f64],
+    ego_mps: f64,
+    ego_accel_mps2: f64,
+    cruise_mps: f64,
+    limits: &CurveLimits,
+) -> CurveEstimate {
+    let empty = CurveEstimate {
+        approach: None,
+        complete: false,
+    };
+    if times_s.len() != x_m.len()
+        || times_s.len() != y_m.len()
+        || times_s.len() != model_speeds_mps.len()
+        || times_s.len() != yaw_radps.len()
+        || !(ego_mps.is_finite() && ego_accel_mps2.is_finite() && cruise_mps.is_finite())
+        || ego_mps < MIN_MOVING_SPEED_MPS
+        || cruise_mps <= 0.
+    {
+        return empty;
+    }
+    let (distances, curvatures, complete) =
+        path_points(times_s, x_m, y_m, model_speeds_mps, yaw_radps);
     let mut approach: Option<CurveApproach> = None;
     let mut supported = false;
     let positive_accel = ego_accel_mps2.max(0.0);
-    if curvatures.len() >= 3 {
-        for i in 0..curvatures.len() - 2 {
-            let (a, b, c) = (curvatures[i], curvatures[i + 1], curvatures[i + 2]);
-            let (Some(a), Some(b), Some(c)) = (a, b, c) else {
-                continue;
-            };
-            if distances[i + 2] - distances[i] < 1.0 {
-                continue;
-            }
-            supported = true;
-            let curvature = median3(a, b, c).abs();
-            if curvature <= LATERAL_ACCEL_MPS2 / (cruise_mps * cruise_mps) {
-                continue;
-            }
-            let turn_speed = (LATERAL_ACCEL_MPS2 / curvature)
-                .sqrt()
-                .max(limits.min_turn_speed_mps);
-            if turn_speed >= cruise_mps {
-                continue;
-            }
-            // The middle point locates the supported curvature; the first point
-            // only confirms it. This avoids moving a constraint to one isolated
-            // early sample.
-            let at_distance = distances[i + 1];
-            let cap = approach_speed(at_distance, turn_speed, cruise_mps, positive_accel, limits);
-            if approach.is_none_or(|current| cap < current.approach_speed_mps) {
-                let feasible = ego_mps <= turn_speed
-                    || braking_distance(ego_mps, turn_speed, positive_accel, limits) <= at_distance;
-                approach = Some(CurveApproach {
-                    distance_m: at_distance,
-                    turn_speed_mps: turn_speed,
-                    approach_speed_mps: cap,
-                    target_feasible: feasible,
-                });
-            }
+    for (i, signed_curvature) in supported_curvatures(&distances, &curvatures) {
+        supported = true;
+        let curvature = signed_curvature.abs();
+        if curvature <= LATERAL_ACCEL_MPS2 / (cruise_mps * cruise_mps) {
+            continue;
+        }
+        let turn_speed = (LATERAL_ACCEL_MPS2 / curvature)
+            .sqrt()
+            .max(limits.min_turn_speed_mps);
+        if turn_speed >= cruise_mps {
+            continue;
+        }
+        // The middle point locates the supported curvature; the first point
+        // only confirms it. This avoids moving a constraint to one isolated
+        // early sample.
+        let at_distance = distances[i + 1];
+        let cap = approach_speed(at_distance, turn_speed, cruise_mps, positive_accel, limits);
+        if approach.is_none_or(|current| cap < current.approach_speed_mps) {
+            let feasible = ego_mps <= turn_speed
+                || braking_distance(ego_mps, turn_speed, positive_accel, limits) <= at_distance;
+            approach = Some(CurveApproach {
+                distance_m: at_distance,
+                turn_speed_mps: turn_speed,
+                approach_speed_mps: cap,
+                target_feasible: feasible,
+            });
         }
     }
     CurveEstimate {

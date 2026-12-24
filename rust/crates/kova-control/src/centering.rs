@@ -66,6 +66,10 @@ const LANE_JUMP: f64 = 0.7;
 const LANE_JUMP_HOLD_S: f64 = 1.;
 const ACCEL_TAU_S: f64 = 0.5;
 const ACCEL_RATE_MAX: f64 = 0.4;
+/// `TURN_BACK_STEP_MIN`: the step where the path's x first stops increasing
+/// must be at least this long to count as the path turning back (a stop or a
+/// wobble ahead moves less). KOVA kova_rampinA_1224.
+const TURN_BACK_STEP_MIN: f64 = 0.5;
 
 // KOVA: a side of the lane is the outside of a curve above this road lateral acceleration.
 const OUTSIDE_CURVE_ACCEL: f64 = 0.5;
@@ -212,6 +216,47 @@ fn path_at(sample: &Sample<'_>, x: f64) -> Option<f64> {
     at(sample.path_x, sample.path_y, x)
 }
 
+/// KOVA kova_rampinA_1224: the index of the last model path point before the
+/// path turns back (bent past 90 degrees), or None when it does not. The path
+/// turns back when, at the first step where x does not increase, that step is
+/// at least `TURN_BACK_STEP_MIN` long and goes more sideways than back, and
+/// the step before it already went more sideways than forward, to the same
+/// side. A path whose x increases all along, stops or wobbles, or jumps back
+/// gives None.
+pub fn turn_back_end(path_x: &[f64], path_y: &[f64]) -> Option<usize> {
+    if path_x.len() < 3 || path_x.len() != path_y.len() {
+        return None;
+    }
+    let dx: Vec<f64> = path_x.windows(2).map(|w| w[1] - w[0]).collect();
+    let k = dx.iter().position(|&d| !(d > 0.))?;
+    if k < 1
+        || !path_x[..k + 2].iter().all(|v| v.is_finite())
+        || !path_y[..k + 2].iter().all(|v| v.is_finite())
+    {
+        return None;
+    }
+    let back = dx[k];
+    let side = path_y[k + 1] - path_y[k];
+    let before = dx[k - 1];
+    let before_side = path_y[k] - path_y[k - 1];
+    (back.hypot(side) >= TURN_BACK_STEP_MIN
+        && side.abs() >= -back
+        && before_side.abs() >= before
+        && side * before_side > 0.)
+        .then_some(k)
+}
+
+/// `offsets()`'s lookahead point: `path_at()`, and when the path turns back
+/// the part of it before the turn (x beyond that part gives None). A path
+/// whose x increases all along gives `path_at()` as it is.
+fn path_ahead(sample: &Sample<'_>, x: f64) -> Option<f64> {
+    if let Some(point) = path_at(sample, x) {
+        return Some(point);
+    }
+    let end = turn_back_end(sample.path_x, sample.path_y)?;
+    at(&sample.path_x[..=end], &sample.path_y[..=end], x)
+}
+
 /// The centre 5 m ahead less the bend the car's own curvature puts there.
 fn car_offset(sample: &Sample<'_>) -> Option<f64> {
     let (centre, _) = centre(sample, CAR_POINT)?;
@@ -240,7 +285,9 @@ fn offsets(sample: &Sample<'_>) -> Option<(f64, f64)> {
     let car = car_offset(sample)?;
     let look = lookahead(sample.speed);
     let (far, _) = centre(sample, look)?;
-    let point = path_at(sample, look)?;
+    // KOVA kova_rampinA_1224: on a path that turns back in a tight ramp,
+    // the lookahead point is found on the part before the turn.
+    let point = path_ahead(sample, look)?;
     let path = far - point;
     let curve = (curve_accel(sample) / CURVE_FULL).min(1.);
     let (path_max, car_max) = if sure {
@@ -1526,5 +1573,122 @@ mod tests {
             path_y: &geo.path,
         };
         assert!(road_curvature(&flat).unwrap().abs() < 1e-9);
+    }
+
+    /// A 10 s model path on a circle of radius `radius` m (+ right) at
+    /// `speed` m/s, on the time grid 10*(i/32)² (KOVA kova_rampinA_1224).
+    fn ramp_path(radius: f64, speed: f64) -> ([f64; 33], [f64; 33]) {
+        let mut x = [0.; 33];
+        let mut y = [0.; 33];
+        for i in 0..33 {
+            let t = 10. * (i as f64 / 32.).powi(2);
+            let theta = speed * t / radius;
+            x[i] = radius * theta.sin();
+            y[i] = radius * (1. - theta.cos());
+        }
+        (x, y)
+    }
+
+    #[test]
+    fn a_ramp_path_that_turns_back_finds_its_lookahead_before_the_turn() {
+        // 60 m radius at 40 km/h: the 10 s path bends past 90° so x turns
+        // back near the end, but the 22.2 m lookahead is before the turn.
+        let speed = 40. / 3.6;
+        let radius = 60.;
+        let (path_x, path_y) = ramp_path(radius, speed);
+        assert!(path_x.windows(2).any(|w| w[1] <= w[0]));
+        let end = turn_back_end(&path_x, &path_y).expect("a turned-back path");
+        assert!(end >= 1 && end < 32, "{end}");
+        let mut left = [0.; 33];
+        let mut right = [0.; 33];
+        for i in 0..33 {
+            let c = radius - (radius * radius - XS[i] * XS[i]).max(0.).sqrt();
+            left[i] = c - 1.75;
+            right[i] = c + 1.75;
+        }
+        let sample = Sample {
+            strength: 1.,
+            allowed: true,
+            speed,
+            model_curvature: 1. / radius,
+            lane_x: &XS,
+            left_y: &left,
+            right_y: &right,
+            left_prob: 0.9,
+            right_prob: 0.9,
+            path_x: &path_x,
+            path_y: &path_y,
+        };
+        let look = lookahead(speed);
+        assert!(look < path_x[end], "lookahead {look} past the turn {}", path_x[end]);
+        // The old path_at refused the whole path; path_ahead finds the point.
+        assert!(path_at(&sample, look).is_none());
+        let point = path_ahead(&sample, look).expect("a point before the turn");
+        assert!(point.is_finite());
+        assert!(offsets(&sample).is_some());
+    }
+
+    #[test]
+    fn a_turned_back_part_shorter_than_the_lookahead_gives_none() {
+        // 20 m radius at 40 km/h: x turns back at 20 m, before the 22.2 m lookahead.
+        let (path_x, path_y) = ramp_path(20., 40. / 3.6);
+        let end = turn_back_end(&path_x, &path_y).expect("a turned-back path");
+        let (x, y) = (&path_x[..=end], &path_y[..=end]);
+        assert!(at(x, y, 22.2).is_none(), "beyond the part before the turn");
+        assert!(at(x, y, 10.).is_some());
+    }
+
+    #[test]
+    fn a_path_that_does_not_turn_back_is_as_before() {
+        // Straight, and a gentle 300 m bend: no turn-back, same point as path_at.
+        for (radius, speed) in [(f64::INFINITY, 40. / 3.6), (300., 40. / 3.6)] {
+            let (path_x, path_y) = if radius.is_finite() {
+                ramp_path(radius, speed)
+            } else {
+                let mut x = [0.; 33];
+                let y = [0.; 33];
+                for i in 0..33 {
+                    x[i] = speed * 10. * (i as f64 / 32.).powi(2);
+                }
+                (x, y)
+            };
+            assert!(turn_back_end(&path_x, &path_y).is_none(), "{radius}");
+            let sample = Sample {
+                strength: 1.,
+                allowed: true,
+                speed,
+                model_curvature: if radius.is_finite() { 1. / radius } else { 0. },
+                lane_x: &XS,
+                left_y: &XS.map(|_| -1.75),
+                right_y: &XS.map(|_| 1.75),
+                left_prob: 0.9,
+                right_prob: 0.9,
+                path_x: &path_x,
+                path_y: &path_y,
+            };
+            let look = lookahead(speed);
+            assert_eq!(path_ahead(&sample, look), path_at(&sample, look));
+        }
+    }
+
+    #[test]
+    fn a_stop_or_wobble_ahead_is_not_a_turn_back() {
+        // The path slows to a stop at 3 s then wobbles ±0.05 m in x: dx stops
+        // but the step is too short to be a turn-back.
+        let speed = 40. / 3.6;
+        let t_stop = 3.;
+        let mut x = [0.; 33];
+        let mut y = [0.; 33];
+        for i in 0..33 {
+            let t = (10. * (i as f64 / 32.).powi(2)).min(t_stop);
+            x[i] = speed * t - speed * t * t / (2. * t_stop);
+            let sign = if i % 2 == 0 { 1. } else { -1. };
+            if 10. * (i as f64 / 32.).powi(2) > t_stop {
+                x[i] += 0.05 * sign;
+                y[i] += 0.05 * sign;
+            }
+        }
+        assert!(x[0..33].windows(2).any(|w| w[1] <= w[0]));
+        assert!(turn_back_end(&x, &y).is_none());
     }
 }

@@ -22,10 +22,14 @@
 pub mod approach;
 pub mod centering;
 pub mod curve;
+pub mod curve_steer_decel;
 pub mod follow_boost;
 pub mod free_accel;
 pub mod launch;
+pub mod lead_restart;
 pub mod personality;
+pub mod stand_creep;
+pub mod stop_go;
 
 /// Param key that selects the controller (PERSISTENT, INT, default "1").
 pub const PARAM_KEY: &str = "ControlMode";

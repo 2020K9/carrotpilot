@@ -33,7 +33,8 @@ def session(path, spec):
 
 
 def build(src, dest, model="scarab"):
-    name = {"scarab": "scarab_v1.json", "springbok": "springbok_onnx_v1.json"}[model]
+    name = {"scarab": "scarab_v1.json", "springbok": "springbok_onnx_v1.json",
+            "impala": "impala_onnx_v1.json"}[model]
     spec = json.loads((ROOT / "rust/crates/jetlink/data" / name).read_text())
     if src.stat().st_size != spec["nbytes"] or hashlib.sha256(src.read_bytes()).hexdigest() != spec["sha256"]:
         raise ValueError(f"expected pinned {model} ONNX")

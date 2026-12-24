@@ -36,11 +36,23 @@ pub struct Lead {
 /// Constant deceleration (positive m/s²) that brings `v_ego` to the lead speed
 /// exactly at the following gap, or `None`.
 pub fn get_approach_decel(lead: &Lead, v_ego: f64, t_follow: f64, active: bool) -> Option<f64> {
+    get_approach_decel_scaled(lead, v_ego, t_follow, active, STOP_DISTANCE)
+}
+
+/// `get_approach_decel(..., stop_dist)`: kova_stopscale_1222 passes the
+/// frame's stop distance (6 m on other brands).
+pub fn get_approach_decel_scaled(
+    lead: &Lead,
+    v_ego: f64,
+    t_follow: f64,
+    active: bool,
+    stop_dist: f64,
+) -> Option<f64> {
     if !lead.present {
         return None;
     }
     let closing = v_ego - lead.v_lead;
-    let excess = lead.d_rel - (t_follow * lead.v_lead + STOP_DISTANCE);
+    let excess = lead.d_rel - (t_follow * lead.v_lead + stop_dist);
     let (min_closing, min_excess) = if active {
         (APPROACH_HOLD_CLOSING, APPROACH_HOLD_EXCESS)
     } else {
@@ -56,6 +68,8 @@ pub fn get_approach_decel(lead: &Lead, v_ego: f64, t_follow: f64, active: bool) 
 pub struct Approach {
     active: bool,
     a_approach: Option<f64>,
+    /// kova_stopscale_1222: the frame's stop distance (6 m default).
+    stop_dist: Option<f64>,
 }
 
 impl Approach {
@@ -64,6 +78,11 @@ impl Approach {
     }
     pub fn decel(&self) -> Option<f64> {
         self.a_approach
+    }
+
+    /// The frame's stop distance (6 m when never set, as other brands).
+    pub fn set_stop_dist(&mut self, stop_dist: f64) {
+        self.stop_dist = stop_dist.is_finite().then_some(stop_dist);
     }
 
     /// The braking candidate (negative m/s²) this frame, or `None`.
@@ -84,8 +103,11 @@ impl Approach {
             return None;
         }
         let mut a_req: Option<f64> = None;
+        let stop_dist = self.stop_dist.unwrap_or(STOP_DISTANCE);
         for lead in &leads {
-            if let Some(a) = get_approach_decel(lead, v_ego, t_follow, self.active) {
+            if let Some(a) =
+                get_approach_decel_scaled(lead, v_ego, t_follow, self.active, stop_dist)
+            {
                 if a_req.is_none_or(|current| a > current) {
                     a_req = Some(a);
                 }
@@ -136,6 +158,10 @@ mod tests {
             v_lead: 20.,
         };
         assert!(get_approach_decel(&slow, 20.1, 1.5, false).is_none());
+        // kova_stopscale_1222: a shorter frame stop distance asks for slightly more.
+        let scaled = get_approach_decel_scaled(&lead, 25., 1.5, false, 4.5).unwrap();
+        let expected = 25. / (2. * (80. - (1.5 * 20. + 4.5)));
+        assert!((scaled - expected).abs() < 1e-12, "{scaled} vs {expected}");
     }
 
     #[test]

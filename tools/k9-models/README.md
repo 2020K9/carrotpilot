@@ -34,6 +34,29 @@ The pinned capture contains a native command stream with no recoverable
 PROGRAM kernels. The experimental retargeter rejects it. No AMD WMMA
 layout is reused by the ONNX path.
 
+## Impala on Jetson Orin
+
+The Jetson picker uses comma.ai's [official Impala ONNX](https://huggingface.co/commaai/openpilot_driving_models/blob/main/0468a55e-bf03-45c9-a32e-e5d05f42b412/24576/big_driving_supercombo.onnx)
+(Hugging Face commit `579406b`, uploaded 2026-12-17; the PR #39613 ONNX `7b28765f` was
+never uploaded, so `0468a55e` is the official latest Impala ONNX). The original is
+764,143,646 bytes, SHA-256
+`1c0b59d6b9e5a499cf491bdd7020303f30bd2b022a5fba68ca57d42f4cb2627d`. The pinned JetLink
+contract is `rust/crates/jetlink/data/impala_onnx_v1.json`. Like Springbok 1.0 it is a
+non-navigation stateful graph: 7 inputs, 4 outputs, 18,452 values with identical
+output_slices and no navigation map (12 control floats per frame).
+
+Select Impala under Jetson Orin USB while parked and reconnect; the comma downloads
+it from the K9 GitHub release asset `k9-impala-1c0b59d6b9e5a499/impala_onnx_v1.onnx`.
+The host patches its uint8 image inputs and builds a local TensorRT engine. Run
+`python3 tools/k9-models/prepare_jetson.py SOURCE.onnx dist impala` (also the
+`K9 Impala Orin` workflow) to compare 12 frames in ONNX Runtime CPU. Treat the entry as
+experimental until the target build and a drive are measured.
+
+The boot gate uses the current signed host release (`host_release.json`, S2b); the
+Impala engine is uploaded/sent over JetLink after the runtime connects. A dedicated
+K9-signed Impala host release can be prepared with `impala_release.py` (same base
+bundle and key flow as Springbok below) once the signing host key is available.
+
 ## K9 signed Springbok boot release
 
 The USB boot gate and the TensorRT engine request are separate. A null

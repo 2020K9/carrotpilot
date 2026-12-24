@@ -12,6 +12,13 @@ const SPRINGBOK_HOST: &[u8] = include_bytes!("../data/springbok_host_release.jso
 pub const SPRINGBOK_URL: &str = "https://huggingface.co/commaai/openpilot_driving_models/resolve/64907183bd7315d3f263eed10e0339e611b4e1e0/96459b27-133d-440c-9c50-3eb0f95bcb58/32768/big_driving_supercombo.onnx";
 pub(crate) const SPRINGBOK_K9_URL: &str = "https://github.com/2020K9/carrotpilot/releases/download/k9-springbok-833d8f965c5db6dc/big_driving_supercombo.onnx";
 pub const SPRINGBOK_SHA: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
+/// openpilot 1.0 Impala (commaai/openpilot #39613, the official ONNX
+/// `0468a55e` on Hugging Face): the 7 inputs / 18452 outputs and the
+/// output_slices are Springbock 1.0's (non-navigation, stateful). K9 serves
+/// it from this fork's GitHub release so a Jetson without HF access can take it.
+pub const IMPALA_SHA: &str = "1c0b59d6b9e5a499cf491bdd7020303f30bd2b022a5fba68ca57d42f4cb2627d";
+pub const IMPALA_URL: &str =
+    "https://github.com/2020K9/carrotpilot/releases/download/k9-impala-1c0b59d6b9e5a499/impala_onnx_v1.onnx";
 pub const SCARAB_SHA: &str = "962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548";
 pub const N16_SHA: &str = "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a";
 /// Springbock NOO v8 S2b: one stateful navigation graph (11 inputs, 5 states)
@@ -83,6 +90,16 @@ const MODELS: &[OrinModel] = &[
         host_parallax: None,
     },
     OrinModel {
+        key: "impala",
+        sha256: IMPALA_SHA,
+        name: "Impala",
+        hud_name: "Impala",
+        url: IMPALA_URL,
+        spec_json: include_bytes!("../data/impala_onnx_v1.json"),
+        release_json: DEFAULT_RELEASE,
+        host_parallax: None,
+    },
+    OrinModel {
         key: "n16-kr-v8",
         sha256: KR_V8_SHA,
         name: "N16 KR v8",
@@ -125,19 +142,31 @@ const MODELS: &[OrinModel] = &[
     },
 ];
 
+/// The exact stock Springbock-class file: same identity, shapes, sizes,
+/// checkpoint and every output slice as the pinned spec.
+fn matches_pinned(spec: &ModelSpec, pinned: &[u8]) -> bool {
+    let Ok(expected) = ModelSpec::parse(pinned) else {
+        return false;
+    };
+    spec.sha256 == expected.sha256
+        && spec.input_shapes == expected.input_shapes
+        && spec.output_shapes == expected.output_shapes
+        && spec.nbytes == expected.nbytes
+        && spec.frame_skip == expected.frame_skip
+        && spec.checkpoint == expected.checkpoint
+        && spec.output_slices.len() == expected.output_slices.len()
+        && expected
+            .output_slices
+            .keys()
+            .all(|k| spec.range(k).ok() == expected.range(k).ok())
+}
+
 pub(crate) fn supports_v2(spec: &ModelSpec) -> bool {
     if spec.sha256 == SPRINGBOK_SHA {
-        let Ok(expected) = ModelSpec::parse(include_bytes!("../data/springbok_onnx_v1.json")) else {
-            return false;
-        };
-        return spec.sha256 == expected.sha256
-            && spec.input_shapes == expected.input_shapes
-            && spec.output_shapes == expected.output_shapes
-            && spec.nbytes == expected.nbytes
-            && spec.frame_skip == expected.frame_skip
-            && spec.checkpoint == expected.checkpoint
-            && spec.output_slices.len() == expected.output_slices.len()
-            && expected.output_slices.keys().all(|k| spec.range(k).ok() == expected.range(k).ok());
+        return matches_pinned(spec, include_bytes!("../data/springbok_onnx_v1.json"));
+    }
+    if spec.sha256 == IMPALA_SHA {
+        return matches_pinned(spec, include_bytes!("../data/impala_onnx_v1.json"));
     }
     spec.stateful()
         && MODELS.iter().any(|model| {
@@ -331,14 +360,15 @@ mod tests {
                     .unwrap();
                 assert!(pred.noo_aux.is_none());
             } else {
-                assert_eq!(
-                    pick.spec.packed_count(Version::V2).unwrap(),
+                // Impala is the Springbock 1.0 class (non-navigation stateful):
+                // 12 scalars only, 18452 outputs.
+                let packed = if model.key == "impala" {
+                    12
+                } else {
                     12 + crate::model_spec::NAVIGATION_FLOATS
-                );
-                assert_eq!(
-                    pick.spec.packed_count(Version::V3).unwrap(),
-                    12 + crate::model_spec::NAVIGATION_FLOATS
-                );
+                };
+                assert_eq!(pick.spec.packed_count(Version::V2).unwrap(), packed, "{}", model.key);
+                assert_eq!(pick.spec.packed_count(Version::V3).unwrap(), packed, "{}", model.key);
                 let mut adapter = Adapter::for_spec(&pick.spec).unwrap();
                 let output = vec![0.01f32; pick.spec.output_count().unwrap()];
                 let pred = adapter
@@ -421,6 +451,30 @@ mod tests {
 
     /// The NAS share is not reachable from every Jetson, so each K9 model is
     /// served from this fork's release asset, tagged with its own sha256 prefix.
+    #[test]
+    fn impala_is_the_stock_springbock_class_stateful_graph() {
+        let cache = tempfile::tempdir().unwrap();
+        save(cache.path(), "impala").unwrap();
+        let pick = resolve(cache.path()).unwrap().unwrap();
+        assert_eq!(pick.model, "impala");
+        assert_eq!(pick.name, "Impala");
+        assert_eq!(hud_name(IMPALA_SHA), Some("Impala"));
+        assert_eq!(model_name(IMPALA_SHA), Some("Impala"));
+        assert_eq!(pick.url, IMPALA_URL);
+        assert_eq!(pick.spec.sha256, IMPALA_SHA);
+        assert_eq!(pick.spec.nbytes, 764_143_646);
+        assert_eq!(pick.spec.output_count().unwrap(), 18_452);
+        assert_eq!(pick.spec.input_shapes.len(), 7);
+        assert!(!pick.spec.navigation());
+        assert!(pick.spec.stateful());
+        assert!(supports_v2(&pick.spec));
+        assert!(pick.url.starts_with("https://github.com/2020K9/carrotpilot/releases/download/"));
+        // A spec with another slice is not this exact stock file.
+        let mut altered = pick.spec.clone();
+        altered.output_slices.insert("pad".into(), vec![Some(18450), Some(18451)]);
+        assert!(!matches_pinned(&altered, include_bytes!("../data/impala_onnx_v1.json")));
+    }
+
     #[test]
     fn k9_picks_download_from_their_github_release_assets() {
         let cache = tempfile::tempdir().unwrap();

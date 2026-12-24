@@ -15,7 +15,12 @@
 //! stop-line and the signal holds win as they are.
 //! Free-road raise and follow boost are ported in the crate with tests; this
 //! planner has no separate model candidate in its min (the MPC drives the set
-//! speed itself), so they are not applied here.
+//! speed itself), so they are not applied here. The 12/22–24 KovaPilot pieces
+//! ported into the crate (`lead_restart`, the `launch` lead-go split and go
+//! cap, `stand_creep`, `curve_steer_decel`, the follow boost doors) are as
+//! faithful and tested there; this adapter keeps the plain launch call (no
+//! candidate split, go cap off) until a model/others candidate split exists.
+//! The early approach takes the frame's stop distance (`stop_dist`, 6 m default).
 
 use crate::longitudinal_planner::{Input, LongitudinalPlanner};
 use crate::parameters::Parameters;
