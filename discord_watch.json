@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-25T01:29:48+09:00",
+ "updated_at": "2026-12-25T04:41:28+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "8f5ce1f7a0f2de1920e228ece3cc2883efe50870",
@@ -23,7 +23,7 @@
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
    "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45",
-   "jominki354/onroad_ui": "8ca05cb226920a95221902844c1616e187c86198",
+   "jominki354/onroad_ui": "b37afe1be06b26a063375793a546da1c317abcd5",
    "jominki354/rust-env": "5befe13d88fcb647c0eb1a4d7021ebba3bfda7b5",
    "jominki354/web_token-build": "1deeac2e33665d3a35958a653a9b8062ade00431"
   },
@@ -185,7 +185,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-25T01:29:47+09:00",
+  "updated_at": "2026-12-25T04:41:28+09:00",
   "runs": {
    "51619921527": {
     "notified": "completed",
