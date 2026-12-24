@@ -46,7 +46,7 @@ pub const SERVICES: [&str; 26] = [
     "carrotNavi",
     "wideRoadCameraState",
 ];
-pub const PARAMS: [&str; 40] = [
+pub const PARAMS: [&str; 39] = [
     "ClusterHud",
     "ClusterHudDebug",
     "ClusterHudBrightness",
@@ -74,10 +74,10 @@ pub const PARAMS: [&str; 40] = [
     "LateralAccelerationFactor",
     "UsbGpuActive",
     // The K9 HUD (대감님 HUD) reads these on the vehicle; without them a Jetson
-    // panel falls back to defaults (K9 D cards/Navdy/season switches, the five
-    // lat lines above the TPMS car).
+    // panel falls back to defaults (K9 D cards/season switches, the five
+    // lat lines above the TPMS car). K9HudNavdy was removed 12/24 with the K9
+    // D Navdy layout (the K9 now uses the standard cluster HUD).
     "ClusterHudK9Style",
-    "K9HudNavdy",
     "K9MeterSeason",
     "CustomSR",
     "SteerRatioRate",
@@ -434,7 +434,7 @@ impl Builder {
             self.label = crate::status::badge(&saved, &link, &model, now)
                 .filter(|badge| badge.style == "active")
                 .map_or_else(String::new, |badge| badge.text);
-            // 12/02: the external HUD's NOO badge and the K9HudNavdy 2 round trip
+            // 12/02: the external HUD's NOO badge and the round trip
             // line read the peer model's own status, never a guess.
             self.jetlink_nav_model_active = jetson_model_active(&model, now);
             self.jetlink_roundtrip_ms = (model["active"].as_bool() == Some(true))
