@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-24T19:47:15+09:00",
+ "updated_at": "2026-12-24T20:07:54+09:00",
  "repos": {
   "2020K9/carrotpilot": {
-   "carrot-wip": "64354e6ae50f76c1b354871a30e8ed2779e32fa4",
-   "rust": "a65dd1924852fed6dd19fd9e6fa8ba987649d280"
+   "carrot-wip": "eb5357e1cc6e5d9572c879f1c5febdb7d2aead31",
+   "rust": "b7c4b763a48ef3ad7bfe0d1c40da58822254a6b2"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -25,7 +25,7 @@
    "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45",
    "jominki354/onroad_ui": "617e7eff2d4fa940622bfc2e15c22584a2682d8b",
    "jominki354/rust-env": "5befe13d88fcb647c0eb1a4d7021ebba3bfda7b5",
-   "jominki354/web_token-build": "91b564a6df72c0add0be7fdb320d7d18bd8e24a8"
+   "jominki354/web_token-build": "90447b2842194285a516e20f5e8ddbf61fe2b236"
   },
   "bin9208/openpilot-rust": {
    "claude/atc-gap-seek": "5fab03a9fdefd1d11fa8a011b2a6892bf80dbba9",
@@ -185,8 +185,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-24T19:47:15+09:00",
+  "updated_at": "2026-12-24T20:07:53+09:00",
   "runs": {
+   "51572100388": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "b7c4b763a48ef3ad7bfe0d1c40da58822254a6b2",
+    "updated_at": "2026-12-24T11:07:46Z"
+   },
    "51563602479": {
     "notified": "completed",
     "conclusion": "success",
