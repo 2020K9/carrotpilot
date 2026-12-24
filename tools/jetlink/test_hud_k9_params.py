@@ -12,7 +12,10 @@ CLUSTER = ROOT / 'openpilot/selfdrive/carrot/cluster'
 # Not forwarded on purpose: write-back/remote meter (read-only adapter), the Jetson fixes its own encoder in argv,
 # large navi image blobs travel through hud_navi, memory-only GPS/address params, adapter-local switches.
 NOT_FORWARDED = {'CarrotNaviDebug', 'CarrotNaviImage', 'ClusterHudConnected', 'ClusterHudEncoder', 'K9MeterCmd',
-                 'K9MeterState', 'LastGPSPosition', 'NetworkAddress'}
+                 'K9MeterState', 'LastGPSPosition', 'NetworkAddress',
+                 # 2026-12-24: not comma Params - the rust HUD snapshot derives them from controlsState.lateralLearn
+                 # (snapshot.rs learned_pif_params) and puts them straight into the snapshot params.
+                 'LateralPifKp', 'LateralPifKi', 'LateralPifKf', 'LateralPifKd'}
 # dict.get() on /proc meminfo/status text, not Params
 PROC_FIELDS = {'Buffers', 'Cached', 'MemAvailable', 'MemFree', 'MemTotal', 'Threads', 'VmRSS'}
 GETTERS = {'get', 'get_bool', 'get_int', 'get_float'}
@@ -56,5 +59,5 @@ def test_cluster_params_forwarded_to_jetson_panel():
 
 def test_k9_hud_switches_forwarded():
   for key in ('ClusterHudK9Style', 'K9MeterSeason', 'CustomSR', 'LiveDelay', 'LiveTorqueParameters',
-              'LiveParametersV2', 'LateralTorqueCustom'):
+              'LiveParametersV2', 'LateralTorqueCustom', 'LanelessCenteringLearned', 'KovaLaneCenteringLearned'):
     assert key in PARAMS

@@ -115,7 +115,8 @@ from cluster_k9_hold import K9RoadHold
 from cluster_taxi_meter import TaxiMeterPanel  # noqa: F401  (bd09c076 look, kept for its tests)
 from cluster_taxi_c1 import C1MeterPanel
 from cluster_lat_values import (lane_gap_text, lane_offset_text, lat_values_text, torque_applied_text,
-                                learned_steer_ratio_text, torque_learned_text, learned_pid_text, learned_df_text)
+                                learned_steer_ratio_text, torque_learned_text, learned_pid_text, learned_df_text,
+                                learned_angle_stiffness_text, learned_laneless_kova_text)
 from cluster_vehicle_models import ego_model_name
 from cluster_utils import blink_visible, clamp
 
@@ -877,19 +878,24 @@ LAT_VALUES_RIGHT_X = TPMS_STATUS_CENTER_X + TPMS_STATUS_ICON_W * 0.5 - 2.0
 # 2026-11-20 (대감님 11:39 / 11:41 "글씨들 개선좀해봐 너무안보여"): four lines now (조향비 / 적용 / 학습 / 학습 조향비, the
 # empty 지연학습 slot is gone), so the same room (top limit TPMS car centre - 150 .. TPMS icon top) holds 24.0 / 27 px
 # instead of 19.0 / 22 px (+26 %): top edge at car centre - 146; brighter white and a 3 px black outline (was 2).
-LAT_VALUES_FONT_SIZE = 24.0
+# 2026-12-24 (준이님 "글자크기줄여서라도 다넣어"): the learned-only steering panel carries all 12 learned items on
+# 6 fixed lines (2 pairs per line): 조향비·지연 / 횡가속·마찰 / Kp·Ki / Kf·Kd / 영점·강성 / 레인리스·코바.
+# The same room (top limit TPMS car centre - 150 .. TPMS icon top, 111 px) holds 6 lines at 16.0 / 18 px
+# (HUD_LINE_STEP = font + 2): top ink at y 282 (limit 279.5), bottom ink at 388.5 (icon top 390.5); the widest
+# line '학습 레인리스 100%  학습 코바 +30/+30/+30cm' is 357 px at 16.0 -> left end x 755 (test limit 632).
+LAT_VALUES_FONT_SIZE = 16.0
 LAT_VALUES_COLOR = (240, 245, 250, 255)
-LAT_VALUES_STROKE = 3
-LAT_VALUES_LINES = 4
+LAT_VALUES_STROKE = 2
+LAT_VALUES_LINES = 6
 # 2026-10-26 (k9-hud-ld-lt, 보노보노 2026-10-25 20:28~20:53): five Korean lines (since 18:04 lines 1..3 above the TPMS car,
 # line 3 where SR / SAD was (4a44e564), lines 4 / 5 left of the car, see below):
 #   1 '조향비 12.90  지연설정 0.20초'  2 '지연학습 63%  0.24초'  3 '토크학습 61%  횡가속 3.16  마찰 0.09'   (_draw_lat_values)
 #   4 '치우침 → 12cm'  5 '좌 1.87m   우 1.63m'                                          (_draw_lane_values)
-HUD_LINE_STEP = LAT_VALUES_FONT_SIZE + 3.0
+HUD_LINE_STEP = LAT_VALUES_FONT_SIZE + 2.0
 # 2026-10-26 18:04 (보노보노 "외부hud에 차선치우침.현재차선좌우간격 아래 tpms보여주는 차모양 왼쪽으로 옮겨놔"): lines 4 / 5 moved
 # to the left of the TPMS car (right edge LANE_VALUES_GAP_X left of the icon incl. the left pressure badges, the two lines
 # centred on the car's height); lines 1..3 moved down so that line 3 sits right above the car (where line 5 was).
-LAT_VALUES_SLOT_Y = tuple(TPMS_STATUS_CAR_CENTER_Y - TPMS_STATUS_ICON_H * 0.5 - 2.0 - LAT_VALUES_FONT_SIZE * 0.5
+LAT_VALUES_SLOT_Y = tuple(TPMS_STATUS_CAR_CENTER_Y - TPMS_STATUS_ICON_H * 0.5 - 3.0 - LAT_VALUES_FONT_SIZE * 0.5
                           - HUD_LINE_STEP * (LAT_VALUES_LINES - 1 - i) for i in range(LAT_VALUES_LINES))
 LAT_VALUES_LINE_Y = LAT_VALUES_SLOT_Y[:3]       # lines 1..3: 조향비 / 적용 / 학습 (11/20)
 LAT_VALUES_CENTER_Y = LAT_VALUES_LINE_Y[2]
@@ -5832,6 +5838,10 @@ class ClusterUiRenderer:
                                 getattr(state, "torque_filtered_friction", None)),
             learned_pid_text(getattr(state, "learned_kp", None), getattr(state, "learned_ki", None)),
             learned_df_text(getattr(state, "learned_kf", None), getattr(state, "learned_kd", None)),
+            learned_angle_stiffness_text(getattr(state, "learned_angle_offset_deg", None),
+                                         getattr(state, "learned_stiffness_factor", None)),
+            learned_laneless_kova_text(getattr(state, "learned_laneless_centering", None),
+                                       getattr(state, "learned_kova_shifts", None)),
         )
         for text, y in zip(texts, LAT_VALUES_SLOT_Y):
             self._draw_text_with_stroke(text, LAT_VALUES_RIGHT_X, y, LAT_VALUES_FONT_SIZE, LAT_VALUES_COLOR, (0, 0, 0),
@@ -7648,6 +7658,10 @@ class ClusterUiRenderer:
                                 getattr(state, "torque_filtered_friction", None)),
             learned_pid_text(getattr(state, "learned_kp", None), getattr(state, "learned_ki", None)),
             learned_df_text(getattr(state, "learned_kf", None), getattr(state, "learned_kd", None)),
+            learned_angle_stiffness_text(getattr(state, "learned_angle_offset_deg", None),
+                                         getattr(state, "learned_stiffness_factor", None)),
+            learned_laneless_kova_text(getattr(state, "learned_laneless_centering", None),
+                                       getattr(state, "learned_kova_shifts", None)),
         )
         lines: list[tuple[str, list[str], bool]] = []
         for text in texts:

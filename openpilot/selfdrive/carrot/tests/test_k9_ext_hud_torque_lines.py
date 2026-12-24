@@ -18,7 +18,7 @@ sys.path.insert(0, str(CLUSTER))
 
 from cluster_lat_values import (
   applied_torque, learned_torque_filtered, torque_applied_text, torque_learn_text, torque_learned_text,
-  learned_pid_text, learned_df_text,
+  learned_pid_text, learned_df_text, learned_angle_stiffness_text, learned_laneless_kova_text, parse_kova_learned,
 )
 
 
@@ -90,11 +90,15 @@ def _lat_state(perc=61, unknown=False):
     return NS(applied_steer_ratio=None, applied_steer_delay_s=None, delay_learn_perc=None, delay_learn_s=None,
               torque_learn_perc=None, torque_learn_lat_accel_factor=None, torque_learn_friction=None,
               torque_filtered_lat_accel_factor=None, torque_filtered_friction=None, learned_steer_ratio=None,
-              learned_kp=None, learned_ki=None, learned_kf=None, learned_kd=None)
+              learned_kp=None, learned_ki=None, learned_kf=None, learned_kd=None,
+              learned_angle_offset_deg=None, learned_stiffness_factor=None, learned_laneless_centering=None,
+              learned_kova_shifts=None)
   return NS(applied_steer_ratio=12.9, applied_steer_delay_s=0.2, delay_learn_perc=63, delay_learn_s=0.24,
             torque_learn_perc=perc, torque_learn_lat_accel_factor=2.5, torque_learn_friction=0.13,
             torque_filtered_lat_accel_factor=2.745, torque_filtered_friction=0.1046, learned_steer_ratio=13.4167,
-            learned_kp=1.035, learned_ki=0.1, learned_kf=0.995, learned_kd=0.05)
+            learned_kp=1.035, learned_ki=0.1, learned_kf=0.995, learned_kd=0.05,
+            learned_angle_offset_deg=0.12, learned_stiffness_factor=1.03, learned_laneless_centering=80,
+            learned_kova_shifts=(0.12, 0.08, 0.05))
 
 
 def test_learned_only_lines_replace_the_applied_values():
@@ -106,6 +110,57 @@ def test_learned_only_lines_replace_the_applied_values():
   assert learned_df_text(float("nan"), float("inf")) == "학습 Kf -  학습 Kd -"
   for text in (learned_pid_text(1.0, 0.1), learned_df_text(1.0, 0.0)):
     assert "적용" not in text
+  # 2026-12-24 "글자크기줄여서라도 다넣어": the rest of the learned steering values, lines 5 and 6.
+  assert learned_angle_stiffness_text(0.12, 1.03) == "학습 영점 0.12°  학습 강성 1.03"
+  assert learned_angle_stiffness_text(-0.08, 0.995) == "학습 영점 -0.08°  학습 강성 1.00"
+  assert learned_angle_stiffness_text(None, None) == "학습 영점 -  학습 강성 -"
+  assert learned_angle_stiffness_text(float("nan"), float("inf")) == "학습 영점 -  학습 강성 -"
+  assert learned_laneless_kova_text(80, (0.12, 0.08, 0.05)) == "학습 레인리스 80%  학습 코바 +12/+8/+5cm"
+  assert learned_laneless_kova_text(100, (-0.08, 0.0, 0.30)) == "학습 레인리스 100%  학습 코바 -8/0/+30cm"
+  assert learned_laneless_kova_text(None, None) == "학습 레인리스 -  학습 코바 -"
+  assert learned_laneless_kova_text(80, (None, 0.1, 0.2)) == "학습 레인리스 80%  학습 코바 -"
+
+
+def test_parse_kova_learned():
+  record = ('{"version":1,"carFingerprint":"KIA_K9","modelKey":"jetlink:abc","s":[0.12,0.08,0.05],'
+            '"n":[600,300,120]}')
+  assert parse_kova_learned(record) == (pytest.approx(0.12), pytest.approx(0.08), pytest.approx(0.05))
+  assert parse_kova_learned(record.encode()) == (pytest.approx(0.12), pytest.approx(0.08), pytest.approx(0.05))
+  assert parse_kova_learned(None) is None
+  assert parse_kova_learned(b"not json") is None
+  assert parse_kova_learned('{"s":[0.1,0.2]}') is None
+  assert parse_kova_learned('{"s":[0.1,null,0.3]}') is None
+  assert parse_kova_learned('{"version":1}') is None
+  assert parse_kova_learned([0.1, 0.2, 0.3]) is None
+
+
+def test_live_learned_centering_reads_params_once_a_second():
+  from cluster_live import OpenpilotLiveSource
+  src = object.__new__(OpenpilotLiveSource)
+  kova = '{"version":1,"s":[0.12,0.08,0.05],"n":[1,1,1]}'
+  src.params = {"LanelessCenteringLearned": b"80", "KovaLaneCenteringLearned": kova.encode()}
+  laneless, shifts = src._live_learned_centering(1000.0)
+  assert laneless == 80 and shifts == (pytest.approx(0.12), pytest.approx(0.08), pytest.approx(0.05))
+  src.params["LanelessCenteringLearned"] = b"95"          # cached for 1 s
+  assert src._live_learned_centering(1000.6)[0] == 80
+  assert src._live_learned_centering(1001.1)[0] == 95
+  src.params = {}
+  assert src._live_learned_centering(1002.2) == (None, None)
+  src.params = {"LanelessCenteringLearned": b"nan", "KovaLaneCenteringLearned": b"broken"}
+  assert src._live_learned_centering(1003.3) == (None, None)
+
+
+def test_live_learned_live_parameters_reads_angle_and_stiffness():
+  from cluster_live import OpenpilotLiveSource
+  src = object.__new__(OpenpilotLiveSource)
+  lp = NS(angleOffsetAverageDeg=0.12, angleOffsetDeg=0.5, stiffnessFactor=1.03)
+  src._service_data = lambda name: lp if name == "liveParameters" else None
+  src._service_alive = lambda name: name == "liveParameters"
+  assert src._live_learned_live_parameters() == (pytest.approx(0.12), pytest.approx(1.03))
+  lp = NS(angleOffsetDeg=-0.08, stiffnessFactor=0.97)     # no average field -> instant angleOffsetDeg
+  assert src._live_learned_live_parameters() == (pytest.approx(-0.08), pytest.approx(0.97))
+  src._service_alive = lambda name: False
+  assert src._live_learned_live_parameters() == (None, None)
 
 
 def test_live_learned_pif_reads_the_snapshot_params():
@@ -124,9 +179,11 @@ def test_renderer_fixed_slots():
   r = object.__new__(cr.ClusterUiRenderer)
   r._draw_text_with_stroke = lambda text, x, y, *a, **k: calls.append((text, y))
   cr.ClusterUiRenderer._draw_lat_values(r, _lat_state(61))
-  # 2026-12-24: applied lines removed; learned values only, P·I·F·D added on the 4 fixed slots.
+  # 2026-12-24: applied lines removed; all 12 learned values on 6 fixed slots (2 pairs per line).
   assert calls == list(zip(("학습 조향비 13.42  학습지연 0.24초", "학습 횡가속 2745  마찰 105",
-                            "학습 Kp 104  학습 Ki 10", "학습 Kf 100  학습 Kd 5"), cr.LAT_VALUES_SLOT_Y, strict=True))
+                            "학습 Kp 104  학습 Ki 10", "학습 Kf 100  학습 Kd 5",
+                            "학습 영점 0.12°  학습 강성 1.03", "학습 레인리스 80%  학습 코바 +12/+8/+5cm"),
+                           cr.LAT_VALUES_SLOT_Y, strict=True))
   first = list(calls)
   calls.clear()
   cr.ClusterUiRenderer._draw_lat_values(r, _lat_state(100))
@@ -134,10 +191,14 @@ def test_renderer_fixed_slots():
   calls.clear()
   cr.ClusterUiRenderer._draw_lat_values(r, _lat_state(unknown=True))
   assert [t for t, _ in calls] == ["학습 조향비 --  학습지연 --", "학습 횡가속 -  마찰 -",
-                                   "학습 Kp -  학습 Ki -", "학습 Kf -  학습 Kd -"]
+                                   "학습 Kp -  학습 Ki -", "학습 Kf -  학습 Kd -",
+                                   "학습 영점 -  학습 강성 -", "학습 레인리스 -  학습 코바 -"]
   ys = list(cr.LAT_VALUES_SLOT_Y)
+  assert len(ys) == cr.LAT_VALUES_LINES == 6
   assert ys == sorted(ys) and ys[-1] < cr.TPMS_STATUS_CAR_CENTER_Y - cr.TPMS_STATUS_ICON_H * 0.5
   assert cr.LAT_VALUES_SLOT_Y[:3] == cr.LAT_VALUES_LINE_Y and cr.LAT_VALUES_SLOT_Y[3:] == cr.TORQUE_LINE_Y
+  # 6 lines fit the 111 px room (TPMS car centre - 150 .. icon top) at 16 px / 18 px step.
+  assert ys[0] >= cr.TPMS_STATUS_CAR_CENTER_Y - 150.0 and ys[-1] + cr.LAT_VALUES_FONT_SIZE * 0.5 < 390.5
 
 
 # ---------------------------------------------------------------- GL (xvfb-run)

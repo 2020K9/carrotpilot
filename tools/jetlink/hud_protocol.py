@@ -28,6 +28,9 @@ PARAMS = ('ClusterHud', 'ClusterHudDebug', 'ClusterHudBrightness', 'ClusterHudOr
           # to defaults (K9 D cards/season switches, the five lat lines above the TPMS car).
           'ClusterHudK9Style', 'K9MeterSeason', 'CustomSR', 'SteerRatioRate',
           'LateralTorqueCustom', 'LateralTorqueAccelFactor', 'LateralTorqueFriction',
+          # 2026-12-24: learned steering values on the external HUD - laneless centring strength (controlsd
+          # centering_strength.rs) and Kova low-speed lane-centre shifts JSON (kova.rs LearnedWriter).
+          'LanelessCenteringLearned', 'KovaLaneCenteringLearned',
           'LiveDelay', 'LiveTorqueParameters', 'LiveParameters', 'LiveParametersV2', 'UsbGpuLoading',
           # 11/24 18:29: the comma repository/branch/commit, shown small at the HUD bottom-left (hud_health)
           'GitRemote', 'GitBranch', 'GitCommit')
@@ -76,7 +79,8 @@ SERVICE_FIELDS = {
   'livePose': ('angularVelocityDevice', 'inputsOK', 'sensorsOK', 'timestamp'),
   'drivingModelData': ('action', 'laneLineMeta', 'meta', 'path', 'frameDropPerc', 'modelExecutionTime'),
   'liveDelay': ('lateralDelay', 'status', 'lateralDelayEstimate', 'calPerc'),     # not the lag points
-  'liveParameters': ('valid', 'angleOffsetDeg', 'stiffnessFactor', 'steerRatio', 'sensorValid', 'posenetValid', 'roll'),
+  'liveParameters': ('valid', 'angleOffsetDeg', 'angleOffsetAverageDeg', 'stiffnessFactor', 'steerRatio', 'sensorValid',
+                     'posenetValid', 'roll'),
   'liveTorqueParameters': ('liveValid', 'latAccelFactorRaw', 'frictionCoefficientRaw', 'latAccelFactorFiltered',
                            'frictionCoefficientFiltered', 'version', 'calPerc'),   # not torqued's point cloud
   'navInstruction': ('lanes', 'speedLimit'),
@@ -110,7 +114,7 @@ EVENT_LIMIT = 1024
 # 2026-12-19: the comma's rust snapshot sends CarParams whole (684 B base64); the old 512 B ceiling refused it
 # ('CarParams: 684 B > 512 B') and left the HUD without CarParams. 2048 B accepts it.
 PARAM_LIMITS = {'CarParams': 2048, 'CalibrationParams': 512, 'LiveDelay': 256, 'LiveTorqueParameters': 256,
-                'LiveParametersV2': 256}
+                'LiveParametersV2': 256, 'KovaLaneCenteringLearned': 1024}
 PARAM_LIMIT = 128
 SNAPSHOT_LIMIT = 96 * 1024
 

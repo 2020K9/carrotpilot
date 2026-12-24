@@ -25,7 +25,7 @@ from cluster_navi_source import NaviIpcMediaSource
 from cluster_route_replay import RouteLogParser, finite_float, frame_to_state, safe_get, safe_optional_float
 from cluster_utils import clamp
 from cluster_lat_values import LaneTextHold, applied_steer_delay_s, applied_steer_ratio, live_parameters_usable
-from cluster_lat_values import applied_torque, learned_delay, learned_torque_filtered
+from cluster_lat_values import applied_torque, learned_delay, learned_torque_filtered, parse_kova_learned
 
 
 def find_openpilot_root(start: Path) -> Path | None:
@@ -752,6 +752,14 @@ class OpenpilotLiveSource:
         except Exception:
             learned_kp = learned_ki = learned_kf = learned_kd = None
         try:
+            learned_angle_offset, learned_stiffness = self._live_learned_live_parameters()
+        except Exception:
+            learned_angle_offset = learned_stiffness = None
+        try:
+            learned_laneless, learned_kova = self._live_learned_centering(now)
+        except Exception:
+            learned_laneless, learned_kova = None, None
+        try:
             k9_lane_offset, k9_lane_state, k9_lane_accel, k9_gap_l, k9_gap_r = self._live_lane_values(now)
         except Exception:
             k9_lane_offset, k9_lane_state, k9_lane_accel, k9_gap_l, k9_gap_r = None, None, None, None, None
@@ -798,6 +806,10 @@ class OpenpilotLiveSource:
             learned_ki=learned_ki,
             learned_kf=learned_kf,
             learned_kd=learned_kd,
+            learned_angle_offset_deg=learned_angle_offset,
+            learned_stiffness_factor=learned_stiffness,
+            learned_laneless_centering=learned_laneless,
+            learned_kova_shifts=learned_kova,
             k9_lane_offset_m=k9_lane_offset,
             k9_lane_state=k9_lane_state,
             k9_lane_accel=k9_lane_accel,
@@ -904,6 +916,43 @@ class OpenpilotLiveSource:
             self._pif_params = tuple(values)
             self._next_pif_param_read_t = now + 0.5
         return getattr(self, "_pif_params", (None, None, None, None))
+
+    def _live_learned_live_parameters(self) -> tuple[float | None, float | None]:
+        """Learned handle zero point / stiffness: liveParameters.angleOffsetAverageDeg (instant angleOffsetDeg when
+        the average is missing) and stiffnessFactor (display only; None = '-')."""
+        live_parameters = self._service_data("liveParameters") if self._service_alive("liveParameters") else None
+        if live_parameters is None:
+            return None, None
+        angle = safe_optional_float(live_parameters, "angleOffsetAverageDeg")
+        if angle is None:
+            angle = safe_optional_float(live_parameters, "angleOffsetDeg")
+        return angle, safe_optional_float(live_parameters, "stiffnessFactor")
+
+    def _live_learned_centering(self, now: float) -> tuple[int | None, tuple[float, float, float] | None]:
+        """Learned laneless centring strength (Params LanelessCenteringLearned, %) and Kova low-speed lane-centre
+        shifts (Params KovaLaneCenteringLearned JSON, s at 7.5/15/25 km/h), re-read once per second (display only)."""
+        if now >= getattr(self, "_next_centering_param_read_t", 0.0):
+            params = getattr(self, "params", None)
+            laneless: int | None = None
+            kova: tuple[float, float, float] | None = None
+            try:
+                raw = params.get("LanelessCenteringLearned") if params is not None else None
+                if isinstance(raw, (bytes, bytearray)):
+                    raw = raw.decode("ascii", "ignore")
+                if raw is not None and str(raw).strip() != "":
+                    parsed = float(str(raw).strip())
+                    if math.isfinite(parsed) and 0.0 <= parsed <= 100.0:
+                        laneless = int(round(parsed))
+            except Exception:
+                laneless = None
+            try:
+                raw = params.get("KovaLaneCenteringLearned") if params is not None else None
+                kova = parse_kova_learned(raw)
+            except Exception:
+                kova = None
+            self._centering_params = (laneless, kova)
+            self._next_centering_param_read_t = now + 1.0
+        return getattr(self, "_centering_params", (None, None))
 
     def _live_lat_values(self, now: float) -> tuple[float | None, float | None]:
         """SR / SAD for the text above the TPMS car (display only, see cluster_lat_values)."""

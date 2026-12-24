@@ -559,6 +559,13 @@ class ClusterUiState:
     learned_ki: float | None = None
     learned_kf: float | None = None
     learned_kd: float | None = None
+    # 2026-12-24: the rest of the learned steering values on the external HUD:
+    # liveParameters.angleOffsetAverageDeg (angleOffsetDeg when missing) [deg], liveParameters.stiffnessFactor,
+    # Params LanelessCenteringLearned [%] and KovaLaneCenteringLearned low-speed shifts [m] at 7.5/15/25 km/h.
+    learned_angle_offset_deg: float | None = None
+    learned_stiffness_factor: float | None = None
+    learned_laneless_centering: int | None = None
+    learned_kova_shifts: tuple[float, float, float] | None = None
     # K9LaneAssist line above SR / SAD (cluster_lat_values.lane_values_text): lane-centre offset [m]
     # (+ right, None = '--'), controlsState.k9LaneState (None = unknown) and k9LaneAccel [m/s^2].
     k9_lane_offset_m: float | None = None

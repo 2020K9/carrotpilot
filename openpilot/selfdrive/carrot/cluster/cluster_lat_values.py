@@ -58,6 +58,7 @@ LateralTorqueAccelFactor / LateralTorqueFriction (x 1000, round half up: 0.1105 
 """
 from __future__ import annotations
 
+import json
 import math
 from typing import Any
 
@@ -263,6 +264,75 @@ def learned_pid_text(kp: float | None, ki: float | None) -> str:
 def learned_df_text(kf: float | None, kd: float | None) -> str:
     """2026-12-24 P·I·F·D learner line: '학습 Kf 100  학습 Kd 0' (web units x100, '-' unknown)."""
     return f"학습 Kf {_web_centi(kf)}  학습 Kd {_web_centi(kd)}"
+
+
+def _fixed2(value: Any) -> str | None:
+    """Two decimals, round half up (0.995 -> '1.00', -0.08 -> '-0.08'), None unknown."""
+    v = _finite(value)
+    if v is None:
+        return None
+    scaled = int(math.floor(abs(v) * 100.0 + 0.5 + 1e-9))
+    sign = "-" if v < 0.0 and scaled else ""
+    return f"{sign}{scaled // 100}.{scaled % 100:02d}"
+
+
+def learned_angle_stiffness_text(angle_offset_deg: float | None, stiffness_factor: float | None) -> str:
+    """2026-12-24 learned handle zero point / tyre stiffness line:
+    '학습 영점 0.12°  학습 강성 1.02' = liveParameters.angleOffsetAverageDeg (angleOffsetDeg when the average is
+    missing) and liveParameters.stiffnessFactor (display only, '-' unknown)."""
+    angle = _fixed2(angle_offset_deg)
+    stiff = _fixed2(stiffness_factor)
+    return f"학습 영점 {'-' if angle is None else angle + '°'}  학습 강성 {'-' if stiff is None else stiff}"
+
+
+def _signed_cm(value: Any) -> str:
+    """Signed whole cm, round half up, '+' right / '-' left (0.12 -> '+12', -0.08 -> '-8', 0 -> '0')."""
+    v = _finite(value)
+    if v is None:
+        return "-"
+    cm = v * 100.0
+    sign = "+" if cm > 0.0 else "-" if cm < 0.0 else ""
+    return f"{sign}{int(math.floor(abs(cm) + 0.5 + 1e-9))}"
+
+
+def parse_kova_learned(raw: Any) -> tuple[float, float, float] | None:
+    """KovaLaneCenteringLearned JSON (rust controlsd kova.rs / kova-control centering.rs) -> the three learned
+    low-speed lane-centre shifts [m] at 7.5 / 15 / 25 km/h (record['s']); None when missing / malformed / non-finite."""
+    if raw is None:
+        return None
+    try:
+        if isinstance(raw, (bytes, bytearray)):
+            raw = raw.decode("utf-8")
+        record = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception:
+        return None
+    if not isinstance(record, dict):
+        return None
+    values = record.get("s")
+    if not isinstance(values, (list, tuple)) or len(values) < 3:
+        return None
+    out = tuple(_finite(v) for v in values[:3])
+    if any(v is None for v in out):
+        return None
+    return out
+
+
+def learned_laneless_kova_text(laneless_centering: int | float | None,
+                               kova_shifts: tuple[float, float, float] | None) -> str:
+    """2026-12-24 learned laneless centring strength / Kova low-speed bias line:
+    '학습 레인리스 80%  학습 코바 +12/+8/+5cm' = Params LanelessCenteringLearned [%] and the KovaLaneCenteringLearned
+    shifts [m] at 7.5 / 15 / 25 km/h, cm with sign ('-' unknown)."""
+    pct = _finite(laneless_centering)
+    laneless = "-" if pct is None else f"{int(round(pct))}%"
+    try:
+        shifts = tuple(kova_shifts or ())
+    except TypeError:
+        shifts = ()
+    if len(shifts) < 3 or any(_finite(v) is None for v in shifts[:3]):
+        kova = "-"
+    else:
+        kova = "/".join(_signed_cm(v) for v in shifts[:3]) + "cm"
+    return f"학습 레인리스 {laneless}  학습 코바 {kova}"
 
 
 LANE_P_MIN = 0.6

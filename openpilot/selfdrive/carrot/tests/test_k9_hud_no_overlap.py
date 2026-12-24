@@ -23,7 +23,10 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs a G
 
 LAT = {"applied_steer_ratio": 12.9, "applied_steer_delay_s": 0.2, "delay_learn_perc": 63, "delay_learn_s": 0.24,
        "torque_learn_perc": 61, "torque_learn_lat_accel_factor": 2.5, "torque_learn_friction": 0.13,
-       "torque_filtered_lat_accel_factor": 2.745, "torque_filtered_friction": 0.1046, "learned_steer_ratio": 13.4167}
+       "torque_filtered_lat_accel_factor": 2.745, "torque_filtered_friction": 0.1046, "learned_steer_ratio": 13.4167,
+       "learned_kp": 1.035, "learned_ki": 0.1, "learned_kf": 0.995, "learned_kd": 0.05,
+       "learned_angle_offset_deg": 0.12, "learned_stiffness_factor": 1.03, "learned_laneless_centering": 80,
+       "learned_kova_shifts": (0.12, 0.08, 0.05)}
 HELPERS = {"_draw_text", "_draw_text_with_stroke", "_draw_stroked_text_raw", "draw_at", "_k9l_text", "hook"}
 GAUGES = {"_draw_level_gauge", "_draw_accel_block", "_draw_bipolar_gauge", "_draw_steering_output_block"}
 # 11/20 12:29: the road cars (Navdy sprites / box cars / my K9) are boxes too, so text on a car is caught
