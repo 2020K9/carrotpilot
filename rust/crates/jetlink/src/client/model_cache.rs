@@ -365,7 +365,11 @@ mod tests {
         assert_eq!(release["model"]["url"], crate::jetson_pick::SPRINGBOCK_NOO_V8_URL);
         assert_eq!(release["model"]["sha256"], spec.sha256);
         assert_eq!(release["model"]["size"], spec.nbytes);
-        assert_eq!(release["source_commit"], "fef0c824a636001f9199307fcd9d466b4a032a1f");
+        // 2026-12-24: the pin commit moves with every signed host bundle release (k9-jetlink-release.yml);
+        // check its shape instead of one frozen commit so an auto-pinned host release does not fail here.
+        let commit = release["source_commit"].as_str().unwrap();
+        assert_eq!(commit.len(), 40);
+        assert!(commit.chars().all(|c| c.is_ascii_hexdigit()));
         // The S2b slot serves the same signed manifest the boot gate sends.
         assert_eq!(
             include_bytes!("../../data/noo-release.json"),

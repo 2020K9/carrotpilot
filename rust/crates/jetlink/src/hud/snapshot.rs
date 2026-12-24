@@ -46,7 +46,7 @@ pub const SERVICES: [&str; 26] = [
     "carrotNavi",
     "wideRoadCameraState",
 ];
-pub const PARAMS: [&str; 39] = [
+pub const PARAMS: [&str; 41] = [
     "ClusterHud",
     "ClusterHudDebug",
     "ClusterHudBrightness",
@@ -84,6 +84,11 @@ pub const PARAMS: [&str; 39] = [
     "LateralTorqueCustom",
     "LateralTorqueAccelFactor",
     "LateralTorqueFriction",
+    // 2026-12-24: the rest of the learned steering values on the Jetson HUD panel - laneless centring
+    // strength (%, controlsd centering_strength.rs) and Kova low-speed lane-centre shifts JSON
+    // (kova.rs LearnedWriter -> KovaLaneCenteringLearned).
+    "LanelessCenteringLearned",
+    "KovaLaneCenteringLearned",
     "LiveDelay",
     "LiveTorqueParameters",
     "LiveParameters",
@@ -228,6 +233,7 @@ fn capnp_fields(bytes: &[u8]) -> Option<Vec<u8>> {
             let mut parameters = target.init_live_parameters();
             parameters.set_valid(value.get_valid());
             parameters.set_angle_offset_deg(value.get_angle_offset_deg());
+            parameters.set_angle_offset_average_deg(value.get_angle_offset_average_deg());
             parameters.set_stiffness_factor(value.get_stiffness_factor());
             parameters.set_steer_ratio(value.get_steer_ratio());
             parameters.set_sensor_valid(value.get_sensor_valid());
@@ -720,6 +726,35 @@ mod tests {
         assert!(matches!(reader.which().unwrap(), event::LiveDelay(_)));
         // Anything that is not one of these events is left out, never guessed.
         assert!(capnp_fields(b"not a cereal event").is_none());
+    }
+
+    #[test]
+    fn live_parameters_param_keeps_the_learned_angle_average_and_centering_keys_are_sent() {
+        let mut out = capnp::message::Builder::new_default();
+        let mut root = out.init_root::<event::Builder<'_>>();
+        root.set_log_mono_time(9);
+        {
+            let mut lp = root.reborrow().init_live_parameters();
+            lp.set_valid(true);
+            lp.set_angle_offset_deg(-0.4);
+            lp.set_angle_offset_average_deg(0.12);
+            lp.set_stiffness_factor(1.03);
+            lp.set_steer_ratio(13.4);
+        }
+        let bytes = capnp::serialize::write_message_to_words(&out);
+        let shown = capnp_fields(&bytes).expect("a liveParameters event is rebuilt");
+        let message =
+            capnp::serialize::read_message(Cursor::new(&shown[..]), ReaderOptions::new()).unwrap();
+        let reader = message.get_root::<event::Reader<'_>>().unwrap();
+        let event::LiveParameters(Ok(lp)) = reader.which().unwrap() else {
+            panic!("not a liveParameters event");
+        };
+        assert_eq!(lp.get_angle_offset_average_deg(), 0.12);
+        assert_eq!(lp.get_angle_offset_deg(), -0.4);
+        assert_eq!(lp.get_stiffness_factor(), 1.03);
+        // 2026-12-24: the learned laneless / Kova values are comma Params the Jetson HUD now receives.
+        assert!(PARAMS.contains(&"LanelessCenteringLearned"));
+        assert!(PARAMS.contains(&"KovaLaneCenteringLearned"));
     }
 
     #[test]

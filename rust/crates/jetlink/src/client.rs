@@ -2773,10 +2773,10 @@ mod tests {
         assert_eq!(h1.kind, 0x4003);
         let manifest: Value =
             serde_json::from_slice(&client.transport.sent[1][32..32 + h1.length as usize]).unwrap();
-        assert_eq!(
-            manifest["source_commit"],
-            "fef0c824a636001f9199307fcd9d466b4a032a1f"
-        );
+        // 2026-12-24: the boot gate sends noo-release.json as it is, whatever signed host bundle pin it carries.
+        let expected: Value =
+            serde_json::from_slice(include_bytes!("../data/noo-release.json")).unwrap();
+        assert_eq!(manifest, expected);
         assert_eq!(
             manifest["model"]["sha256"],
             crate::jetson_pick::SPRINGBOCK_NOO_V8_SHA
@@ -2785,7 +2785,6 @@ mod tests {
             manifest["model"]["url"],
             crate::jetson_pick::SPRINGBOCK_NOO_V8_URL
         );
-        assert_eq!(manifest["bundle"]["size"], 75648042);
     }
 
     #[test]
