@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-24T18:14:59+09:00",
+ "updated_at": "2026-12-24T18:46:23+09:00",
  "repos": {
   "2020K9/carrotpilot": {
-   "carrot-wip": "fef0c824a636001f9199307fcd9d466b4a032a1f",
-   "rust": "5fb0794f8283868740a07038f54c79b022c48f6a"
+   "carrot-wip": "6ba74bc4174ba6affbf03b92ef8b4a1ecf8ad7ce",
+   "rust": "bab895f8ef71606a4611d5525d19967a6e75f0cc"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -150,7 +150,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "6071885fed296063dca74958c327ed8333a820c6",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "bda5a6896b069c9c42f7286a98b96585b4a5e5f4",
+   "master-jh": "f5d7e264c1163c53dd449fd8d92fdf25f8f6288d",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "4c106d277fba71ef635b3f3693fec318ee26e63f",
@@ -185,8 +185,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-24T18:14:58+09:00",
+  "updated_at": "2026-12-24T18:46:23+09:00",
   "runs": {
+   "51558660436": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "bab895f8ef71606a4611d5525d19967a6e75f0cc",
+    "updated_at": "2026-12-24T09:46:13Z"
+   },
    "51548465157": {
     "notified": "completed",
     "conclusion": "success",
