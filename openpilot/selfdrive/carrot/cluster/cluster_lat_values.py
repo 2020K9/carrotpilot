@@ -248,6 +248,23 @@ def learned_steer_ratio_text(steer_ratio: float | None, delay_s: float | None = 
     return f"학습 조향비 {sr}  학습지연 {dl}"
 
 
+def _web_centi(value: Any) -> str:
+    """Web menu units of the P/I/F/D gains: x 100, round half up (1.035 -> 104), '-' unknown."""
+    v = _finite(value)
+    # +1e-9: 1.035 * 100 is 103.49999999999999 in binary floating point.
+    return "-" if v is None else str(int(math.floor(v * 100.0 + 0.5 + 1e-9)))
+
+
+def learned_pid_text(kp: float | None, ki: float | None) -> str:
+    """2026-12-24 P·I·F·D learner line: '학습 Kp 100  학습 Ki 10' (web units x100, '-' unknown)."""
+    return f"학습 Kp {_web_centi(kp)}  학습 Ki {_web_centi(ki)}"
+
+
+def learned_df_text(kf: float | None, kd: float | None) -> str:
+    """2026-12-24 P·I·F·D learner line: '학습 Kf 100  학습 Kd 0' (web units x100, '-' unknown)."""
+    return f"학습 Kf {_web_centi(kf)}  학습 Kd {_web_centi(kd)}"
+
+
 LANE_P_MIN = 0.6
 LANE_STD_MAX = 0.2
 LANE_W_MIN, LANE_W_MAX = 2.6, 4.4

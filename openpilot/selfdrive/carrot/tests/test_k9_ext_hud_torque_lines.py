@@ -18,6 +18,7 @@ sys.path.insert(0, str(CLUSTER))
 
 from cluster_lat_values import (
   applied_torque, learned_torque_filtered, torque_applied_text, torque_learn_text, torque_learned_text,
+  learned_pid_text, learned_df_text,
 )
 
 
@@ -88,10 +89,33 @@ def _lat_state(perc=61, unknown=False):
   if unknown:
     return NS(applied_steer_ratio=None, applied_steer_delay_s=None, delay_learn_perc=None, delay_learn_s=None,
               torque_learn_perc=None, torque_learn_lat_accel_factor=None, torque_learn_friction=None,
-              torque_filtered_lat_accel_factor=None, torque_filtered_friction=None, learned_steer_ratio=None)
+              torque_filtered_lat_accel_factor=None, torque_filtered_friction=None, learned_steer_ratio=None,
+              learned_kp=None, learned_ki=None, learned_kf=None, learned_kd=None)
   return NS(applied_steer_ratio=12.9, applied_steer_delay_s=0.2, delay_learn_perc=63, delay_learn_s=0.24,
             torque_learn_perc=perc, torque_learn_lat_accel_factor=2.5, torque_learn_friction=0.13,
-            torque_filtered_lat_accel_factor=2.745, torque_filtered_friction=0.1046, learned_steer_ratio=13.4167)
+            torque_filtered_lat_accel_factor=2.745, torque_filtered_friction=0.1046, learned_steer_ratio=13.4167,
+            learned_kp=1.035, learned_ki=0.1, learned_kf=0.995, learned_kd=0.05)
+
+
+def test_learned_only_lines_replace_the_applied_values():
+  # 2026-12-24 (준이님 "자동학습적용되는목록으로 바꿔라" / "적용값제외하고 학습값만띄워"): no 적용 line;
+  # learned 조향비/지연, 횡가속/마찰 and the P·I·F·D learner gains in web units x100.
+  assert learned_pid_text(1.035, 0.1) == "학습 Kp 104  학습 Ki 10"      # x100 round half up
+  assert learned_df_text(0.995, 0.05) == "학습 Kf 100  학습 Kd 5"
+  assert learned_pid_text(None, None) == "학습 Kp -  학습 Ki -"
+  assert learned_df_text(float("nan"), float("inf")) == "학습 Kf -  학습 Kd -"
+  for text in (learned_pid_text(1.0, 0.1), learned_df_text(1.0, 0.0)):
+    assert "적용" not in text
+
+
+def test_live_learned_pif_reads_the_snapshot_params():
+  from cluster_live import OpenpilotLiveSource
+  src = object.__new__(OpenpilotLiveSource)
+  src.params = {"LateralPifKp": b"1.0350", "LateralPifKi": b"0.1000", "LateralPifKf": "0.9950", "LateralPifKd": b"0.0500"}
+  assert src._live_learned_pif(1000.0) == (pytest.approx(1.035), pytest.approx(0.1), pytest.approx(0.995), pytest.approx(0.05))
+  # Learner off: keys omitted -> None ('-'), a stale read never lingers past the refresh.
+  src.params = {}
+  assert src._live_learned_pif(1000.6) == (None, None, None, None)
 
 
 def test_renderer_fixed_slots():
@@ -100,16 +124,17 @@ def test_renderer_fixed_slots():
   r = object.__new__(cr.ClusterUiRenderer)
   r._draw_text_with_stroke = lambda text, x, y, *a, **k: calls.append((text, y))
   cr.ClusterUiRenderer._draw_lat_values(r, _lat_state(61))
-  # 대감님 11/18 18:16: 지연학습 line removed; 11/20 11:39: 적용 line one up into that slot, four slots now
-  assert calls == list(zip(("조향비 12.90  지연설정 0.20초", "적용 횡가속 2500  마찰 130", "학습 횡가속 2745  마찰 105",
-                            "학습 조향비 13.42  학습지연 0.24초"), cr.LAT_VALUES_SLOT_Y, strict=True))
+  # 2026-12-24: applied lines removed; learned values only, P·I·F·D added on the 4 fixed slots.
+  assert calls == list(zip(("학습 조향비 13.42  학습지연 0.24초", "학습 횡가속 2745  마찰 105",
+                            "학습 Kp 104  학습 Ki 10", "학습 Kf 100  학습 Kd 5"), cr.LAT_VALUES_SLOT_Y, strict=True))
   first = list(calls)
   calls.clear()
   cr.ClusterUiRenderer._draw_lat_values(r, _lat_state(100))
   assert calls == first                                   # 2026-11-11: 토크학습 % line removed, torque calPerc changes nothing
   calls.clear()
   cr.ClusterUiRenderer._draw_lat_values(r, _lat_state(unknown=True))
-  assert [t for t, _ in calls][1:] == ["적용 횡가속 -  마찰 -", "학습 횡가속 -  마찰 -", "학습 조향비 --  학습지연 --"]
+  assert [t for t, _ in calls] == ["학습 조향비 --  학습지연 --", "학습 횡가속 -  마찰 -",
+                                   "학습 Kp -  학습 Ki -", "학습 Kf -  학습 Kd -"]
   ys = list(cr.LAT_VALUES_SLOT_Y)
   assert ys == sorted(ys) and ys[-1] < cr.TPMS_STATUS_CAR_CENTER_Y - cr.TPMS_STATUS_ICON_H * 0.5
   assert cr.LAT_VALUES_SLOT_Y[:3] == cr.LAT_VALUES_LINE_Y and cr.LAT_VALUES_SLOT_Y[3:] == cr.TORQUE_LINE_Y

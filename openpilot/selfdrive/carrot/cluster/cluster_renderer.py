@@ -115,7 +115,7 @@ from cluster_k9_hold import K9RoadHold
 from cluster_taxi_meter import TaxiMeterPanel  # noqa: F401  (bd09c076 look, kept for its tests)
 from cluster_taxi_c1 import C1MeterPanel
 from cluster_lat_values import (lane_gap_text, lane_offset_text, lat_values_text, torque_applied_text,
-                                learned_steer_ratio_text, torque_learned_text)
+                                learned_steer_ratio_text, torque_learned_text, learned_pid_text, learned_df_text)
 from cluster_vehicle_models import ego_model_name
 from cluster_utils import blink_visible, clamp
 
@@ -5824,14 +5824,14 @@ class ClusterUiRenderer:
             self._draw_compact_tpms_value(pressure, center_x, center_y)
 
     def _draw_lat_values(self, state: ClusterUiState) -> None:
+        # 2026-12-24 (준이님 "자동학습적용되는목록으로 바꿔라" / "적용값제외하고 학습값만띄워"):
+        # learned values only - no applied 조향비/횡가속 lines; P·I·F·D learner gains on the 4 fixed slots.
         texts = (
-            lat_values_text(getattr(state, "applied_steer_ratio", None), getattr(state, "applied_steer_delay_s", None)),
-            # 대감님 11/18 18:16 지연학습 줄 삭제; 11/20 11:39 적용 줄이 한 칸 위로 (그 빈자리), 학습 줄은 그 아래
-            torque_applied_text(getattr(state, "torque_learn_lat_accel_factor", None),
-                                getattr(state, "torque_learn_friction", None)),
+            learned_steer_ratio_text(getattr(state, "learned_steer_ratio", None), getattr(state, "delay_learn_s", None)),
             torque_learned_text(getattr(state, "torque_filtered_lat_accel_factor", None),
                                 getattr(state, "torque_filtered_friction", None)),
-            learned_steer_ratio_text(getattr(state, "learned_steer_ratio", None), getattr(state, "delay_learn_s", None)),
+            learned_pid_text(getattr(state, "learned_kp", None), getattr(state, "learned_ki", None)),
+            learned_df_text(getattr(state, "learned_kf", None), getattr(state, "learned_kd", None)),
         )
         for text, y in zip(texts, LAT_VALUES_SLOT_Y):
             self._draw_text_with_stroke(text, LAT_VALUES_RIGHT_X, y, LAT_VALUES_FONT_SIZE, LAT_VALUES_COLOR, (0, 0, 0),
@@ -7640,16 +7640,14 @@ class ClusterUiRenderer:
         self._draw_ego_brake_light(EGO_CAR_BRAKE_PATH, rl.Rectangle(cx - w * 0.5, by - h, w, h))
 
     def k9_lat_lines(self, state: ClusterUiState) -> list[tuple[str, list[str], bool]]:
-        """steering-learn texts as one item per line (00:20): [(name, values, second item of its text)], text unchanged;
-        a nameless value ('지연학습 100%  0.20초') stays on its item's line"""
+        """learned-only steering texts as one item per line (2026-12-24): 학습 조향비·지연 / 학습 횡가속·마찰 /
+        학습 Kp·Ki / 학습 Kf·Kd; applied values are not shown any more"""
         texts = (
-            lat_values_text(getattr(state, "applied_steer_ratio", None), getattr(state, "applied_steer_delay_s", None)),
-            # 대감님 11/18 18:16 지연학습 줄 삭제; 11/20 11:39 적용 줄이 한 칸 위로 (그 빈자리), 학습 줄은 그 아래
-            torque_applied_text(getattr(state, "torque_learn_lat_accel_factor", None),
-                                getattr(state, "torque_learn_friction", None)),
+            learned_steer_ratio_text(getattr(state, "learned_steer_ratio", None), getattr(state, "delay_learn_s", None)),
             torque_learned_text(getattr(state, "torque_filtered_lat_accel_factor", None),
                                 getattr(state, "torque_filtered_friction", None)),
-            learned_steer_ratio_text(getattr(state, "learned_steer_ratio", None), getattr(state, "delay_learn_s", None)),
+            learned_pid_text(getattr(state, "learned_kp", None), getattr(state, "learned_ki", None)),
+            learned_df_text(getattr(state, "learned_kf", None), getattr(state, "learned_kd", None)),
         )
         lines: list[tuple[str, list[str], bool]] = []
         for text in texts:

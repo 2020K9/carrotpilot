@@ -552,6 +552,13 @@ class ClusterUiState:
     torque_filtered_friction: float | None = None
     # 2026-11-11: liveParameters.steerRatio (learned steer ratio), HUD line 5
     learned_steer_ratio: float | None = None
+    # 2026-12-24: P·I·F·D learner's held gains from the comma snapshot Params
+    # (LateralPifKp/Ki/Kf/Kd, actual gain values; None = learner off / unknown).
+    # The external HUD's learned-only steering lines show them in web units x100.
+    learned_kp: float | None = None
+    learned_ki: float | None = None
+    learned_kf: float | None = None
+    learned_kd: float | None = None
     # K9LaneAssist line above SR / SAD (cluster_lat_values.lane_values_text): lane-centre offset [m]
     # (+ right, None = '--'), controlsState.k9LaneState (None = unknown) and k9LaneAccel [m/s^2].
     k9_lane_offset_m: float | None = None
