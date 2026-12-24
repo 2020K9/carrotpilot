@@ -356,18 +356,21 @@ mod tests {
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
     #[test]
-    fn download_identity_matches_signed_public_release_and_n16_spec() {
+    fn download_identity_matches_signed_public_release_and_s2b_spec() {
         let release: serde_json::Value =
             serde_json::from_slice(include_bytes!("../../data/host_release.json")).unwrap();
-        let spec = ModelSpec::parse(include_bytes!("../../data/n16.json")).unwrap();
+        let spec = ModelSpec::parse(include_bytes!("../../data/s2b.json")).unwrap();
         assert_eq!(release["format"], 1);
         assert_eq!(release["storage_format"], 1);
-        assert_eq!(
-            release["model"]["url"],
-            "https://github.com/2020K9/carrotpilot/releases/download/k9-comma4-big-nav-n16-96244b1f/big_driving_supercombo.onnx"
-        );
+        assert_eq!(release["model"]["url"], crate::jetson_pick::SPRINGBOCK_NOO_V8_URL);
         assert_eq!(release["model"]["sha256"], spec.sha256);
         assert_eq!(release["model"]["size"], spec.nbytes);
+        assert_eq!(release["source_commit"], "fef0c824a636001f9199307fcd9d466b4a032a1f");
+        // The S2b slot serves the same signed manifest the boot gate sends.
+        assert_eq!(
+            include_bytes!("../../data/noo-release.json"),
+            include_bytes!("../../data/host_release.json")
+        );
     }
 }
 

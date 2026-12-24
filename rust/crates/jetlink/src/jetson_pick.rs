@@ -14,7 +14,13 @@ pub(crate) const SPRINGBOK_K9_URL: &str = "https://github.com/2020K9/carrotpilot
 pub const SPRINGBOK_SHA: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
 pub const SCARAB_SHA: &str = "962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548";
 pub const N16_SHA: &str = "01effc679eb46d6036ce0302673a87fe2dcfcc95a679daeeb929679e53c3647a";
-pub const SPRINGBOCK_NOO_V8_SHA: &str = crate::parallax_wire::MODEL_SHA;
+/// Springbock NOO v8 S2b: one stateful navigation graph (11 inputs, 5 states)
+/// whose outputs add Parallax's camera features and the NOO add-on networks.
+/// Runs on the Jetson as an ordinary v2 navigation model; the comma applies
+/// `noo_v8` add-ons and Parallax locally.
+pub const SPRINGBOCK_NOO_V8_SHA: &str = "7bd6da6408e755266b1d326aebbdefec6e7415dd5ca923777cda03cb3c9b16e5";
+pub const SPRINGBOCK_NOO_V8_URL: &str =
+    "https://github.com/2020K9/carrotpilot/releases/download/k9-springbock-s2b-7bd6da6408e75526/springbock_noo_v8_S2b.onnx";
 pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e";
 pub const KR_V9_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
 pub const LS2_NAV_V2_A0_SHA: &str =
@@ -69,12 +75,12 @@ const MODELS: &[OrinModel] = &[
     OrinModel {
         key: "springbock-noo-v8",
         sha256: SPRINGBOCK_NOO_V8_SHA,
-        name: "Springbock NOO v8",
-        hud_name: "SB NOO v8",
-        url: "https://upload.shind0.synology.me/models/carrot-parallax-v35-74830595ed4276e9/big_driving_supercombo.onnx",
-        spec_json: include_bytes!("../data/parallax.json"),
+        name: "Springbock NOO v8 S2b",
+        hud_name: "SB S2b",
+        url: SPRINGBOCK_NOO_V8_URL,
+        spec_json: include_bytes!("../data/s2b.json"),
         release_json: include_bytes!("../data/noo-release.json"),
-        host_parallax: Some(crate::parallax_wire::Mode::NooV8),
+        host_parallax: None,
     },
     OrinModel {
         key: "n16-kr-v8",

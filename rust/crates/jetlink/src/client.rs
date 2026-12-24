@@ -2729,7 +2729,7 @@ mod tests {
     }
 
     #[test]
-    fn springbock_noo_v8_boot_gate_sends_signed_noo_release() {
+    fn springbock_noo_v8_s2b_boot_gate_sends_signed_noo_release() {
         let cache = tempfile::tempdir().unwrap();
         crate::jetson_pick::save(cache.path(), "springbock-noo-v8").unwrap();
         let boot_hello = json!({
@@ -2752,7 +2752,8 @@ mod tests {
         let mut client = Client::app(wire, cache.path().to_owned());
         let err = client.connect().unwrap_err();
         assert!(matches!(err, Error::Closed), "{err}");
-        // Frame 0: HELLO_REQ offering NOO_CAPABILITY; Frame 1: 0x4003 signed noo-release.json.
+        // Frame 0: HELLO_REQ without the retired host-Parallax capability;
+        // Frame 1: 0x4003 signed noo-release.json for the S2b graph.
         let h0 = wire::Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V2,
@@ -2761,10 +2762,9 @@ mod tests {
         assert_eq!(h0.kind, 1);
         let hello_req: Value =
             serde_json::from_slice(&client.transport.sent[0][32..32 + h0.length as usize]).unwrap();
-        assert_eq!(
-            hello_req["client"][crate::parallax_wire::NOO_CAPABILITY],
-            crate::parallax_wire::SPEC_SHA
-        );
+        assert!(hello_req["client"]
+            .get(crate::parallax_wire::NOO_CAPABILITY)
+            .is_none());
         let h1 = wire::Header::decode_version(
             client.transport.sent[1][..32].try_into().unwrap(),
             wire::Version::V2,
@@ -2775,23 +2775,38 @@ mod tests {
             serde_json::from_slice(&client.transport.sent[1][32..32 + h1.length as usize]).unwrap();
         assert_eq!(
             manifest["source_commit"],
-            "6e6512b29fafee21832eb121c8af7d540027a7c2"
+            "fef0c824a636001f9199307fcd9d466b4a032a1f"
         );
-        assert_eq!(manifest["model"]["sha256"], crate::parallax_wire::MODEL_SHA);
+        assert_eq!(
+            manifest["model"]["sha256"],
+            crate::jetson_pick::SPRINGBOCK_NOO_V8_SHA
+        );
+        assert_eq!(
+            manifest["model"]["url"],
+            crate::jetson_pick::SPRINGBOCK_NOO_V8_URL
+        );
+        assert_eq!(manifest["bundle"]["size"], 75648042);
     }
 
     #[test]
-    fn springbock_noo_v8_handshake_warmup_ipc_and_mismatch_guard() {
+    fn springbock_noo_v8_s2b_handshake_warmup_and_22240_reply() {
         let cache = tempfile::tempdir().unwrap();
         crate::jetson_pick::save(cache.path(), "springbock-noo-v8").unwrap();
         let pick = crate::jetson_pick::resolve(cache.path()).unwrap().unwrap();
         let sha = pick.spec.sha256.clone();
+        assert!(pick.host_parallax.is_none());
+        assert!(pick.spec.navigation() && pick.spec.parallax() && pick.spec.noo_v8());
+        assert_eq!(
+            pick.spec.packed_count(wire::Version::V2).unwrap(),
+            12 + crate::model_spec::NAVIGATION_FLOATS
+        );
+        assert_eq!(pick.spec.output_count().unwrap(), 22240);
 
-        // 1. Host lacking the NOO Parallax capability is refused before ENGINE_REQ.
+        // 1. Host lacking v2 navigation is refused before ENGINE_REQ.
         let old_hello = json!({
             "protocol": 2, "backend": "trt", "device": "NVIDIA Orin",
-            "carrot_host": "jetson", "loaded": sha, "stateful_v2": true,
-            "carrot_nav_u8_v1": true,
+            "carrot_host": "jetson", "loaded": sha, "stateful_v2": false,
+            "carrot_nav_u8_v1": false,
         });
         let mut old_client = Client::app(
             AppWire {
@@ -2803,15 +2818,14 @@ mod tests {
             cache.path().to_owned(),
         );
         let err = old_client.connect().unwrap_err().to_string();
-        assert!(err.contains("Parallax profile mismatch"), "{err}");
+        assert!(err.contains("lacks v2 navigation"), "{err}");
 
-        // 2. Signed NOO host: negotiates capability, runs 36+1 warm_parallax frames,
-        //    and serves compact 2214-float replies over USB + local IPC shared_input.
+        // 2. A host that speaks v2 navigation runs 10 warm-up frames, then serves
+        //    the full 22240-float S2b output (Parallax camera rows + NOO add-ons).
         let ok_hello = json!({
             "protocol": 2, "backend": "trt", "device": "NVIDIA Orin",
             "carrot_host": "jetson", "loaded": sha, "stateful_v2": true,
             "carrot_nav_u8_v1": true,
-            crate::parallax_wire::NOO_CAPABILITY: crate::parallax_wire::SPEC_SHA,
         });
         let mut wire = AppWire {
             version: wire::Version::V2,
@@ -2823,57 +2837,22 @@ mod tests {
             sent: vec![],
             closed: false,
         };
-        let mut warm_reply = vec![0.01f32; crate::parallax_wire::REPLY];
-        warm_reply[crate::parallax_wire::PREFIX] = 2.0;
-        for frame in 0u32..36 {
-            wire.replies
-                .push_back(reply(3 + frame, frame, 0, &warm_reply));
+        let warm = vec![0.01f32; 22240];
+        for frame in 0u32..10 {
+            wire.replies.push_back(reply(3 + frame, frame, 0, &warm));
         }
-        let mut clear_reply = vec![0.01f32; crate::parallax_wire::REPLY];
-        clear_reply[crate::parallax_wire::PREFIX..].fill(0.0);
-        wire.replies.push_back(reply(39, 36, 0, &clear_reply));
-
-        // Live frame reply with Parallax action + scene.
-        let mut live_reply = vec![0.01f32; crate::parallax_wire::REPLY];
-        live_reply[crate::parallax_wire::PREFIX] = 2.0;
-        live_reply[crate::parallax_wire::PREFIX + 1] = -0.5;
-        live_reply[crate::parallax_wire::PREFIX + 2] = 0.015;
-        live_reply[crate::parallax_wire::PREFIX + 3] = 0.0;
-        live_reply[crate::parallax_wire::ACTION_END..crate::parallax_wire::ACTION_END + 5]
-            .copy_from_slice(&[0.0, 6.75, 18.75, 36.75, 60.75]);
-        wire.replies.push_back(reply(40, 100, 0, &live_reply));
+        wire.replies.push_back(reply(13, 100, 0, &warm));
 
         let mut client = Client::app(wire, cache.path().to_owned());
         client.connect().unwrap();
-        assert_eq!(
-            client.session_contract().host_parallax,
-            Some(crate::parallax_wire::Mode::NooV8)
-        );
-        assert_eq!(
-            client.session_contract().packed_count(),
-            crate::parallax_wire::Mode::NooV8.ipc_packed_floats()
-        );
-        assert_eq!(
-            client.session_contract().output_count().unwrap(),
-            crate::parallax_wire::REPLY
-        );
-        // 1 HELLO + 1 ENGINE_REQ + 36 warm + 1 reset = 39 wire packets.
-        assert_eq!(client.transport.sent.len(), 39);
+        assert_eq!(client.session_contract().host_parallax, None);
+        assert_eq!(client.session_contract().packed_count(), 59);
+        assert_eq!(client.session_contract().output_count().unwrap(), 22240);
+        // 1 HELLO + 1 ENGINE_REQ + 10 warm-up frames.
+        assert_eq!(client.transport.sent.len(), 12);
 
-        // Live inference with route_id=999 (no live map file on disk -> route cleared, 0 map bytes).
         let warped = vec![0u8; contract::WARPED_BYTES];
-        let mut packed = vec![0.0f32; crate::parallax_wire::Mode::NooV8.ipc_packed_floats()];
-        packed[8] = 1.0;
-        let mut cmd = [0.0f32; crate::parallax_wire::COMMAND_FLOATS];
-        cmd[10] = 1.0;
-        cmd[46] = 0.4;
-        crate::parallax_wire::encode_noo(
-            &mut packed[crate::parallax_wire::BASE_SCALARS..],
-            Some(10.0),
-            999,
-            &cmd,
-        )
-        .unwrap();
+        let packed = vec![0.0f32; 59];
         let out = client
             .infer(
                 100,
@@ -2883,36 +2862,10 @@ mod tests {
                 true,
             )
             .unwrap();
-        assert_eq!(out.len(), crate::parallax_wire::REPLY);
-
-        // Verify exact USB INFER_REQ framing (no NAV_MAP_FLAG, exact compact size, zeroed route).
-        let sent_live = &client.transport.sent[39];
-        let hdr =
-            wire::Header::decode_version(sent_live[..32].try_into().unwrap(), wire::Version::V2)
-                .unwrap();
-        assert_eq!(hdr.kind, 8);
-        let payload = &sent_live[32..32 + hdr.length as usize];
-        let flags = wire::word(payload, 4);
-        assert_eq!(
-            flags & NAV_MAP_FLAG,
-            0,
-            "NOO v8 must never set NAV_MAP_FLAG"
-        );
-        assert_eq!(payload.len(), 8 + contract::WARPED_BYTES + packed.len() * 4);
-        let wire_packed = rpc::decode_floats(&payload[8 + contract::WARPED_BYTES..]).unwrap();
-        assert_eq!(
-            crate::parallax_wire::decode_route_id(&wire_packed).unwrap(),
-            0,
-            "missing live map must zero route limbs to match expand_noo"
-        );
-
-        // Verify local IPC + Adapter::for_session end-to-end with the compact 2214 reply.
+        assert_eq!(out.len(), 22240);
         let mut adapter = crate::adapter::Adapter::for_session(client.session_contract()).unwrap();
         let _pred = adapter
             .parse(&out, Deadline::after(Duration::from_secs(1)).unwrap())
             .unwrap();
-        let (action, scene) = crate::parallax_wire::parse_reply(&out).unwrap();
-        assert_eq!(action.unwrap().actual_mode, 2);
-        assert_eq!(scene.unwrap().x, [0.0, 6.75, 18.75, 36.75, 60.75]);
     }
 }
