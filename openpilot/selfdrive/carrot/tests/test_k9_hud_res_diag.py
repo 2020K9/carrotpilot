@@ -130,12 +130,6 @@ def test_server_and_hud_hooks_are_record_only():
     assert needle in hud
 
 
-def test_settings_describe_diagnostics():
-  data = json.loads((ROOT / "openpilot/selfdrive/carrot_settings.json").read_text())
-  item = next(p for p in data["params"] if p["name"] == "K9HudNavdy")
-  assert "진단" in item["descr"] and "diagnostic" in item["edescr"].lower() and "诊断" in item["cdescr"]
-
-
 # ---- layout -----------------------------------------------------------------------------------------------------
 
 def test_missing_values_are_dashes_and_lost():

@@ -70,12 +70,6 @@ def test_renamed_rows_and_no_old_names():
   for path in (CLUSTER / "cluster_renderer.py", ROOT / "openpilot/selfdrive/carrot_settings.json"):
     text = path.read_text()
     assert "연결 대기" not in text and "화면 출력" not in text and "요청→결과" not in text, path
-  item = next(p for p in json.loads((ROOT / "openpilot/selfdrive/carrot_settings.json").read_text())["params"]
-              if p["name"] == "K9HudNavdy")
-  for needle in ("콤마 모델 실행", "젯슨 왕복", "화면 생성 FPS", "전송 FPS", "연결 요청 수신", "첫 USB 전송 반환",
-                 "실제로 뜬 시각은 아님", "빼지 않음"):
-    assert needle in item["descr"], needle
-  assert "round trip" in item["edescr"] and "send FPS" in item["edescr"] and "往返" in item["cdescr"]
 
 
 def test_every_new_glyph_is_in_the_diag_font():

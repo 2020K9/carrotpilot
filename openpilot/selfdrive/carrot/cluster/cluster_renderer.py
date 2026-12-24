@@ -2591,10 +2591,8 @@ class ClusterUiRenderer:
         # decisions, sprites and the HUD see the original lane visibility.
         self._lane_confidence_held_indices = self._lane_confidence_hold_indices(state)
         self._road_edge_held_sides = self._road_edge_hold_sides(state)
-        k9_road = self._k9_turzx_active(state)
-        if not k9_road or not self.k9_hud_smooth:
-            self._k9_road_hold = None  # back in D later / smoothing off: start fresh, nothing held from before
-            self._k9_alpha = {}
+        self._k9_road_hold = None  # K9 D (Navdy) layout removed 12/24: nothing held from before
+        self._k9_alpha = {}
         alert_slot = {}
         if self._ev6_park_screen_active(state):  # EV6 HUD patch v13: parked screen replaces the road view in P
             self._ev6_draw_park_screen(state)
@@ -2602,23 +2600,6 @@ class ClusterUiRenderer:
             self._ev6_draw_reverse_screen(state)
             if ego_model_name(str(getattr(state, "car_fingerprint", "") or "")) == "k9":
                 alert_slot = {"center": K9_REVERSE_ALERT_CENTER, "max_w": K9_REVERSE_ALERT_MAX_W}
-        elif k9_road:
-            if self.k9_hud_smooth:  # K9HudNavdy 0 only (11/21 17:55): screen-only hold / fade of lane lines and cars
-                state = self._k9_hold_state(state)
-            if signal_lights is None:
-                signal_lights = self._turn_signal_lights(state)
-            profile_stage = self._profile_start()
-            self._k9_turzx_draw_hud(state, signal_lights)
-            self._profile_add("render.hud", profile_stage)
-            profile_stage = self._profile_start()
-            from openpilot.common.indicator_display import draw as draw_indicator
-            # inside the middle panel under the speed box (was x 530 = over the left panel)
-            # 22:41: off the km/h line (scene) / the lane pill (cards); see K9C_IND_Y / K9L_IND_Y
-            draw_indicator(int(getattr(self, "_k9_cx", K9C_CX) - 230.0), int(self.k9_indicator_y()), 460,
-                           self._korean_font or self._font, 24)
-            self._k9_turzx_draw_alert(getattr(state, "alert", None))
-            self._profile_add("render.alert", profile_stage)
-            return
         else:
             if signal_lights is None:
                 signal_lights = self._turn_signal_lights(state)
@@ -6771,15 +6752,12 @@ class ClusterUiRenderer:
             rl.rl_pop_matrix()
             self._profile_add("hud.pop_matrix", profile_stage)
 
-    # ---- K9 TURZX drive layout (대감님 2026-11-12 18:05) ------------------------------------------------------------
+    # ---- K9 TURZX drive layout (대감님 2026-11-12 18:05) — removed 2026-12-24 --------------------------------
+    # 2026-12-24 (준이님 "카메라 나브디도 안없애고" / 외부 HUD 카메라·광각 목록의 나브디 제거): the K9 D Navdy
+    # layout (K9HudNavdy setting and its one-scene picture) is gone. A KIA_K9 draws the standard cluster HUD,
+    # like every other car, with the camera view modes (2/3/4) as the standard camera-only road view.
     def _k9_turzx_active(self, state: ClusterUiState) -> bool:
-        if not str(getattr(state, "car_fingerprint", "") or "").startswith("KIA_K9"):
-            return False
-        if not getattr(state, "onroad", False) or clean_ui_enabled():
-            return False
-        if getattr(self, "screen_mode", CLUSTER_SCREEN_MODE_DEFAULT) != CLUSTER_SCREEN_MODE_DEFAULT:
-            return False
-        return str(getattr(state, "gear_text", "") or "").strip().upper() not in ("P", "R")
+        return False
 
     @staticmethod
     def k9_turzx_range_km(fraction) -> int | None:

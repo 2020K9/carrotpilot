@@ -55,6 +55,6 @@ def test_cluster_params_forwarded_to_jetson_panel():
 
 
 def test_k9_hud_switches_forwarded():
-  for key in ('ClusterHudK9Style', 'K9HudNavdy', 'K9MeterSeason', 'CustomSR', 'LiveDelay', 'LiveTorqueParameters',
+  for key in ('ClusterHudK9Style', 'K9MeterSeason', 'CustomSR', 'LiveDelay', 'LiveTorqueParameters',
               'LiveParametersV2', 'LateralTorqueCustom'):
     assert key in PARAMS

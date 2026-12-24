@@ -151,7 +151,7 @@ def test_carparams_and_json_params_are_reduced():
   assert P.display_param('LiveParameters', b'not json') is None
   assert P.display_param('IsOnroad', True) == base64.b64encode(b'1').decode()
   assert P.display_param('ClusterHudBrightness', 42) == base64.b64encode(b'42').decode()
-  assert P.display_param('K9HudNavdy', None) is None
+  assert P.display_param('K9MeterSeason', None) is None
 
 
 class Params:
@@ -253,16 +253,16 @@ def test_jetson_params_keep_value_when_one_is_dropped_or_oversized(monkeypatch):
   import hud
   def enc(v):
     return base64.b64encode(v).decode()
-  feed = [jetson_record(10., {}, {'IsOnroad': enc(b'1'), 'K9HudNavdy': enc(b'2'), 'CustomSR': enc(b'0')})]
+  feed = [jetson_record(10., {}, {'IsOnroad': enc(b'1'), 'K9MeterSeason': enc(b'2'), 'CustomSR': enc(b'0')})]
   monkeypatch.setattr(hud, 'read_snapshot', lambda: feed[-1])
   monkeypatch.setattr(hud, 'REJECTED', {})
   params = hud.DisplayParams()
-  assert params.get_bool('IsOnroad') and params.get_int('K9HudNavdy') == 2
-  feed.append(jetson_record(10.1, {}, {'IsOnroad': 'B' * (P.PARAM_LIMIT + 1)}, {'params.K9HudNavdy': 'ValueError'}))
+  assert params.get_bool('IsOnroad') and params.get_int('K9MeterSeason') == 2
+  feed.append(jetson_record(10.1, {}, {'IsOnroad': 'B' * (P.PARAM_LIMIT + 1)}, {'params.K9MeterSeason': 'ValueError'}))
   params.next_read = 0.
-  assert params.get_bool('IsOnroad') and params.get_int('K9HudNavdy') == 2
+  assert params.get_bool('IsOnroad') and params.get_int('K9MeterSeason') == 2
   assert params.get('CustomSR') is None   # absent and not dropped = unset on the comma, as before
-  assert set(hud.REJECTED) >= {'params.IsOnroad', 'params.K9HudNavdy'}
+  assert set(hud.REJECTED) >= {'params.IsOnroad', 'params.K9MeterSeason'}
   feed.append((10.2, {'version': 1}))   # no params table at all
   params.next_read = 0.
   assert params.get_bool('IsOnroad')
