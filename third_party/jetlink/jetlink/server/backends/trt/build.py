@@ -46,6 +46,8 @@ WORKSPACE_FRACTION = 0.4
 # version or chip is not one. Advisory, so every path here fails open.
 TIMING_CACHE = 'timing'
 PARALLAX_ONNX = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
+# Springbock NOO v8 S2b (841 MB) is as big as the augmented Parallax graph.
+S2B_ONNX = '7bd6da6408e755266b1d326aebbdefec6e7415dd5ca923777cda03cb3c9b16e5'
 
 
 def workspace_bytes() -> int:
@@ -192,7 +194,7 @@ def build_engine(onnx_path: str | Path, out_path: str | Path,
   """
   onnx_path, out_path = Path(onnx_path), Path(out_path)
   report = report or (lambda *_: None)
-  parallax = (meta_extra or {}).get('spec', {}).get('sha256') == PARALLAX_ONNX
+  parallax = (meta_extra or {}).get('spec', {}).get('sha256') in (PARALLAX_ONNX, S2B_ONNX)
   # The augmented graph exhausted Orin Nano memory with the standard builder.
   if parallax:
     optimization_level = 1
