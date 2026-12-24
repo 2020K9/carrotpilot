@@ -1079,6 +1079,14 @@ def run_demo(
     next_hud_mode_param_read = start_time
     next_hud_output_gate_param_read = start_time
     next_hud_mirror_param_read = start_time + HUD_MIRROR_PARAM_POLL_SECONDS
+    # 2026-12-25 (준이님 old K9 external HUD photo, "맨오른쪽저건 왜넣은거임"): the KIA_K9 driving screen is the
+    # 3-panel K9 scene again — left 차선 위치 / 조향 학습 list, middle road (3D or the ClusterHudCameraViewMode
+    # camera, scissored to the middle), right 콤마 / 젯슨 diagnostics. Fixed look; the old 나브디 setting stays removed (12/24).
+    renderer.set_k9_hud_style(1)  # one scene
+    renderer.set_k9_hud_navdy(1)  # Navdy road look
+    renderer.set_k9_hud_res(True)  # diagnostics in the screen-right block
+    renderer.set_k9_hud_menu(1)  # menu 1 band on the ego lane lines
+    renderer.set_k9_hud_smooth(False)
     report_frames = 0
     display_actual_fps: float | None = None
     frame_interval = 1.0 / target_fps if target_fps > 0 else 0.0

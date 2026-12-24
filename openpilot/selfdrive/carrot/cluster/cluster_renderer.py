@@ -348,6 +348,17 @@ K9T_UNITS = ("cm", "km", "m", "초", "%", "°")
 K9T_LIST_UNITS = ("cm", "m", "초", "%")
 K9T_CAR_UNITS = ("km", "°")
 K9T_WIDE_VALUE = "999.9"     # widest car value: meters end left of it
+# 2026-12-25 (준이님 old K9 외부 HUD photo / 12/24 "글자크기줄여서라도 다넣어"): the K9 left list (차선 위치 + 조향) now
+# carries all 12 learned steering values as 6 rows (2 items per row) above the NOO / ATC badges (BADGE_SPOTS y 418).
+# The photo tiers (24 / 38) hold only 4 rows; the list shrinks to its own tiers (title 20 / label 18 / value 24,
+# stack gap 3) and stops at y 414, so 2 titles + 2 lane rows + 6 learned rows fit:
+#   g = (414 - 8 - 2*23.3 - 2*22.2 - 6*(21 + 3 + 22.2)) / (8 + 1.4) = 4.0 px, last value baseline 414.
+# Labels fit a half (172 px): widest '학습 레인리스' 126 px at 18. Values right-align with their unit at the half
+# edge like the photo ('12.90', '0.25초'); a wider value than the half ('학습 코바' '+12/+8/+5cm' 196 px at 24)
+# shrinks to fit the half only.
+K9T_LIST_TIERS = {"title": 20.0, "label": 18.0, "unit": 18.0, "value": 24.0}
+K9T_LIST6_STACK_GAP = 3.0
+K9T_LIST6_BOTTOM = 414.0
 # 대감님 11/20 11:41 "글씨들 개선좀해봐 너무안보여": Inter-Light / Pretendard-Medium were too thin on the HUD glass;
 # numbers Inter-Medium, Hangul Pretendard-SemiBold (sizes, slots and baselines unchanged)
 K9L_NUM_FONT_PATH = OPENPILOT_FONT_DIR / "Inter-Medium.ttf"
@@ -2610,8 +2621,10 @@ class ClusterUiRenderer:
         # decisions, sprites and the HUD see the original lane visibility.
         self._lane_confidence_held_indices = self._lane_confidence_hold_indices(state)
         self._road_edge_held_sides = self._road_edge_hold_sides(state)
-        self._k9_road_hold = None  # K9 D (Navdy) layout removed 12/24: nothing held from before
-        self._k9_alpha = {}
+        k9_road = self._k9_turzx_active(state)
+        if not k9_road or not self.k9_hud_smooth:
+            self._k9_road_hold = None  # back in D later / smoothing off: start fresh, nothing held from before
+            self._k9_alpha = {}
         alert_slot = {}
         if self._ev6_park_screen_active(state):  # EV6 HUD patch v13: parked screen replaces the road view in P
             self._ev6_draw_park_screen(state)
@@ -2619,6 +2632,23 @@ class ClusterUiRenderer:
             self._ev6_draw_reverse_screen(state)
             if ego_model_name(str(getattr(state, "car_fingerprint", "") or "")) == "k9":
                 alert_slot = {"center": K9_REVERSE_ALERT_CENTER, "max_w": K9_REVERSE_ALERT_MAX_W}
+        elif k9_road:
+            # 2026-12-25 (준이님 옛 K9 외부 HUD 사진 구도 복원): KIA_K9 D = the 3-panel K9 scene — left 차선 위치 /
+            # 조향 학습 list, middle 3D road or camera (scissored to the middle scene), right 콤마 / 젯슨 diagnostics.
+            if self.k9_hud_smooth:  # screen-only hold / fade of lane lines and cars
+                state = self._k9_hold_state(state)
+            if signal_lights is None:
+                signal_lights = self._turn_signal_lights(state)
+            profile_stage = self._profile_start()
+            self._k9_turzx_draw_hud(state, signal_lights)
+            self._profile_add("render.hud", profile_stage)
+            profile_stage = self._profile_start()
+            from openpilot.common.indicator_display import draw as draw_indicator
+            draw_indicator(int(getattr(self, "_k9_cx", K9C_CX) - 230.0), int(self.k9_indicator_y()), 460,
+                           self._korean_font or self._font, 24)
+            self._k9_turzx_draw_alert(getattr(state, "alert", None))
+            self._profile_add("render.alert", profile_stage)
+            return
         else:
             if signal_lights is None:
                 signal_lights = self._turn_signal_lights(state)
@@ -6809,12 +6839,19 @@ class ClusterUiRenderer:
             rl.rl_pop_matrix()
             self._profile_add("hud.pop_matrix", profile_stage)
 
-    # ---- K9 TURZX drive layout (대감님 2026-11-12 18:05) — removed 2026-12-24 --------------------------------
-    # 2026-12-24 (준이님 "카메라 나브디도 안없애고" / 외부 HUD 카메라·광각 목록의 나브디 제거): the K9 D Navdy
-    # layout (K9HudNavdy setting and its one-scene picture) is gone. A KIA_K9 draws the standard cluster HUD,
-    # like every other car, with the camera view modes (2/3/4) as the standard camera-only road view.
+    # ---- K9 TURZX drive layout (대감님 2026-11-12 18:05) ------------------------------------------------------------
+    # 2026-12-24 18:40 (6ba74bc41) had switched KIA_K9 to the standard cluster HUD with the K9HudNavdy setting
+    # removed; 2026-12-25 (준이님 old K9 외부 HUD photo / "맨오른쪽저건 왜넣은거임" — the blue 내비 column): back to
+    # the K9 D 3-panel scene, always on, with the one photo look (navdy road, menu 1, diagnostics in the right block).
+    # No setting: K9HudNavdy stays removed (12/24), the module level K9_*_LOOK defaults below carry the look.
     def _k9_turzx_active(self, state: ClusterUiState) -> bool:
-        return False
+        if not str(getattr(state, "car_fingerprint", "") or "").startswith("KIA_K9"):
+            return False
+        if not getattr(state, "onroad", False) or clean_ui_enabled():
+            return False
+        if getattr(self, "screen_mode", CLUSTER_SCREEN_MODE_DEFAULT) != CLUSTER_SCREEN_MODE_DEFAULT:
+            return False
+        return str(getattr(state, "gear_text", "") or "").strip().upper() not in ("P", "R")
 
     @staticmethod
     def k9_turzx_range_km(fraction) -> int | None:
@@ -7050,7 +7087,10 @@ class ClusterUiRenderer:
         return tw
 
     def _k9t_size(self, kind: str) -> float:
-        return {"title": K9T_TITLE, "label": K9T_LABEL, "unit": K9T_UNIT, "value": K9T_VALUE}[kind]
+        tiers = getattr(self, "_k9t_list_tiers", None)
+        size = tiers[kind] if tiers is not None else {
+            "title": K9T_TITLE, "label": K9T_LABEL, "unit": K9T_UNIT, "value": K9T_VALUE}[kind]
+        return size * getattr(self, "_k9t_size_scale", 1.0)
 
     def _k9t(self, lux: bool, kind: str, text: str, x: float, base: float, color, anchor: str = "left") -> float:
         size = self._k9t_size(kind)
@@ -7099,17 +7139,33 @@ class ClusterUiRenderer:
         return nx - w
 
     def _k9t_list(self, state: ClusterUiState, lux: bool, x0: float, x1: float, top: float, bottom: float) -> None:
-        """차선 위치 + 조향 학습 block (left on screen) in the tier system; fixed slots (2 lane lines, 5 learn lines),
-        so nothing moves or changes size with the values."""
+        """차선 위치 + 조향 학습 block (left on screen) in the tier system; fixed slots (2 lane lines, 6 learn lines),
+        so nothing moves or changes size with the values (2026-12-25: compact list tiers above the NOO / ATC badges)."""
         muted = K9L_MUTED if lux else K9_TURZX_MUTED
         dim = K9L_DIM if lux else K9_TURZX_DIM
         head = K9L_LABEL if lux else K9_TURZX_MUTED
         val = K9L_VALUE if lux else K9_TURZX_TEXT
+        rows: list[list[tuple[str, list[str]]]] = []
+        for name, values, second in self.k9_lat_lines(state):
+            if second and rows and len(rows[-1]) < 2:
+                rows[-1].append((name, values))
+            else:
+                rows.append([(name, values)])
+        bottom = min(bottom, K9T_LIST6_BOTTOM)          # clear of the NOO / ATC badges (y 418)
+        prev_tiers = getattr(self, "_k9t_list_tiers", None)
+        self._k9t_list_tiers = K9T_LIST_TIERS
+        try:
+            self._k9t_list_body(state, lux, x0, x1, top, bottom, rows, muted, dim, head, val)
+        finally:
+            self._k9t_list_tiers = prev_tiers
+
+    def _k9t_list_body(self, state, lux, x0, x1, top, bottom, rows, muted, dim, head, val) -> None:
         ca, cb, cv = self._k9t_cap(lux, "title"), self._k9t_cap(lux, "label"), self._k9t_cap(lux, "value")
-        sgap = K9T_LIST_STACK_GAP if lux else K9T_LIST_STACK_GAP_CARD
+        sgap = K9T_LIST6_STACK_GAP
         hgaps = K9T_LIST_HAIR_GAPS if lux else K9T_LIST_HAIR_GAPS_CARD
         stack = cb + sgap + cv
-        g = (bottom - top - 2 * ca - 2 * cv - 5 * stack) / (7.0 + hgaps)
+        n = max(1, len(rows))
+        g = max(0.0, (bottom - top - 2 * ca - 2 * cv - n * stack) / (2.0 + n + hgaps))
         slot = self._k9t_slot(lux, K9T_LIST_UNITS)
         mid = (x0 + x1) * 0.5
         halves = ((x0, mid - K9T_HALF_GAP * 0.5), (mid + K9T_HALF_GAP * 0.5, x1))
@@ -7120,6 +7176,20 @@ class ClusterUiRenderer:
                 rl.draw_rectangle_rounded(rl.Rectangle(x0, b - ca * 0.5 - 11.0, 3.0, 22.0), 1.0, 4,
                                           rl.Color(*K9_TURZX_CHAMPAGNE, 200))
             self._k9t(lux, "title", text, tx, b, head)
+
+        def value_right(x1: float, base: float, value: str, color, fit_w: float) -> float:
+            """value with its unit right-aligned together at x1 (photo: '12.90' / '0.25초' end on the half edge); a
+            wider value than the half shrinks just itself to fit (학습 코바 '+12/+8/+5cm')"""
+            num, unit = self.k9t_split_unit(value)
+            uw = (self._k9t_w(lux, "unit", unit) + K9T_UNIT_GAP) if unit else 0.0
+            need = self._k9t_w(lux, "value", num) + uw
+            self._k9t_size_scale = fit_w / need if fit_w > 0.0 and need > fit_w > 0.0 else 1.0
+            try:
+                _, unit = self.k9t_split_unit(value)
+                w_slot = (self._k9t_w(lux, "unit", unit) + K9T_UNIT_GAP) if unit else 0.0
+                return self._k9t_value(lux, x1, base, value, color, w_slot)
+            finally:
+                self._k9t_size_scale = 1.0
 
         b = top + ca
         title("차선 위치", b)
@@ -7142,12 +7212,6 @@ class ClusterUiRenderer:
         self._k9l_hair(x0, hair, x1 - x0, 110) if lux else self._k9_turzx_metal_h(x0, hair, x1 - x0, 130)
         b = hair + g * hgaps * 0.5 + ca
         title("조향", b)   # 대감님 11/20 11:39: 학습 빠짐
-        rows: list[list[tuple[str, list[str]]]] = []
-        for name, values, second in self.k9_lat_lines(state):
-            if second and rows and len(rows[-1]) < 2:
-                rows[-1].append((name, values))
-            else:
-                rows.append([(name, values)])
         for row in rows:
             lb = b + g + cb
             vb = lb + sgap + cv
@@ -7159,11 +7223,11 @@ class ClusterUiRenderer:
                 for k, value in enumerate(reversed(values)):
                     vc = muted if value.strip("-") == "" or value == "대기" else val
                     if k == 0:
-                        vx = self._k9t_value(lux, vx, vb, value, vc, slot)
-                    else:
-                        num, unit = self.k9t_split_unit(value)
-                        uw = self._k9t_w(lux, "unit", unit) + K9T_UNIT_GAP if unit else 0.0
-                        vx = self._k9t_value(lux, vx - K9T_VALUE_GAP - (uw - slot), vb, value, vc, slot)
+                        value_right(vx, vb, value, vc, (a1 - a0) - 6.0)
+                        continue
+                    num, unit = self.k9t_split_unit(value)
+                    uw = self._k9t_w(lux, "unit", unit) + K9T_UNIT_GAP if unit else 0.0
+                    vx = self._k9t_value(lux, vx - K9T_VALUE_GAP - (uw - slot), vb, value, vc, slot)
 
     def _k9t_car_rows(self, state: ClusterUiState, lux: bool, x0: float, x1: float, top: float, bottom: float,
                       meter) -> None:

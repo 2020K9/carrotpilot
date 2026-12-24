@@ -55,7 +55,7 @@ def k9_state(car_state):
   return replace(frame_to_state(frame), onroad=True, car_fingerprint='KIA_K9') if frame else standby_state()
 
 
-@pytest.mark.parametrize('after,screen_after', [('drive', 'other'), ('park', 'P'), ('neutral', 'other')])
+@pytest.mark.parametrize('after,screen_after', [('drive', 'D'), ('park', 'P'), ('neutral', 'D')])
 def test_first_snapshot_with_new_gear_switches_the_screen(monkeypatch, screens, after, screen_after):
   import hud
   feed = []
@@ -83,7 +83,7 @@ def test_entering_reverse_is_immediate_too(monkeypatch, screens, before):
   monkeypatch.setattr(hud, 'REJECTED', {})
   sm = hud.RemoteSubMaster(['carState', 'deviceState'])
   sm.update(0)
-  assert screens(k9_state(sm['carState'])) in ('P', 'other')
+  assert screens(k9_state(sm['carState'])) in ('P', 'D')
   feed.append(record(50.1, 'reverse'))
   sm.update(0)
   assert screens(k9_state(sm['carState'])) == 'R'
