@@ -917,6 +917,19 @@ LANE_VALUES_LINE_Y = (TPMS_STATUS_CAR_CENTER_Y - LANE_VALUES_LINE_STEP * 0.5,
 LANE_VALUES_CENTER_Y = TPMS_STATUS_CAR_CENTER_Y
 LANE_OFFSET_COLOR = (255, 214, 92, 255)      # 치우침 (mock out/hud_ld_lt/mock_preview.png)
 LANE_GAP_COLOR = (120, 220, 255, 255)        # 좌 / 우 차선
+# 2026-12-25 (준이님 "양쪽 놔두고 가운데만 카메라가 쳐 나와야지"): on the K9 external HUD the camera picture of
+# ClusterHudCameraViewMode 2 (road) / 3 (wide) / 4 (by speed) fills the whole driving area (0 .. NAVI_LIVE_PANEL_X)
+# since the K9HudNavdy layout was removed (6ba74bc41), so it also runs behind the left speed panel and the right
+# steering / lane block. The camera picture and its projected lane / car overlay are now clipped to the middle road
+# area between them; the two sides keep the normal dark panel background with the HUD drawn on it:
+#   left panel  0 .. K9_CAMERA_CENTER_X0   speed panel 18 .. 322 (SPEED_PANEL_X + SPEED_PANEL_W) + 4 px air;
+#   middle      K9_CAMERA_CENTER_X0 .. K9_CAMERA_CENTER_X1   the camera picture (scissor only: projection / overlay
+#               keep their own coordinates so the lane lines and boxes stay where they were);
+#   right panel K9_CAMERA_CENTER_X1 .. 1124  widest lane value line '좌 3.50m   우 3.50m' 292 px (raylib advance)
+#               from LANE_VALUES_RIGHT_X 1002 -> left end 710; widest learned line 357 px from LAT_VALUES_RIGHT_X
+#               1112 -> left end 755; side gauges 937 .. 1077; TPMS 1010 .. 1114.
+K9_CAMERA_CENTER_X0 = SPEED_PANEL_X + SPEED_PANEL_W + 4.0    # 326
+K9_CAMERA_CENTER_X1 = LANE_VALUES_RIGHT_X - 306.0            # 696 (292 px line + 3 px stroke each side + 8 px air)
 NAVI_LIVE_ICON_X = NAVI_LIVE_PANEL_X + 72
 NAVI_LIVE_ICON_Y = NAVI_LIVE_PANEL_Y + 99
 NAVI_LIVE_ICON_SIZE = 78.0
@@ -3928,11 +3941,12 @@ class ClusterUiRenderer:
         texture = None
         if overlay is not None and overlay.video_rgba is not None:
             texture = self._route_video_texture_for_overlay(overlay)
+        clip = self._camera_view_clip_rect(state, projection)
         rl.begin_scissor_mode(
-            int(round(projection.dest.x)),
-            int(round(projection.dest.y)),
-            int(round(projection.dest.width)),
-            int(round(projection.dest.height)),
+            int(round(clip.x)),
+            int(round(clip.y)),
+            int(round(clip.width)),
+            int(round(clip.height)),
         )
         try:
             drew_camera = False
@@ -4055,6 +4069,39 @@ class ClusterUiRenderer:
         if live_camera is not None:
             live_camera.close()
             self._live_road_camera = None
+
+    def _k9_camera_center_clip(self, state: ClusterUiState) -> rl.Rectangle | None:
+        """Design-px x range of the K9 external HUD middle road camera window (None for other cars / other screens).
+
+        KIA_K9 draws the standard cluster HUD (K9HudNavdy layout removed 12/24); in camera view modes 2 / 3 / 4 the
+        camera picture is shown only between the left speed panel and the right steering / lane block (see the
+        K9_CAMERA_CENTER_X0 / X1 note). The driving panel offset is applied by the caller."""
+        if ego_model_name(str(getattr(state, "car_fingerprint", "") or "")) != "k9":
+            return None
+        if not cluster_camera_view_is_road_camera(getattr(state, "camera_view_mode", 0)):
+            return None
+        # driving screens: DEFAULT (navigation panel on the right) and TRIP_REPORT (shown when no navigation is
+        # received); debug / navigation-only screens keep the plain full driving-area camera
+        if self._effective_screen_mode(state) not in (CLUSTER_SCREEN_MODE_DEFAULT, CLUSTER_SCREEN_MODE_TRIP_REPORT):
+            return None
+        return rl.Rectangle(K9_CAMERA_CENTER_X0, 0.0, K9_CAMERA_CENTER_X1 - K9_CAMERA_CENTER_X0, DESIGN_HEIGHT)
+
+    def _camera_view_clip_rect(self, state: ClusterUiState, projection: CameraOverlayProjection) -> rl.Rectangle:
+        """Pixel rect the camera background and its projected overlay may draw in: projection.dest, cut down to the
+        K9 middle road window when that applies (sides keep the dark panel background)."""
+        dest = projection.dest
+        center = self._k9_camera_center_clip(state)
+        if center is None:
+            return dest
+        sx = self.width / DESIGN_WIDTH
+        sy = self.height / DESIGN_HEIGHT
+        cx0 = (self._driving_panel_offset_design_x() + center.x) * sx
+        cx1 = cx0 + center.width * sx
+        x0, x1 = max(dest.x, cx0), min(dest.x + dest.width, cx1)
+        y0, y1 = max(dest.y, center.y * sy), min(dest.y + dest.height, (center.y + center.height) * sy)
+        if x1 <= x0 or y1 <= y0:
+            return rl.Rectangle(dest.x, dest.y, 0.0, 0.0)
+        return rl.Rectangle(x0, y0, x1 - x0, y1 - y0)
 
     def _camera_overlay_content_rect(self) -> rl.Rectangle:
         sx = self.width / DESIGN_WIDTH
@@ -4208,11 +4255,12 @@ class ClusterUiRenderer:
         if projection is None:
             return
 
+        clip = self._camera_view_clip_rect(state, projection)
         rl.begin_scissor_mode(
-            int(round(projection.dest.x)),
-            int(round(projection.dest.y)),
-            int(round(projection.dest.width)),
-            int(round(projection.dest.height)),
+            int(round(clip.x)),
+            int(round(clip.y)),
+            int(round(clip.width)),
+            int(round(clip.height)),
         )
         try:
             profile_stage = self._profile_start()
@@ -4234,8 +4282,7 @@ class ClusterUiRenderer:
             for vehicle in sorted(scene.vehicles, key=self._camera_overlay_vehicle_draw_key):
                 self._draw_camera_overlay_vehicle(vehicle, projection, scene.scene_shift_x_m, state.radar_info_mode, metric_labels)
             self._draw_vehicle_metric_labels(metric_labels, (
-                projection.dest.x, projection.dest.y,
-                projection.dest.x + projection.dest.width, projection.dest.y + projection.dest.height,
+                clip.x, clip.y, clip.x + clip.width, clip.y + clip.height,
             ))
             self._profile_add("render_world.camera_projected_overlay.vehicles", profile_stage)
         finally:
