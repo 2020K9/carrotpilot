@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-25T12:26:25+09:00",
+ "updated_at": "2026-12-25T19:55:02+09:00",
  "repos": {
   "2020K9/carrotpilot": {
-   "carrot-wip": "c3f74249c4c49d6aa6a30a50274badf218deb38c",
-   "rust": "a1a997c0e635aeb4f9d9a89ddab3cb162eca2aae"
+   "carrot-wip": "2a85fe7cf404a8078ec44d306ac8f7ac4bb5d9e5",
+   "rust": "dfe8e0d3801328bf702ff74454f103874e5f7139"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -17,15 +17,15 @@
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "jominki354/web_token": "94e49bccda77253988e227c1bfb917e2d8dc4ece",
+   "jominki354/web_token": "caf8032442810441f98713fb451d049069fc5fea",
    "joongyu01/carrot-wip-dev": "615ba6436c0a91d2b739b8b871b2c66d7a555916",
    "joongyu01/carrot-wip-optimized": "ec49ccf723300ebcf464a6b1a403259a980a84f0",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
    "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45",
-   "jominki354/onroad_ui": "f85012c8e39e12cf3f133e07e513565a5a6853d6",
+   "jominki354/onroad_ui": "81f765e37ab4ba2eaba6e133e1c84ffed58b8b5c",
    "jominki354/rust-env": "5befe13d88fcb647c0eb1a4d7021ebba3bfda7b5",
-   "jominki354/web_token-build": "e395bc41734aeefbd26246248e2ae73437271df9"
+   "jominki354/web_token-build": "266192b574a606a29e599fdcb8511f9c0e75de64"
   },
   "bin9208/openpilot-rust": {
    "claude/atc-gap-seek": "5fab03a9fdefd1d11fa8a011b2a6892bf80dbba9",
@@ -150,7 +150,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "6071885fed296063dca74958c327ed8333a820c6",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "4235afb06c29c7e1b5c3a69de7042c186bfe8645",
+   "master-jh": "297117652ff2d08cf01a2927427e81cca3fe2cc6",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "4c106d277fba71ef635b3f3693fec318ee26e63f",
@@ -185,7 +185,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-25T12:26:25+09:00",
+  "updated_at": "2026-12-25T19:55:02+09:00",
   "runs": {
    "51662288935": {
     "notified": "completed",
