@@ -43,10 +43,7 @@ def test_menu0_and_menu1_road_fill_the_same_area(monkeypatch):
   try:
     def frame(menu):
       r.set_k9_hud_style(1)
-      r.set_k9_hud_navdy(1)
       r.set_k9_hud_res(True)
-      r.set_k9_hud_menu(1)
-      r.set_k9_hud_smooth(menu == 0)
       for _ in range(5):
         png = r.render_to_png_bytes(st)
       return np.array(Image.open(io.BytesIO(png)).convert("RGB")).astype(int)

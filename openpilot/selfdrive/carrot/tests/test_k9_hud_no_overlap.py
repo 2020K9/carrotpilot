@@ -29,8 +29,9 @@ LAT = {"applied_steer_ratio": 12.9, "applied_steer_delay_s": 0.2, "delay_learn_p
        "learned_kova_shifts": (0.12, 0.08, 0.05)}
 HELPERS = {"_draw_text", "_draw_text_with_stroke", "_draw_stroked_text_raw", "draw_at", "_k9l_text", "hook"}
 GAUGES = {"_draw_level_gauge", "_draw_accel_block", "_draw_bipolar_gauge", "_draw_steering_output_block"}
-# 11/20 12:29: the road cars (Navdy sprites / box cars / my K9) are boxes too, so text on a car is caught
-CAR_SPRITES = {"_k9_navdy_vehicle", "_k9_turzx_draw_ego"}
+# 11/20 12:29: the road cars (box cars / my K9) are boxes too, so text on a car is caught
+# 2026-12-25: the Navdy sprite cars are gone, the K9 ego (and box cars) stay
+CAR_SPRITES = {"_k9_turzx_draw_ego"}
 CAR_BOXES = {"_k9l_vehicle", "_k9_turzx_draw_vehicle"}
 # the K9HudNavdy 1 / 2 top row (speed 56, km/h, gear, MAX + set speed, limit sign): the far road (30 m+) runs up to
 # the horizon right behind it, so only these may lie over a far car; no other text may
@@ -180,9 +181,7 @@ def overlaps(bs, gap=0.0, top_row=(), cars=False):
 
 def _set_menu(r, menu):
   r.set_k9_hud_style(min(menu, 1))   # the same calls main.py makes for K9HudNavdy
-  r.set_k9_hud_navdy(1)
   r.set_k9_hud_res(menu in (1, 2))
-  r.set_k9_hud_menu(menu)
 
 
 def test_recorder_sees_the_old_overlap(hud):

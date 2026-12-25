@@ -229,7 +229,6 @@ def test_render_0_1_ignore_diag_and_2_only_changes_right_block():
         diag = replace(base, comma_diag=COMMA)
         for menu in (0, 1, 2):
           r.set_k9_hud_style(min(menu, 1))
-          r.set_k9_hud_navdy(1)
           r.set_k9_hud_res(menu == 2)
           r.set_k9_res_page(0)
           out[(car, gear, menu, "plain")] = png(base)
@@ -267,7 +266,6 @@ def test_render_real_font_no_overlap_many_cores():
     r.k9_startup = lambda: STARTUP
     st = replace(rg.synthetic_state("D"), car_fingerprint="KIA_K9", comma_diag=comma, actual_fps=9.8)
     r.set_k9_hud_style(1)
-    r.set_k9_hud_navdy(1)
     r.set_k9_hud_res(True)
     png(st)   # fonts loaded inside the frame
     for page in (0, 1):

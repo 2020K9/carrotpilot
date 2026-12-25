@@ -2,14 +2,14 @@
 """Brake-light glow overlays for the HUD ego car (대감님 11/23 19:47 "내 차 브레이크등 쪽 이미지를 빨갛게 들어오게 해봐").
 
 Run once offline:  python make_k9_ego_brake.py
-For each ego sprite (k9_ego_car.png = K9HudNavdy 0 / 3D scene ego, k9_navdy_ego.png = K9HudNavdy 1 ego) the red
+The ego sprite (k9_ego_car.png, the K9 3-panel scene ego) has its red
 tail-lamp pixels of the photo itself are found (no other image), the biggest red patch on each side is kept
 (the lamp clusters, not the small bumper reflectors) plus the high-mount stop lamp line in the rear window, and a same-size RGBA overlay is written:
 - lamp core: bright red where the photo's lamp is
 - soft glow: the core blurred a little around it
 The renderer draws it with additive blending on the same rectangle only while carState.brakeLights is on;
 with the brake off nothing extra is drawn (the sprite pixels stay exactly as they were).
-Output: assets/images/k9_ego_car_brake.png, assets/images/k9_navdy_ego_brake.png
+Output: assets/images/k9_ego_car_brake.png (2026-12-25: the navdy ego sprite is gone with the navdy look)
 """
 from pathlib import Path
 
@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 IMG = HERE / "assets" / "images"
 # third item: move the high-mount stop lamp line to the top of the rear window (대감님 11/23 22:35 "내 뒷유리 브레이크보조등은
 # 뒷유리 하단이 아닌 상단임"; K9HudNavdy 1 sprite only, the K9HudNavdy 0 / 3D sprite stays as it was)
-PAIRS = (("k9_ego_car.png", "k9_ego_car_brake.png", False), ("k9_navdy_ego.png", "k9_navdy_ego_brake.png", True))
+PAIRS = (("k9_ego_car.png", "k9_ego_car_brake.png", False),)
 HM_TOP_FRAC = 0.06  # lamp line top = first opaque row of the rear window middle + 6 % of the sprite height (just under the roof)
 CORE = np.array((255.0, 46.0, 30.0))
 GLOW = np.array((255.0, 30.0, 18.0))

@@ -20,8 +20,6 @@ import cluster_renderer as cr
 
 def _setup(res: bool, ego_bottom: bool = False):
   r = cr.ClusterUiRenderer.__new__(cr.ClusterUiRenderer)
-  r.set_k9_hud_navdy(1)
-  r.set_k9_hud_menu(1)
   r.set_k9_hud_res(res)
   mode = cr._k9_cs.CLUSTER_CAMERA_VIEW_MODE_EGO_BOTTOM if ego_bottom else None
   r._k9_exp1_setup(type("S", (), {"camera_view_mode": mode})())
@@ -74,9 +72,7 @@ def test_render_res_scene_fills_top_and_bottom():
   try:
     def dark_rows(navdy):
       r.set_k9_hud_style(1)
-      r.set_k9_hud_navdy(navdy)
       r.set_k9_hud_res(True)
-      r.set_k9_hud_menu(1)
       for _ in range(6):
         png = r.render_to_png_bytes(st)
       img = np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(float)

@@ -36,11 +36,10 @@ def _raylib_world_to_screen(camera, p, w, h):
   return (ndc_x + 1.0) * 0.5 * w, (1.0 - ndc_y) * 0.5 * h
 
 
-def _renderer(menu, view=CLUSTER_CAMERA_VIEW_MODE_DEFAULT):
+def _renderer(view=CLUSTER_CAMERA_VIEW_MODE_DEFAULT):
+  # 2026-12-25: the K9 3-panel scene always uses the debug 1 drive camera (navdy look removed)
   r = cr.ClusterUiRenderer()
   r.set_k9_hud_style(1)
-  r.set_k9_hud_navdy(1)
-  r.set_k9_hud_menu(menu)
   r._k9_geo, r._k9_cx = cr.K9L_ROAD_GEO, cr.K9L_CX
   r._k9_exp1_setup(_state(view))
   return r
@@ -50,7 +49,7 @@ def _renderer(menu, view=CLUSTER_CAMERA_VIEW_MODE_DEFAULT):
 def test_menu1_points_land_where_debug1_draws_them(view):
   st = _state(view)
   camera = cs.scene_camera(st, 3.6)
-  r = _renderer(1, view)
+  r = _renderer(view)
   ref0 = _raylib_world_to_screen(camera, (0.0, cs.render_scene_forward_m(0.0, st), 0.0), cr.DESIGN_WIDTH, cr.DESIGN_HEIGHT)
   worst = 0.0
   for f in (-8.0, 0.0, 3.0, 5.0, 10.0, 20.0, 40.0, 60.0, 90.0, 140.0):
@@ -65,7 +64,7 @@ def test_menu1_points_land_where_debug1_draws_them(view):
 
 
 def test_menu1_horizon_ego_and_back_from_debug1():
-  r = _renderer(1)
+  r = _renderer()
   cam = r._k9_exp1_cam
   assert cr.k9_exp1_horizon_y(cam) == pytest.approx(r.k9_turzx_road_project(1e7, 0.0)[1], abs=0.05)
   assert cr.k9_exp1_horizon_y(cam) < 10.0                      # debug 1 horizon near the top (old 170)
@@ -75,11 +74,6 @@ def test_menu1_horizon_ego_and_back_from_debug1():
   assert r.k9_road_clear_of_ego(4.0, 0.0) == 4.0                 # cars at their own distance, like debug 1
 
 
-@pytest.mark.parametrize("menu", [None])   # 11/21: 0 / 2 removed
-def test_other_menus_keep_the_old_projection(menu):
-  r = _renderer(menu)
-  assert r._k9_exp1_cam is None and cr._K9_BACK[0] == 0.0
-  hy, ego_y, kx, _ = cr.K9L_ROAD_GEO
-  for f, lat in ((0.0, 0.0), (20.0, 1.8), (80.0, -5.4)):
-    z = f + cr.K9_TURZX_ROAD_Z0
-    assert r.k9_turzx_road_project(f, lat) == pytest.approx((cr.K9L_CX + lat * kx / z, hy + (ego_y - hy) * cr.K9_TURZX_ROAD_Z0 / z, kx / z))
+def test_scene_always_uses_the_debug1_camera():
+  r = _renderer()
+  assert r._k9_exp1_cam is not None and cr._K9_BACK[0] == pytest.approx(10.0)

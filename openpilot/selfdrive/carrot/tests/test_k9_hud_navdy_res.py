@@ -61,7 +61,6 @@ def test_menu_2_only_changes_the_screen_right_block(monkeypatch):
   try:
     def frame(res):
       r.set_k9_hud_style(1)
-      r.set_k9_hud_navdy(1)
       r.set_k9_hud_res(res)
       r.render_to_png_bytes(st)
       return np.array(Image.open(io.BytesIO(r.render_to_png_bytes(st))).convert("RGB"))

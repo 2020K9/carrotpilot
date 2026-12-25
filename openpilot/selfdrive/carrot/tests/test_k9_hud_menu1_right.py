@@ -5,8 +5,8 @@ scene again, always on:
   right  x 1408 .. 1888  콤마 / 젯슨 diagnostics  (screen-right block, the K9HudNavdy 2 block)
 No separate blue 내비 column at 1124 .. 1916.
 
-K9HudNavdy stays removed as a setting (6ba74bc41, 12/24): the look is fixed in cluster/main.py (style 1, navdy 1,
-res True, menu 1, smoothing off)."""
+K9HudNavdy (나브디) is gone completely (2026-12-25 "나브디 지우라고"): no setting, no Navdy grey road / sprite look,
+no navdy assets. The look is fixed in cluster/main.py (style 1, res True, smoothing off) with the plain K9 road look."""
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,11 +27,17 @@ def test_main_sets_the_photo_look_without_the_k9hudnavdy_setting():
   src = MAIN.read_text()
   assert "K9HudNavdy" not in src and "K9HudNavdyParamReader" not in src   # setting stays removed (12/24)
   assert src.count("renderer.set_k9_hud_style(1)") == 1
-  assert src.count("renderer.set_k9_hud_navdy(1)") == 1
   assert src.count("renderer.set_k9_hud_res(True)") == 1
-  assert src.count("renderer.set_k9_hud_menu(1)") == 1
   assert src.count("renderer.set_k9_hud_smooth(False)") == 1
+  # 나브디(12/25): no navdy call in main.py and no navdy code / constants / assets left in the renderer
+  assert "set_k9_hud_navdy" not in src and "set_k9_hud_menu" not in src
   assert "set_k9_hud_3d" not in src and "K9_MENU_FPS_POLICY" not in src   # 3 (3D board) removed
+  renderer = RENDERER.read_text()
+  for gone in ("K9_NAVDY_", "K9_LOOK_NAVDY", "_k9_navdy", "k9_navdy_on", "def k9_look", "k9_hud_navdy"):
+    assert gone not in renderer, gone
+  cluster = CLUSTER / "assets" / "images" / "navdy"
+  assert not cluster.exists() and not (CLUSTER / "make_k9_navdy_ego.py").exists()
+  assert not (CLUSTER / "assets" / "images" / "k9_navdy_ego.png").exists()
 
 
 def test_renderer_k9_turzx_route_is_on():

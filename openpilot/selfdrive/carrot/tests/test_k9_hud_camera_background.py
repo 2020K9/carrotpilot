@@ -229,9 +229,7 @@ def test_render_camera_modes_and_fallback(monkeypatch):
   r.open(hidden=True)
   try:
     r.set_k9_hud_style(1)
-    r.set_k9_hud_navdy(1)
     r.set_k9_hud_res(True)
-    r.set_k9_hud_menu(1)
     r.set_k9_hud_smooth(False)
 
     def frame(mode, live):

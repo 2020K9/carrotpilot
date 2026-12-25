@@ -46,8 +46,6 @@ def _renderer(monkeypatch, *, res=True, cam=True):
   rl = _RL()
   monkeypatch.setattr(cr, "rl", rl)
   r = cr.ClusterUiRenderer.__new__(cr.ClusterUiRenderer)
-  r.set_k9_hud_navdy(1)
-  r.set_k9_hud_menu(1)
   r.set_k9_hud_res(res)
   if cam:
     r._k9_exp1_setup(type("S", (), {"camera_view_mode": None})())
@@ -117,6 +115,6 @@ def test_k9_road_draw_asks_for_top_extension_everywhere():
   # the K9 3D road band / kerbs / adjacent lanes / ego lane lines all pass extend_top=True, with no cam gate
   assert "extend_top=cam is not None" not in RENDERER_SRC
   assert RENDERER_SRC.count("extend_top and getattr(self, \"_k9_exp1_cam\", None) is not None") == 0
-  assert RENDERER_SRC.count("extend_top=True") == 6
+  assert RENDERER_SRC.count("extend_top=True") == 5   # 12/25: navdy ego-lane line call removed with the navdy look
   # res scene scissor is not gated on _k9_exp1_cam either (top rows must not be clipped at the scaled box top)
   assert RENDERER_SRC.count("if getattr(self, \"_k9_exp1_cam\", None) is not None:\n                    rl.begin_scissor_mode") == 0

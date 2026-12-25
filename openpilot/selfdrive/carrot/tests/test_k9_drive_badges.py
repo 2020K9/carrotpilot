@@ -176,7 +176,7 @@ def _render(navdy, noo, atc):
     r = cr.ClusterUiRenderer(language="ko", theme_mode="dark")
     r.open(hidden=True)
     try:
-      r.set_k9_hud_style(1); r.set_k9_hud_navdy(1); r.set_k9_hud_res(True); r.set_k9_hud_menu(navdy)
+      r.set_k9_hud_style(1); r.set_k9_hud_res(True)
       r.set_k9_hud_smooth(navdy == 0)
       s = replace(road_state(rg.synthetic_state("D"), lead_d=35.0), k9_noo_active=noo, k9_atc_active=atc)
       r.render_to_png_bytes(s)

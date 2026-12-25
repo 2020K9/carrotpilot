@@ -1,7 +1,7 @@
 """HUD ego car brake lamps (대감님 11/23 19:47 "내 차 브레이크등 쪽 이미지를 빨갛게 들어오게 해봐").
 
 carState.brakeLights on -> the K9 ego photo's own tail lamps (and the high-mount stop lamp) glow red: overlays
-assets/images/k9_ego_car_brake.png / k9_navdy_ego_brake.png (make_k9_ego_brake.py), drawn additively on the sprite's
+assets/images/k9_ego_car_brake.png (make_k9_ego_brake.py), drawn additively on the sprite's
 own rectangle. Brake lights off -> nothing extra drawn, pixels as before. Render checks need a GL display (xvfb-run).
 """
 import os
@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cluster_renderer as cr
 
-PAIRS = ((cr.EGO_CAR_ICON_PATH, cr.EGO_CAR_BRAKE_PATH), (cr.K9_NAVDY_EGO_PATH, cr.K9_NAVDY_EGO_BRAKE_PATH))
+PAIRS = ((cr.EGO_CAR_ICON_PATH, cr.EGO_CAR_BRAKE_PATH),)
 
 
 @pytest.mark.parametrize("sprite,overlay", PAIRS)
@@ -62,12 +62,10 @@ def _renderer(monkeypatch):
   return r
 
 
-def _png(r, st, nav):
+def _png(r, st):
   import io
   r.set_k9_hud_style(1)
-  r.set_k9_hud_navdy(nav)
   r.set_k9_hud_res(True)
-  r.set_k9_hud_menu(1)
   r.set_k9_hud_smooth(False)
   for _ in range(6):
     png = r.render_to_png_bytes(st)
@@ -75,18 +73,17 @@ def _png(r, st, nav):
 
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs a GL display (xvfb-run)")
-@pytest.mark.parametrize("nav", (0, 1))
-def test_brake_lights_light_the_ego_lamps_red(monkeypatch, nav):
+def test_brake_lights_light_the_ego_lamps_red(monkeypatch):
   import render_gear_screens as rg
   from k9_hud_road_state import road_state
   r = _renderer(monkeypatch)
   try:
     st = road_state(replace(rg.synthetic_state("D"), car_fingerprint="KIA_K9", comma_resources=(23.0, 41.0, 57.0)))
-    off = _png(r, replace(st, brake_lights=False), nav)
-    on = _png(r, replace(st, brake_lights=True), nav)
+    off = _png(r, replace(st, brake_lights=False))
+    on = _png(r, replace(st, brake_lights=True))
     # brake off: same pixels as a renderer that has no brake-lamp drawing at all
     monkeypatch.setattr(r, "_draw_ego_brake_light", lambda *a, **k: None)
-    plain = _png(r, replace(st, brake_lights=True), nav)
+    plain = _png(r, replace(st, brake_lights=True))
     assert np.array_equal(off, plain)
   finally:
     r.close()

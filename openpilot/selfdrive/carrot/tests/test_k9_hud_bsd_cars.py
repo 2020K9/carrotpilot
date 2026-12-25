@@ -52,8 +52,6 @@ def test_bsd_car_after_hold_is_not_doubled():
 
 def _renderer():
   r = ClusterUiRenderer.__new__(ClusterUiRenderer)
-  r._k9_navdy_cache = {}           # no sprites: the box fallback
-  r._k9_navdy_ink = {}
   r._k9_exp1_cam = cr.k9_exp1_camera()
   r._k9_cam_proj = None
   r._k9_cx = cr.K9L_CX

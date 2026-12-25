@@ -476,7 +476,6 @@ K9_EXP1_EGO_REAR_M = -VEHICLE_LENGTH_M / K9_EXP1_DATA_SCALE   # my rear bumper i
 K9_EXP1_BACK_M = -_k9_cs.DRIVE_VIEW_REAR_RELATIVE_M / K9_EXP1_DATA_SCALE
 
 
-K9_CAM_BAND_A = 120       # ClusterHudCameraViewMode 2/3/4 on K9HudNavdy 1: path band alpha over the camera picture
 K9_CAM_LINE_MAX_W = 9.0   # and the widest lane line (design px)
 
 
@@ -541,11 +540,6 @@ OTHER_VEHICLE_MODELS_DIR = CLUSTER_DIR / "assets" / "models" / "others"
 OTHER_VEHICLE_MODEL_PATH = CLUSTER_DIR / "assets" / "models" / "generic" / "generic_car_cluster.obj"
 TPMS_CAR_ICON_PATH = CLUSTER_DIR / "assets" / "images" / "tpms_toy_car.png"
 EGO_CAR_ICON_PATH = CLUSTER_DIR / "assets" / "images" / "k9_ego_car.png"
-# 11/13 01:01 대감님 "당연히 d이지": Navdy grey car sprites for the cars ahead on the K9 D road (both styles).
-# car_00..24 = on-screen yaw -24..+24 deg (2 deg), 12 = straight; anchor = rear bottom centre; see navdy/SOURCE.txt
-K9_NAVDY_DIR = CLUSTER_DIR / "assets" / "images" / "navdy"
-K9_NAVDY_YAW_STEP, K9_NAVDY_MID = 2.0, 12
-K9_NAVDY_MIN_W_M = 1.9                     # same 18 px floor as the old box (w = max(18, 1.9 * px/m))
 # 11/13 01:29 screen only (inputs / control untouched): radar L1 and modelV2 M1..M3 report the same car, so cars closer
 # than 2 m sideways (99 % of the same-car spread + margin) and max(6 m, 25 % of the range) lengthwise are drawn once, L1 > radar > model.
 # Measured on 12 K9 rlogs of 11/12 (720 s, 1238 reports): model vs L1 |d forward| 95 % 5.8 m (up to 12 m at 40-52 m),
@@ -564,34 +558,10 @@ K9_BSD_BEHIND_M = 1.0          # wanted rear: this much behind my rear bumper (b
 K9_BSD_SCAN_STEP_M, K9_BSD_SCAN_MAX_M = 0.5, 25.0
 K9_BSD_PAD_PX = 6.0
 K9_ROAD_EGO_OVERLAP_PX = 6.0               # a car right ahead keeps its rear above the ego roof (only this much hidden)
-# 11/13 01:58 대감님 "나브디 준거파일로 자연스럽게": one grey Navdy look for the whole K9 D road (both styles) -
-# my car = the straight rear sprite (car_12) in light white-grey, ~0.6 of my lane wide; other cars plain grey (no tint),
-# lead a little lighter; my lane a deep blue band between white lines, other lanes dark grey with white dashes
-K9_NAVDY_EGO_LANE_FRAC = 0.55             # my car width / my lane width (3.6 m) at the car's middle row
-K9_NAVDY_EGO_LIFT = 26                    # additive grey on top of the sprite: lighter than the cars ahead
-K9_NAVDY_OTHER_TINT = (186, 188, 194)
-K9_NAVDY_LEAD_TINT = (236, 238, 242)
-K9_NAVDY_ROAD = (34, 37, 44)               # dark grey asphalt
-K9_NAVDY_EGO_LANE = (34, 78, 196)          # deep blue band of my lane
-# 대감님 11/23 16:06 "예상경로추종 파란색 장판 깔리는 거 레인모드 활성화 시 연두색으로": the same band (alpha, fade)
-# in light lime while controlsState.activeLaneLine is true; blue otherwise
-K9_NAVDY_EGO_LANE_LANEMODE = (155, 225, 93)  # #9be15d
-K9_NAVDY_LINE = (232, 235, 240)            # white lane lines / distance text
-# K9HudNavdy (실험중, 11/13 05:00 대감님 "실험중에 메뉴 넣어서 고급지게 안한거랑 한거랑"): 0 = the K9 D road look
-# before b7e81bbd4 (default) / 1 = the Navdy grey look. The ONLY switch point is k9_navdy_on() / k9_look().
-K9_HUD_NAVDY_PARAM = "K9HudNavdy"
-K9_NAVDY_EGO_BOTTOM_PAD = 28.0            # Navdy ego (1): whole car inside the screen, bottom edge this far up
-K9_EXP1_EGO_BOTTOM_PAD = 6.0             # K9HudNavdy 1 ego: bottom edge at most this many screen px above the screen bottom
-K9_NAVDY_EGO_TINT_LIFT = 60               # Navdy ego (1): additive lift, clearly lighter than the grey cars ahead
-# 대감님 11/13 05:46 "기본.고급판 둘다 k9으로넣어야지": Navdy ego (1) = the mode-0 K9 rear (k9_ego_car.png),
-# own colours (06:17 "왜 내차를 나브디로만듬?": no Navdy grey)
-# made by make_k9_navdy_ego.py as a drop-in for navdy car_12 (2x its frame, same visible box / anchor)
-K9_NAVDY_EGO_PATH = CLUSTER_DIR / "assets" / "images" / "k9_navdy_ego.png"
 # 대감님 11/23 19:47 "내 차 브레이크등 쪽 이미지를 빨갛게 들어오게 해봐": carState.brakeLights on -> the photo's own tail lamps
 # (and the high-mount stop lamp) glow red; overlays made by make_k9_ego_brake.py, same size as each sprite, drawn
 # additively on the sprite's own rectangle only while the brake lights are on (off: nothing extra is drawn)
 EGO_CAR_BRAKE_PATH = CLUSTER_DIR / "assets" / "images" / "k9_ego_car_brake.png"
-K9_NAVDY_EGO_BRAKE_PATH = CLUSTER_DIR / "assets" / "images" / "k9_navdy_ego_brake.png"
 # Rear-above photo cutout of the owner's K9; drawn in place of the 3D model for
 # the ego vehicle only. Leads/cut-ins keep the shared OBJ model.
 EGO_CAR_ICON_MAX_ROLL_DEG = 12.0
@@ -1860,16 +1830,12 @@ class Ev6Weather:
 
 EV6_WEATHER = Ev6Weather()
 
-K9_LOOK_OLD = types.SimpleNamespace(
+# 2026-12-25 (준이님 "나브디 지우라고"): one K9 road look only — the Navdy grey look (K9HudNavdy 1) and its sprites are gone.
+K9_LOOK = types.SimpleNamespace(
     lead_tint=K9_TURZX_LEAD, other_tint=None, road=K9_TURZX_ROAD, kerb=K9_TURZX_CHROME, kerb_w=0.08, kerb_a=0.55,
     haze=K9_TURZX_LANE, haze_a=26, adj=(200, 214, 236), arrow=K9_TURZX_PATH_ARROW, arrow_a=190,
     l_lead_tint=K9L_CHAMPAGNE, l_other_tint=(130, 150, 186), l_road=K9L_ROAD, l_kerb=K9L_CHAMPAGNE, l_kerb_a=0.6,
     l_adj=(176, 196, 224), l_adj_a=0.55, l_arrow=(236, 246, 255), l_arrow_a=150, l_fog_a=150, l_tag=K9L_CHAMPAGNE)
-K9_LOOK_NAVDY = types.SimpleNamespace(
-    lead_tint=K9_NAVDY_LEAD_TINT, other_tint=K9_NAVDY_OTHER_TINT, road=K9_NAVDY_ROAD, kerb=K9_NAVDY_LINE, kerb_w=0.06,
-    kerb_a=0.3, haze=K9_NAVDY_LINE, haze_a=14, adj=K9_NAVDY_LINE, arrow=K9_NAVDY_LINE, arrow_a=70,
-    l_lead_tint=K9_NAVDY_LEAD_TINT, l_other_tint=K9_NAVDY_OTHER_TINT, l_road=(*K9_NAVDY_ROAD, 235), l_kerb=K9_NAVDY_LINE,
-    l_kerb_a=0.3, l_adj=K9_NAVDY_LINE, l_adj_a=0.65, l_arrow=K9_NAVDY_LINE, l_arrow_a=70, l_fog_a=110, l_tag=K9_NAVDY_LINE)
 
 
 class ClusterUiRenderer:
@@ -2442,7 +2408,7 @@ class ClusterUiRenderer:
         if self._owns_korean_font and self._korean_font is not None:
             rl.unload_font(self._korean_font)
         self._k9l_unload()
-        self._k9_navdy_unload()
+        self._ego_brake_unload()
         self._font = None
         self._owns_font = False
         self._korean_font = None
@@ -6917,11 +6883,6 @@ class ClusterUiRenderer:
     def _k9_vehicle_box(self, forward_m: float, lateral_m: float) -> tuple[float, float, float, float]:
         """screen box a road car would get (straight-rear sprite, no drawing)"""
         x, y, scale = self.k9_turzx_road_project(forward_m, lateral_m)
-        sprites = self._k9_navdy_sprites()
-        if sprites:
-            _, w, h, ax, ay, ppm = sprites[K9_NAVDY_MID]
-            k = max(18.0 / K9_NAVDY_MIN_W_M, scale) / ppm
-            return x - ax * k, y - ay * k, x - ax * k + w * k, y - ay * k + h * k
         w = max(18.0, 1.9 * scale)
         return x - w * 0.5, y - w * 0.62, x + w * 0.5, y
 
@@ -7517,56 +7478,6 @@ class ClusterUiRenderer:
                   for i, (nr, ln, p) in enumerate(rights)]
         return lefts, rights
 
-    def _k9_navdy_sprites(self):
-        """{index: (texture, w, h, anchor x, anchor y, px per m)} read once per GL context; {} = failed (old box)."""
-        cache = getattr(self, "_k9_navdy_cache", None)
-        if cache is not None:
-            return cache
-        self._k9_navdy_cache = {}
-        self._k9_navdy_ink = ink = {}
-        cache = {}
-        try:
-            rows = {}
-            for line in (K9_NAVDY_DIR / "meta.txt").read_text(encoding="utf-8").splitlines():
-                f = line.split()
-                if len(f) >= 10 and f[0] == "car":
-                    rows[int(f[1])] = (float(f[3]), float(f[4]), float(f[5]), float(f[6]), float(f[9]))
-            for i, (w, h, ax, ay, ppm) in sorted(rows.items()):
-                tex = rl.load_texture(str(K9_NAVDY_DIR / f"car_{i:02d}.png"))
-                if tex is None or getattr(tex, "id", 0) <= 0:
-                    raise RuntimeError(f"car_{i:02d}.png")
-                rl.gen_texture_mipmaps(tex)
-                rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
-                cache[i] = (tex, w, h, ax, ay, ppm)
-                try:  # opaque part of the sprite (0..1), for the text / car keep-apart boxes (11/20)
-                    img = rl.load_image(str(K9_NAVDY_DIR / f"car_{i:02d}.png"))
-                    b = rl.get_image_alpha_border(img, 0.25)
-                    if img.width > 0 and img.height > 0 and b.width > 0 and b.height > 0:
-                        ink[i] = (b.x / img.width, b.y / img.height, (b.x + b.width) / img.width,
-                                  (b.y + b.height) / img.height)
-                    rl.unload_image(img)
-                except Exception:
-                    pass
-            if sorted(cache) != list(range(2 * K9_NAVDY_MID + 1)):
-                raise RuntimeError(f"{len(cache)} sprites")
-            self._k9_navdy_cache = cache
-        except Exception as exc:
-            for item in cache.values():
-                rl.unload_texture(item[0])
-            print(f"K9 D: navdy car sprites not loaded ({exc}), boxes instead", flush=True)
-        return self._k9_navdy_cache
-
-    def _k9_navdy_unload(self) -> None:
-        for item in (getattr(self, "_k9_navdy_cache", None) or {}).values():
-            rl.unload_texture(item[0])
-        self._k9_navdy_cache = None
-        tex = getattr(self, "_k9_navdy_ego_tex", None)
-        if tex is not None:
-            rl.unload_texture(tex)
-        self._k9_navdy_ego_tex = None
-        self._k9_navdy_ego_tried = False
-        self._ego_brake_unload()
-
     def _ego_brake_unload(self) -> None:
         for tex in (getattr(self, "_ego_brake_tex", None) or {}).values():
             if tex is not None:
@@ -7601,82 +7512,9 @@ class ClusterUiRenderer:
                             origin if origin is not None else rl.Vector2(0, 0), rotation, rl.Color(255, 255, 255, int(alpha)))
         rl.end_blend_mode()
 
-    def _k9_navdy_ego_texture(self):
-        """K9 ego, menu-0 photo colours (K9_NAVDY_EGO_PATH), read once per GL context; None = failed (navdy car_12 instead)"""
-        if not getattr(self, "_k9_navdy_ego_tried", False):
-            self._k9_navdy_ego_tried = True
-            self._k9_navdy_ego_tex = None
-            try:
-                tex = rl.load_texture(str(K9_NAVDY_EGO_PATH))
-                if tex is None or getattr(tex, "id", 0) <= 0:
-                    raise RuntimeError(K9_NAVDY_EGO_PATH.name)
-                rl.gen_texture_mipmaps(tex)
-                rl.set_texture_filter(tex, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
-                self._k9_navdy_ego_tex = tex
-            except Exception as exc:
-                print(f"K9 D: K9 navdy ego not loaded ({exc}), navdy car instead", flush=True)
-        return getattr(self, "_k9_navdy_ego_tex", None)
-
-    @staticmethod
-    def k9_exp1_sprite_yaw(cam: tuple, forward_m: float, lateral_m: float, heading_deg: float) -> float:
-        """K9HudNavdy 1 sprite yaw (deg, + = its left flank shows): ground-plane azimuth of the car from the debug 1
-        camera minus the drawn road direction there (data direction heading_deg through the forward squeeze)"""
-        s = K9_EXP1_DATA_SCALE
-        wy = EGO_FORWARD_M + forward_m * s - cam[0][1]
-        az = math.degrees(math.atan2(lateral_m - cam[0][0], max(0.3, wy)))
-        road = math.degrees(math.atan(math.tan(math.radians(clamp(heading_deg, -80.0, 80.0))) / s))
-        return az - road
-
-    @staticmethod
-    def k9_navdy_index(forward_m: float, lateral_m: float, heading_deg: float = 0.0) -> int:
-        """sprite number of a car on the road: its bearing from the road camera (forward + Z0) minus the road
-        direction there (a car on a bend turns with the road), 2 deg steps"""
-        yaw = math.degrees(math.atan2(lateral_m, max(1.0, forward_m + K9_TURZX_ROAD_Z0))) - heading_deg
-        return int(clamp(round(yaw / K9_NAVDY_YAW_STEP), -K9_NAVDY_MID, K9_NAVDY_MID)) + K9_NAVDY_MID
-
-    def _k9_navdy_vehicle(self, forward_m: float, lateral_m: float, tint,
-                          heading_deg: float = 0.0) -> tuple[float, float, float] | None:
-        """grey Navdy car times the screen colour, rear bottom centre on the road point. (centre x, top y, width)"""
-        sprites = self._k9_navdy_sprites()
-        if not sprites:
-            return None
-        x, y, scale = self.k9_turzx_road_project(forward_m, lateral_m)
-        cam = getattr(self, "_k9_exp1_cam", None)
-        if getattr(self, "_k9_cam_proj", None) is not None:  # camera picture: bearing from the real camera, data metres
-            yaw = math.degrees(math.atan2(lateral_m, max(1.0, forward_m))) - heading_deg
-            idx = int(clamp(round(yaw / K9_NAVDY_YAW_STEP), -K9_NAVDY_MID, K9_NAVDY_MID)) + K9_NAVDY_MID
-        elif cam is not None:  # K9HudNavdy 1: debug 1 camera
-            # 12/02 대감님 08:46 "옆차선 차들 나오는 각도 이상": the scene squeezes forward by K9_EXP1_DATA_SCALE (0.5)
-            # but the car was turned by the road direction in DATA metres, so on a bend a car turned about half as
-            # much as the lane it sits in. Like carrot (vehicle_heading = slope of the drawn road, box seen by the
-            # camera): view azimuth on the ground plane minus the drawn road direction.
-            yaw = self.k9_exp1_sprite_yaw(cam, forward_m, lateral_m, heading_deg)
-            idx = int(clamp(round(yaw / K9_NAVDY_YAW_STEP), -K9_NAVDY_MID, K9_NAVDY_MID)) + K9_NAVDY_MID
-        else:
-            idx = self.k9_navdy_index(forward_m, lateral_m, heading_deg)
-        tex, w, h, ax, ay, ppm = sprites[idx]
-        k = max(18.0 / K9_NAVDY_MIN_W_M, scale) / ppm  # sprite px -> screen px (meta px per m vs road px per m)
-        dw, dh = w * k, h * k
-        va = getattr(self, "_k9_va", 1.0)  # held / new car fade (cluster_k9_hold)
-        left, top = x - ax * k, y - ay * k
-        u0, v0, u1, v1 = (getattr(self, "_k9_navdy_ink", None) or {}).get(idx, (0.0, 0.0, 1.0, 1.0))
-        if self._k9_car_note((left + u0 * dw, top + v0 * dh, left + u1 * dw, top + v1 * dh)):
-            return left + dw * 0.5, top, dw
-        if self.k9_navdy_on():
-            rl.draw_ellipse(int(x), int(y), dw * 0.56, max(3.0, dh * 0.13), rl.Color(0, 0, 0, int(45 * va)))
-            rl.draw_ellipse(int(x), int(y), dw * 0.44, max(2.0, dh * 0.07), rl.Color(0, 0, 0, int(85 * va)))
-        else:  # K9HudNavdy 0: the shadow before b7e81bbd4
-            rl.draw_ellipse(int(x), int(y), dw * 0.40, max(3.0, dh * 0.10), rl.Color(0, 0, 0, int(90 * va)))
-        rl.draw_texture_pro(tex, rl.Rectangle(0, 0, tex.width, tex.height), rl.Rectangle(left, top, dw, dh),
-                            rl.Vector2(0, 0), 0.0, rl.Color(*tint[:3], int(255 * va)))
-        return left + dw * 0.5, top, dw
-
     def _k9_turzx_draw_vehicle(self, forward_m: float, lateral_m: float, fill, edge,
                                heading_deg: float = 0.0) -> tuple[float, float, float]:
-        lk = self.k9_look()
-        drawn = self._k9_navdy_vehicle(forward_m, lateral_m, lk.lead_tint if fill == K9_TURZX_LEAD else (lk.other_tint or edge), heading_deg)
-        if drawn is not None:
-            return drawn
+        # 2026-12-25: plain K9 car box only (Navdy sprite cars removed)
         x, y, scale = self.k9_turzx_road_project(forward_m, lateral_m)
         w = max(18.0, 1.9 * scale)
         h = w * 0.62
@@ -7694,56 +7532,6 @@ class ClusterUiRenderer:
         # 2de680aea, same sprite as the old mode-0 HUD ego car), lane-width sized, soft floor shadow
         geo = getattr(self, "_k9_geo", K9L_ROAD_GEO)
         cx, by = getattr(self, "_k9_cx", K9C_CX), geo[1]  # rear bumper at forward 0
-        sprites = self._k9_navdy_sprites()
-        if sprites and self.k9_navdy_on():  # 11/13 01:57 "차크기 왜케크냐": Navdy straight rear, light grey, ~0.6 lane (was the 140~150 px photo)
-            # 2026-12-19 (준이님 "커브 시 내 차 정면 고정"): my car is ALWAYS the straight car_12 sprite
-            # (K9_NAVDY_MID, yaw 0). Only the cars ahead pick a yawed sprite from the road heading; on a curve
-            # the road, lanes, path and other cars bend around the fixed straight ego instead of the ego turning.
-            tex, sw, sh, ax, ay, _ = sprites[K9_NAVDY_MID]
-            hy, ego_y, kx, _ = geo
-            # 11/13 05:02 대감님 "d모드에 내차는어딧니?": the whole car well inside the card / screen (bottom edge
-            # K9_NAVDY_EGO_BOTTOM_PAD up), still sized by the lane width at the row where it now sits
-            limit = (8.0 + K9_TURZX_TOP_H if tuple(geo) == tuple(K9C_ROAD_GEO) else float(self.height)) - K9_NAVDY_EGO_BOTTOM_PAD
-            cam = getattr(self, "_k9_exp1_cam", None)
-            if cam is not None:  # K9HudNavdy 1: debug 1 ego box rear bumper / sprite px per m (like the other cars)
-                # 대감님 11/24 05:04 "외부hud 내차 너무앞으로 가잇다 뒤로붙여": the limit was the drawing height - 28, but
-                # the res scene is drawn at K9R_SCENE_S below K9R_SCENE_DY, so that put the bottom 57 screen px above the
-                # screen edge and lifted my car ~39 px off its own projected place (closer to the car ahead than the
-                # real gap). Limit = the real screen bottom in drawing px, so my car sits where the same camera puts it.
-                if self.k9_hud_res:
-                    limit = (float(self.height) - K9R_SCENE_DY) / K9R_SCENE_S - K9_EXP1_EGO_BOTTOM_PAD / K9R_SCENE_S
-                else:
-                    limit = float(self.height) - K9_EXP1_EGO_BOTTOM_PAD
-                _, by, kk, _ = k9_exp1_project(cam, K9_EXP1_EGO_REAR_M, 0.0, cx)
-                k = kk / max(1e-6, sprites[K9_NAVDY_MID][5])
-                dw, dh = sw * k, sh * k
-                by -= max(0.0, by + dh - ay * k - limit)
-            else:
-                dw = 3.6 * kx / K9_TURZX_ROAD_Z0 * K9_NAVDY_EGO_LANE_FRAC
-            for _ in range(4 if cam is None else 0):  # lane width at the car's own middle row (where the eye compares it), not at the bumper
-                mid_y = by - ay * dw / sw * 0.5
-                dw = 3.6 * kx * (mid_y - hy) / ((ego_y - hy) * K9_TURZX_ROAD_Z0) * K9_NAVDY_EGO_LANE_FRAC
-                by -= max(0.0, by + (sh - ay) * dw / sw - limit)
-            if cam is None:
-                k = dw / sw
-                dh = sh * k
-                by -= max(0.0, by + dh - ay * k - limit)
-            rl.draw_ellipse(int(cx), int(by - 1), dw * 0.60, max(4.0, dh * 0.12), rl.Color(0, 0, 0, 55))
-            rl.draw_ellipse(int(cx), int(by - 1), dw * 0.48, max(3.0, dh * 0.07), rl.Color(0, 0, 0, 105))
-            dst = rl.Rectangle(cx - ax * k, by - ay * k, dw, dh)
-            k9 = self._k9_navdy_ego_texture()
-            tex = k9 or tex  # 05:46: K9, same box as car_12 (geometry above unchanged)
-            src = rl.Rectangle(0, 0, tex.width, tex.height)
-            rl.draw_texture_pro(tex, src, dst, rl.Vector2(0, 0), 0.0, rl.WHITE)
-            if k9 is not None:
-                self._draw_ego_brake_light(K9_NAVDY_EGO_BRAKE_PATH, dst)
-            if k9 is None:  # 06:17 "왜 내차를 나브디로만듬?": the K9 photo is drawn as is (no lift); lift only the car_12 fallback
-                rl.begin_blend_mode(rl.BlendMode.BLEND_ADDITIVE)
-                lift = K9_NAVDY_EGO_TINT_LIFT  # 05:02: clearly lighter than the grey cars ahead (was K9_NAVDY_EGO_LIFT 26)
-                rl.draw_texture_pro(tex, src, dst, rl.Vector2(0, 0), 0.0, rl.Color(lift, lift, lift + 4, 255))
-                rl.end_blend_mode()
-            self._k9_ego_rect = (dst.x, dst.y, dst.x + dw, dst.y + dh)
-            return
         if getattr(self, "_ego_car_texture", None) is None and not getattr(self, "_k9_turzx_ego_load_tried", False):
             self._k9_turzx_ego_load_tried = True
             self._ego_car_texture = self._load_icon_texture(EGO_CAR_ICON_PATH, "K9 ego car")
@@ -7830,11 +7618,10 @@ class ClusterUiRenderer:
         finally:
             rl.rl_pop_matrix()
 
-    k9_hud_navdy = 0   # K9HudNavdy (실험중): 0 = look before b7e81bbd4 / 1 = Navdy grey, K9 D road only
     _k9_exp1_cam = None  # K9HudNavdy 1 only: debug 1 drive camera (k9_exp1_camera), None = old road projection
 
     def _k9_exp1_setup(self, state: ClusterUiState) -> None:
-        on = self.k9_hud_menu == 1 and self.k9_navdy_on()
+        on = True  # 2026-12-25: the 3-panel scene always uses the debug 1 drive camera (middle 3D road / camera view)
         ego_bottom = getattr(state, "camera_view_mode", None) == _k9_cs.CLUSTER_CAMERA_VIEW_MODE_EGO_BOTTOM
         cam = k9_exp1_camera(ego_bottom) if on else None
         if cam is not None and self.k9_hud_res:
@@ -7850,15 +7637,6 @@ class ClusterUiRenderer:
         self._k9_exp1_cam = cam
         _K9_BACK[0] = K9_EXP1_BACK_M if on else 0.0
 
-    def set_k9_hud_navdy(self, value) -> None:
-        try:
-            v = int(value)
-        except (TypeError, ValueError):
-            v = 0
-        self.k9_hud_navdy = v if v in (0, 1) else 0
-
-    k9_hud_menu = None   # K9HudNavdy value itself (11/18 17:35): only menu 1 uses k9l_ego_lane_band
-
     # K9HudNavdy 0 (대감님 11/21 17:55 "1번은 그대로, 흔들림 없앤거 0번에 추가"): the menu-1 picture plus the
     # display-only hold / fade (cluster_k9_hold) and line smoothing (cluster_k9_lanesm). False = menu 1 as d2c46ecbb.
     k9_hud_smooth = False
@@ -7870,32 +7648,6 @@ class ClusterUiRenderer:
             self._k9_lanesm_state = None
             self._k9_alpha = {}
         self.k9_hud_smooth = on
-
-    def set_k9_hud_menu(self, value) -> None:
-        try:
-            self.k9_hud_menu = int(value)
-        except (TypeError, ValueError):
-            self.k9_hud_menu = None
-
-    @staticmethod
-    def k9l_ego_lane_band(path, left_pts, right_pts, lo: float = 2.4, hi: float = 4.6, fscale: float = 1.0):
-        """K9HudNavdy 1 (대감님 11/18 17:35 "가운데 차선하고 경로추종하고 잘안맞음"): my-lane band edges on the two
-        drawn ego lane lines (same model points / projection as the lines), the fixed path +-1.62 m only where a line
-        is missing or the lane width is implausible; same forward stations as the path (band end unchanged)"""
-        bl, br = [], []
-        lat_at = ClusterUiRenderer._k9_turzx_lat_at
-        sl = ClusterUiRenderer.k9_path_side(path, -1.62, fscale)  # 12/02: fallback square to the path
-        sr = ClusterUiRenderer.k9_path_side(path, 1.62, fscale)
-        for f, lat in path:
-            ll, rr = lat_at(left_pts, f), lat_at(right_pts, f)
-            if ll is not None and rr is not None and lo <= rr - ll <= hi:
-                bl.append((f, ll))
-                br.append((f, rr))
-            else:
-                a, b = lat_at(sl, f), lat_at(sr, f)
-                bl.append((f, lat - 1.62 if a is None else a))
-                br.append((f, lat + 1.62 if b is None else b))
-        return bl, br
 
     k9_hud_res = False   # K9HudNavdy 2 (11/16 00:46): menu 1 + comma / Jetson CPU GPU memory under the right list
 
@@ -7928,13 +7680,6 @@ class ClusterUiRenderer:
     def k9_startup(self) -> dict | None:
         """startup stage marks {stage: (seconds after boot, device)}; the comma renderer measures none"""
         return None
-
-    def k9_navdy_on(self) -> bool:
-        """the single K9HudNavdy switch point (later Navdy-only additions hang off this)"""
-        return self.k9_hud_navdy == 1
-
-    def k9_look(self):
-        return K9_LOOK_NAVDY if self.k9_navdy_on() else K9_LOOK_OLD
 
     def _k9_old_path_band(self, path, end_m, outer, inner, outer_col, inner_col, edge_col, edge_w, edge_a) -> None:
         """K9HudNavdy 0: the path band + edges before b7e81bbd4 (same calls, same order)"""
@@ -8324,10 +8069,6 @@ class ClusterUiRenderer:
     def _k9l_vehicle(self, forward_m: float, lateral_m: float, lead: bool,
                      heading_deg: float = 0.0) -> tuple[float, float, float]:
         """rear view of a car ahead: dark body, metal rim, a thin glowing light bar, soft floor shadow"""
-        lk = self.k9_look()
-        drawn = self._k9_navdy_vehicle(forward_m, lateral_m, lk.l_lead_tint if lead else lk.l_other_tint, heading_deg)
-        if drawn is not None:
-            return drawn
         x, y, scale = self.k9_turzx_road_project(forward_m, lateral_m)
         w = max(18.0, 1.9 * scale)
         h = w * 0.58
@@ -8427,7 +8168,7 @@ class ClusterUiRenderer:
             re_ = rights[-1][2]
         if len(le) >= 2 and len(re_) >= 2:
             # translucent asphalt: the horizon light reflection of the background shows through it (wet road)
-            lk = self.k9_look()
+            lk = K9_LOOK
             if not on_cam:  # camera picture: the real road shows, no painted asphalt
                 self._k9_turzx_band(le, re_, lk.l_road, extend_top=True)
             self._k9_turzx_line(le, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=True)  # kerbs
@@ -8435,7 +8176,7 @@ class ClusterUiRenderer:
         for group in (lefts[:-1], rights[1:]):
             for _, lane, pts in group:
                 if getattr(lane, "visible", True):
-                    self._k9_turzx_line(pts, self.k9_look().l_adj, 0.11, False, True, self.k9_look().l_adj_a * self._k9_fade(lane),
+                    self._k9_turzx_line(pts, K9_LOOK.l_adj, 0.11, False, True, K9_LOOK.l_adj_a * self._k9_fade(lane),
                                         extend_top=True)
         lead = self.k9_turzx_lead(state)
         path = self._k9_lanesm("path", self._k9_turzx_points(getattr(state, "model_path", ()), 90.0))
@@ -8455,16 +8196,8 @@ class ClusterUiRenderer:
             cars += [(self.k9_road_clear_of_ego(v.longitudinal_m, v.lateral_m), v.lateral_m)
                      for v in self.k9_road_others(state) if v.source != K9_BSD_SOURCE]
             band_end = self.k9_path_band_end(path, cars, lane_w, fs)
-            if self.k9_navdy_on():
-                bl_ = self.k9_path_side(path, -1.62, fs)  # my lane, deep blue, square to the path (12/02)
-                br_ = self.k9_path_side(path, 1.62, fs)
-                if self.k9_hud_menu == 1 and ego_l is not None and ego_r is not None:
-                    bl_, br_ = self.k9l_ego_lane_band(path, ego_l[2], ego_r[2], fscale=fs)
-                band = K9_NAVDY_EGO_LANE_LANEMODE if getattr(state, "active_lane_line", None) else K9_NAVDY_EGO_LANE
-                # camera picture: see-through band (the real road and cars stay visible under it)
-                self._k9_turzx_band(bl_, br_, (*band, K9_CAM_BAND_A if on_cam else 215), fade=True, end_m=band_end)
-            else:  # K9HudNavdy 0: ice path band before b7e81bbd4
-                self._k9_old_path_band(path, end_m, 1.05, 0.42, (*K9L_ICE, 120), (220, 240, 255, 54), K9L_ICE, 0.07, 0.95)
+            # 2026-12-25 (준이님 "나브디 지우라고"): K9 path band only (the Navdy deep blue / lane-mode band is gone)
+            self._k9_old_path_band(path, end_m, 1.05, 0.42, (*K9L_ICE, 120), (220, 240, 255, 54), K9L_ICE, 0.07, 0.95)
             top = min(path[-1][0], end_m if end_m is not None else 1e9, band_end if band_end is not None else 1e9, 60.0)
             f = 3.0
             while f < top - 2.0:
@@ -8477,7 +8210,7 @@ class ClusterUiRenderer:
                 bl = self.k9_turzx_road_project(f - 0.36 * nf / fs, lat - 0.36 * nl)
                 br = self.k9_turzx_road_project(f + 0.36 * nf / fs, lat + 0.36 * nl)
                 aw = max(1.0, 0.06 * sc)
-                col = rl.Color(*self.k9_look().l_arrow, int(self.k9_look().l_arrow_a * clamp(1.0 - max(0.0, f) / 60.0, 0.25, 1.0)))
+                col = rl.Color(*K9_LOOK.l_arrow, int(K9_LOOK.l_arrow_a * clamp(1.0 - max(0.0, f) / 60.0, 0.25, 1.0)))
                 rl.draw_line_ex(rl.Vector2(bl[0], bl[1]), rl.Vector2(ax, ay), aw, col)
                 rl.draw_line_ex(rl.Vector2(br[0], br[1]), rl.Vector2(ax, ay), aw, col)
                 f += 5.0 if f < 20.0 else 9.0
@@ -8486,15 +8219,11 @@ class ClusterUiRenderer:
             if item is None:
                 continue
             a = 1.0 if conf is None or not math.isfinite(conf) else clamp(0.35 + conf * 0.65, 0.35, 1.0)
-            if self.k9_navdy_on():
-                self._k9_turzx_line(item[2], K9_NAVDY_LINE, 0.09, False, False, a * 0.9 * self._k9_fade(item[1]),
-                                    extend_top=True)
-            else:
-                self._k9_turzx_line(item[2], K9L_LANE, 0.10, True, False, a * self._k9_fade(item[1]),
-                                    extend_top=True)
+            self._k9_turzx_line(item[2], K9L_LANE, 0.10, True, False, a * self._k9_fade(item[1]),
+                                extend_top=True)
         # perspective fog: the far road dissolves into the horizon light
         if not on_cam:
-            rl.draw_rectangle_gradient_v(int(sx0), int(hy + 1), int(sx1 - sx0), 90, rl.Color(*K9L_FOG, self.k9_look().l_fog_a),
+            rl.draw_rectangle_gradient_v(int(sx0), int(hy + 1), int(sx1 - sx0), 90, rl.Color(*K9L_FOG, K9_LOOK.l_fog_a),
                                          rl.Color(*K9L_FOG, 0))
         # 11/20 12:29: every car box is kept (self._k9l_cars) so the lane % / lead row and the distance tag stay off the cars
         self._k9l_cars, self._k9l_car_rec = [], ()
@@ -8519,7 +8248,7 @@ class ClusterUiRenderer:
         self._k9l_perc_pos = self._k9l_perc_layout(state)
         if lead_drawn is not None:
             lx, ly, lw = lead_drawn
-            tag = f"{lead[0]:.0f} m" if self.k9_navdy_on() else f"{lead[0]:.0f}m"
+            tag = f"{lead[0]:.0f}m"
             tw = self._k9l_width(tag, 22.0, True)
             keep_out = self._k9l_perc_rects(state)
             out = 1.0 if lx >= K9L_CX else -1.0
@@ -8543,7 +8272,7 @@ class ClusterUiRenderer:
             # no free spot (speed digits / another car / the indicator box): no tag, the 앞차 line keeps the distance
             spot = next((p for p in spots if free(*p)), None)
             if spot is not None and la >= 0.4:
-                tc = self.k9_look().l_tag
+                tc = K9_LOOK.l_tag
                 self._k9l_text(tag, spot[0], 0.0, 22.0, tc if la >= 1.0 else (*tc, int(255 * la)),
                                numeric=True, cap_cy=spot[1])
         self._k9_va = 1.0
