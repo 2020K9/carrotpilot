@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-25T08:48:14+09:00",
+ "updated_at": "2026-12-25T12:26:25+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "c3f74249c4c49d6aa6a30a50274badf218deb38c",
@@ -17,7 +17,7 @@
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "jominki354/web_token": "d9a8a27b60369e4d9c05edc49e8f337f01650def",
+   "jominki354/web_token": "94e49bccda77253988e227c1bfb917e2d8dc4ece",
    "joongyu01/carrot-wip-dev": "615ba6436c0a91d2b739b8b871b2c66d7a555916",
    "joongyu01/carrot-wip-optimized": "ec49ccf723300ebcf464a6b1a403259a980a84f0",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
@@ -25,7 +25,7 @@
    "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45",
    "jominki354/onroad_ui": "f85012c8e39e12cf3f133e07e513565a5a6853d6",
    "jominki354/rust-env": "5befe13d88fcb647c0eb1a4d7021ebba3bfda7b5",
-   "jominki354/web_token-build": "1deeac2e33665d3a35958a653a9b8062ade00431"
+   "jominki354/web_token-build": "e395bc41734aeefbd26246248e2ae73437271df9"
   },
   "bin9208/openpilot-rust": {
    "claude/atc-gap-seek": "5fab03a9fdefd1d11fa8a011b2a6892bf80dbba9",
@@ -185,7 +185,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-25T08:48:14+09:00",
+  "updated_at": "2026-12-25T12:26:25+09:00",
   "runs": {
    "51662288935": {
     "notified": "completed",
