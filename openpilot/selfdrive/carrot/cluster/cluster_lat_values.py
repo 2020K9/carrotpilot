@@ -58,6 +58,7 @@ LateralTorqueAccelFactor / LateralTorqueFriction (x 1000, round half up: 0.1105 
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import math
 from typing import Any
@@ -566,3 +567,112 @@ class LaneTextHold:
         if self.side == 0:
             return 0.0, gl, gr
         return self.side * max(a, CENTER_BAND_M), gl, gr
+
+
+# ---- K9 3-panel HUD: steering torque bar + LAF (lat accel factor) bar (준이님 2026-12-26) --------------------------
+# Display only: nothing here is read back by controls. Two rows (renderer _k9l_draw_torque_laf) at the middle scene
+# bottom-left (below km/h, left of my K9):
+#   row 1 steering torque: |actuatorsOutput.torqueOutputCan| / CustomSteerMax (0 = K9 default 409 CAN torque units)
+#         0..74 % green, 75..97 % orange, 98..100 % fixed red (no blink)
+#         a release from >= 75 % to < 5 % (even 1-2 frames) blinks THIS row red for 2.8 s, also when it re-engages
+#   row 2 applied LAF (torque_learn_lat_accel_factor, same value lateral control applies): bar 1.70 (0 %) .. 2.50 (100 %)
+#         >= 2.00 green, 1.71..1.99 orange, <= 1.70 fixed red; invalid LAF data blinks THIS row only
+K9_STEER_TORQUE_MAX = 409.0        # K9 LKAS CAN torque full scale (torqueOutputCan 0..409); CustomSteerMax 0 = this
+K9_TORQUE_ORANGE_PCT = 75.0        # 0 .. 74 green
+K9_TORQUE_RED_PCT = 98.0           # 75 .. 97 orange, 98 .. 100 red
+K9_TORQUE_RELEASE_PREV_PCT = 75.0  # high torque (>= 75 %) ...
+K9_TORQUE_RELEASE_DROP_PCT = 5.0   # ... suddenly released (torque < 5 %) -> error blink
+K9_TORQUE_ERROR_HOLD_S = 2.8       # 2.5 .. 3 s blink, even when the torque re-engages right away
+K9_LAF_BAR_MIN = 1.70              # bar bottom 0 %
+K9_LAF_BAR_MAX = 2.50              # bar full 100 %
+K9_LAF_GREEN_MIN = 2.00            # >= 2.00 green
+K9_LAF_RED_MAX = 1.70              # <= 1.70 fixed red (1.71 .. 1.99 orange)
+K9_LAF_VALID_MAX = 10.0            # None / non-finite / <= 0 / > 10 = invalid (abnormal) LAF data
+K9_LAF_ERROR_HOLD_S = 2.8          # a brief invalid LAF sample keeps this row's blink this long
+K9_BAR_BLINK_PERIOD_S = 0.4        # red on 0.2 s / off 0.2 s
+K9_BAR_BLINK_ON_SECONDS = 0.2
+K9_BAR_STALE_S = 1.0               # frame gap longer than this forgets the previous torque (no release over a gap)
+
+
+@dataclass(frozen=True, slots=True)
+class K9BarRow:
+    """One row of the K9 torque / LAF bar: number text, bar fill, colour level and its own blink state."""
+    valid: bool
+    text: str
+    fraction: float      # bar fill 0..1
+    level: str           # "green" | "orange" | "red" | "dim" (no data)
+    blink: bool          # this row's error blink is running (independent per row)
+    blink_on: bool       # True on the red phase of the blink
+
+
+def k9_torque_limit(custom_steer_max: Any = None) -> float:
+    """K9 torque bar full scale: Params CustomSteerMax (CAN torque units) when set (> 0), else the K9 default 409."""
+    v = _finite(custom_steer_max)
+    return v if v is not None and v > 0.0 else K9_STEER_TORQUE_MAX
+
+
+class TorqueLafBarWatch:
+    """K9 torque / LAF bar rows and their independent error blink timers (display only, one per renderer)."""
+
+    def __init__(self, hold_s: float = K9_TORQUE_ERROR_HOLD_S, laf_hold_s: float = K9_LAF_ERROR_HOLD_S,
+                 period_s: float = K9_BAR_BLINK_PERIOD_S, on_s: float = K9_BAR_BLINK_ON_SECONDS,
+                 stale_s: float = K9_BAR_STALE_S) -> None:
+        self.hold_s, self.laf_hold_s = hold_s, laf_hold_s
+        self.period_s, self.on_s, self.stale_s = period_s, on_s, stale_s
+        self.reset()
+
+    def reset(self) -> None:
+        self.prev_torque_pct: float | None = None
+        self.last_t: float | None = None
+        self.torque_err_started: float | None = None
+        self.torque_err_until: float = float("-inf")
+        self.laf_err_started: float | None = None
+        self.laf_err_until: float = float("-inf")
+
+    def _phase_on(self, now: float, started: float | None) -> bool:
+        if started is None:
+            return False
+        return max(0.0, now - started) % self.period_s < self.on_s
+
+    def update(self, now: float, torque: Any = None, torque_kind: Any = None, torque_limit: Any = None,
+               laf: Any = None) -> tuple[K9BarRow, K9BarRow]:
+        """(torque row, LAF row) for one rendered frame at `now` (monotonic seconds)."""
+        if self.last_t is not None and (now < self.last_t or now - self.last_t > self.stale_s):
+            self.prev_torque_pct = None   # not a consecutive frame: never a release edge across the gap
+        self.last_t = now
+        return self._torque_row(now, torque, torque_kind, torque_limit), self._laf_row(now, laf)
+
+    def _torque_row(self, now: float, torque: Any, kind: Any, limit: Any) -> K9BarRow:
+        lim = k9_torque_limit(limit)
+        raw = _finite(torque)
+        # only the torque-control CAN torque (torqueOutputCan; 999 is the sentinel cluster_live rejects)
+        if str(kind or "") != "torque" or raw is None or abs(raw) > 999.0:
+            self.prev_torque_pct = None
+            return K9BarRow(False, "토크 --", 0.0, "dim", False, False)
+        mag = abs(raw)
+        pct = min(100.0, max(0.0, mag / lim * 100.0))
+        pct_int = int(math.floor(pct + 0.5))
+        prev = self.prev_torque_pct
+        if prev is not None and prev >= K9_TORQUE_RELEASE_PREV_PCT and pct < K9_TORQUE_RELEASE_DROP_PCT:
+            self.torque_err_started = now
+            self.torque_err_until = now + self.hold_s
+        self.prev_torque_pct = pct
+        blink = now < self.torque_err_until
+        level = "red" if pct_int >= K9_TORQUE_RED_PCT else "orange" if pct_int >= K9_TORQUE_ORANGE_PCT else "green"
+        text = f"토크 {int(math.floor(mag + 0.5))}/{int(math.floor(lim + 0.5))} · {pct_int}%"
+        return K9BarRow(True, text, pct / 100.0, level, blink, blink and self._phase_on(now, self.torque_err_started))
+
+    def _laf_row(self, now: float, laf: Any) -> K9BarRow:
+        v = _finite(laf)
+        if v is None or not (0.0 < v <= K9_LAF_VALID_MAX):
+            if now >= self.laf_err_until:
+                self.laf_err_started = now
+            self.laf_err_until = now + self.laf_hold_s
+            return K9BarRow(False, "가속 --", 0.0, "dim", True, self._phase_on(now, self.laf_err_started))
+        blink = now < self.laf_err_until
+        scaled = int(math.floor(v * 100.0 + 0.5 + 1e-9))   # the shown 2 decimals drive the colour too
+        level = ("green" if scaled >= round(K9_LAF_GREEN_MIN * 100.0)
+                 else "red" if scaled <= round(K9_LAF_RED_MAX * 100.0) else "orange")
+        fraction = min(1.0, max(0.0, (v - K9_LAF_BAR_MIN) / (K9_LAF_BAR_MAX - K9_LAF_BAR_MIN)))
+        text = f"가속 {_fixed2(v)}"
+        return K9BarRow(True, text, fraction, level, blink, blink and self._phase_on(now, self.laf_err_started))

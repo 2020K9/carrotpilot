@@ -519,6 +519,8 @@ class ClusterUiState:
     steering_output: float | None = None
     steering_output_normalized: float | None = None
     steering_output_kind: Literal["angle", "torque"] | None = None
+    # 2026-12-26: K9 torque bar full scale [CAN torque units] = Params CustomSteerMax when set (> 0), else 409
+    steer_torque_max: float | None = None
     fuel_gauge: float | None = None
     energy_gauge_label: Literal["fuel", "battery"] = "fuel"
     urea_gauge: float | None = None

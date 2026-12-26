@@ -736,6 +736,10 @@ class OpenpilotLiveSource:
         except Exception:
             applied_sr, applied_sad = None, None
         try:
+            steer_torque_max = self._live_steer_torque_max(now)
+        except Exception:
+            steer_torque_max = None
+        try:
             (d_perc, d_s), (t_perc, t_af, t_fr) = self._live_learn_values(now)
         except Exception:
             (d_perc, d_s), (t_perc, t_af, t_fr) = (None, None), (None, None, None)
@@ -782,6 +786,7 @@ class OpenpilotLiveSource:
             steering_output=steering_output,
             steering_output_normalized=steering_output_normalized,
             steering_output_kind=steering_output_kind,
+            steer_torque_max=steer_torque_max,
             fuel_gauge=fuel_gauge,
             energy_gauge_label=energy_gauge_label,
             urea_gauge=urea_gauge,
@@ -890,6 +895,22 @@ class OpenpilotLiveSource:
         """학습 line: liveTorqueParameters Filtered as torqued publishes it, whatever LateralTorqueCustom is (display only)."""
         live_torque = self._service_data("liveTorqueParameters") if self._service_alive("liveTorqueParameters") else None
         return learned_torque_filtered(live_torque)
+
+    def _live_steer_torque_max(self, now: float) -> float | None:
+        """K9 torque bar full scale: Params CustomSteerMax (CAN torque units), re-read once per second (display only).
+        None = not customised (0 / unset / broken): the renderer falls back to the K9 default 409."""
+        if now >= getattr(self, "_next_steer_torque_max_read_t", 0.0):
+            params = getattr(self, "params", None)
+            value: float | None = None
+            try:
+                raw = params.get_float("CustomSteerMax") if params is not None else None
+                parsed = float(raw) if raw is not None else None
+                value = parsed if parsed is not None and math.isfinite(parsed) and parsed > 0.0 else None
+            except Exception:
+                value = None
+            self._steer_torque_max = value
+            self._next_steer_torque_max_read_t = now + 1.0
+        return getattr(self, "_steer_torque_max", None)
 
     def _live_learned_steer_ratio(self) -> float | None:
         """학습 조향비 line: liveParameters.steerRatio (display only)."""

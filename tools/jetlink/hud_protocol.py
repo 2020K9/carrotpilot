@@ -28,6 +28,8 @@ PARAMS = ('ClusterHud', 'ClusterHudDebug', 'ClusterHudBrightness', 'ClusterHudOr
           # to defaults (K9 D cards/season switches, the five lat lines above the TPMS car).
           'ClusterHudK9Style', 'K9MeterSeason', 'CustomSR', 'SteerRatioRate',
           'LateralTorqueCustom', 'LateralTorqueAccelFactor', 'LateralTorqueFriction',
+          # 2026-12-26: K9 torque bar full scale on the external HUD (0 / unset = K9 default 409 CAN torque units)
+          'CustomSteerMax',
           # 2026-12-24: learned steering values on the external HUD - laneless centring strength (controlsd
           # centering_strength.rs) and Kova low-speed lane-centre shifts JSON (kova.rs LearnedWriter).
           'LanelessCenteringLearned', 'KovaLaneCenteringLearned',

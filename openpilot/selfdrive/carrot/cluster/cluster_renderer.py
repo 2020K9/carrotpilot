@@ -116,7 +116,7 @@ from cluster_taxi_meter import TaxiMeterPanel  # noqa: F401  (bd09c076 look, kep
 from cluster_taxi_c1 import C1MeterPanel
 from cluster_lat_values import (lane_gap_text, lane_offset_text, lat_values_text, torque_applied_text,
                                 learned_steer_ratio_text, torque_learned_text, learned_pid_text, learned_df_text,
-                                learned_angle_stiffness_text, learned_laneless_kova_text)
+                                learned_angle_stiffness_text, learned_laneless_kova_text, TorqueLafBarWatch)
 from cluster_vehicle_models import ego_model_name
 from cluster_utils import blink_visible, clamp
 
@@ -464,6 +464,23 @@ K9C_EGO_MAX_W, K9L_EGO_MAX_W = 140.0, 150.0
 K9C_ROAD_GEO = (108.0, 467.0, 1430.0 * K9C_ROAD_K, min(K9C_EGO_MAX_W, 108.0 * K9C_ROAD_K))  # horizon y, rear bumper y, KX, ego w
 K9L_ROAD_GEO = (K9_TURZX_ROAD_HORIZON_Y, K9_TURZX_ROAD_EGO_Y, K9_TURZX_ROAD_KX * K9L_ROAD_K,
                 min(K9L_EGO_MAX_W, K9_TURZX_EGO_W * K9L_ROAD_K))
+# 2026-12-26 (준이님): steering torque bar + LAF bar, 2 rows at the K9 3-panel HUD middle scene bottom-left
+# (below km/h, left of my K9). Screen design px (1920 x 480): 392 = middle scene left edge (left list ends 376), right
+# end 744 stays left of the ego lane line (>= 753 at the panel bottom) and my K9 sprite (827 .. 957); right block
+# starts 1408. Box 352 x 90: a number line + a full-width bar under it per row (text 24 px, bar 9 px).
+K9_TORQUE_PANEL_X0, K9_TORQUE_PANEL_Y0 = 392.0, 378.0
+K9_TORQUE_PANEL_X1, K9_TORQUE_PANEL_Y1 = 744.0, 468.0
+K9_TORQUE_PANEL_PAD = 12.0
+K9_TORQUE_ROW_BASE0, K9_TORQUE_ROW_STEP = 405.0, 43.0   # text baselines: torque row, LAF row
+K9_TORQUE_BAR_DY, K9_TORQUE_BAR_H = 5.0, 9.0            # bar top below the text baseline, bar height
+K9_TORQUE_TEXT_SIZE = 24.0
+K9_TORQUE_COLOR_GREEN = (90, 220, 110)
+K9_TORQUE_COLOR_ORANGE = (255, 155, 30)
+K9_TORQUE_COLOR_RED = (255, 72, 72)
+K9_TORQUE_COLOR_DIM = (128, 138, 156)                   # no valid data ('--')
+K9_TORQUE_PANEL_FILL = (9, 12, 20)
+K9_TORQUE_PANEL_EDGE = (64, 75, 94)
+K9_TORQUE_BAR_TRACK = (45, 52, 65)
 # K9HudNavdy 1 (대감님 11/19 06:05 "ClusterHudScreenMode 디버그 1 주행화면처럼 차선이고 뭐고 비율 맞춰라, 예상경로 등등",
 # 06:10 "디자인은 그대로"): menu 1 places the road, lane lines, road edges, path, arrows, cars and my car with the SAME
 # camera as the debug 1 3D driving view (cluster_scene.scene_camera drive camera, fovy, design height, the 0.5
@@ -8758,6 +8775,57 @@ class ClusterUiRenderer:
             rl.draw_text_ex(font, text, rl.Vector2(float(round(x)), dy + 1.0), fs, 0.0, rl.Color(0, 0, 0, 150))
             rl.draw_text_ex(font, text, rl.Vector2(float(round(x)), dy), fs, 0.0, rl_color(color))
 
+    def _k9l_torque_laf_rect(self) -> tuple[float, float, float, float]:
+        """2026-12-26: screen box (design px) of the K9 torque / LAF 2-row bar panel. Inside the middle scene
+        (x >= 392), clear of the left list (32..376), the ego lane line (>= 753 at the panel bottom), my K9
+        sprite (827..957) and the right block (1408..1888)."""
+        return K9_TORQUE_PANEL_X0, K9_TORQUE_PANEL_Y0, K9_TORQUE_PANEL_X1, K9_TORQUE_PANEL_Y1
+
+    @staticmethod
+    def _k9l_torque_bar_color(row) -> tuple[int, int, int]:
+        """bar and number colour of one row: the row's level colour, red on the on-phase of its error blink."""
+        level = {"green": K9_TORQUE_COLOR_GREEN, "orange": K9_TORQUE_COLOR_ORANGE,
+                 "red": K9_TORQUE_COLOR_RED}.get(row.level, K9_TORQUE_COLOR_DIM)
+        return K9_TORQUE_COLOR_RED if row.blink and row.blink_on else level
+
+    @staticmethod
+    def _k9l_torque_bar(x: float, y: float, w: float, h: float, fraction: float, color) -> None:
+        """pill track + filled part (rounded when it is at least as wide as tall)."""
+        rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.5, 8, rl_color(K9_TORQUE_BAR_TRACK))
+        fill_w = w * clamp(fraction, 0.0, 1.0)
+        if fill_w <= 0.0:
+            return
+        if fill_w >= h:
+            rl.draw_rectangle_rounded(rl.Rectangle(x, y, fill_w, h), 0.5, 8, rl_color(color))
+        else:
+            rl.draw_rectangle_rec(rl.Rectangle(x, y, max(2.0, fill_w), h), rl_color(color))
+
+    def _k9l_draw_torque_laf(self, state: ClusterUiState) -> None:
+        """2026-12-26 (준이님): K9 3-panel HUD middle scene bottom-left (below km/h, left of my car) - steering torque
+        bar + LAF bar, 2 rows with their numbers (number colour = bar colour). Display only:
+          row 1 |torqueOutputCan| / CustomSteerMax (0 = 409): 0..74 % green, 75..97 % orange, 98..100 % red;
+                a release from >= 75 % to < 5 % blinks THIS row red for 2.8 s (row 2 keeps its colour)
+          row 2 applied LAF 1.70..2.50: >= 2.00 green, 1.71..1.99 orange, <= 1.70 red; invalid LAF data blinks
+                THIS row only (cluster_lat_values.TorqueLafBarWatch)."""
+        watch = getattr(self, "_k9_torque_laf_watch", None)
+        if watch is None:
+            watch = self._k9_torque_laf_watch = TorqueLafBarWatch()
+        rows = watch.update(time.monotonic(), getattr(state, "steering_output", None),
+                            getattr(state, "steering_output_kind", None), getattr(state, "steer_torque_max", None),
+                            getattr(state, "torque_learn_lat_accel_factor", None))
+        x0, y0, x1, y1 = self._k9l_torque_laf_rect()
+        self._rounded_rect(x0, y0, x1 - x0, y1 - y0, 10.0, K9_TORQUE_PANEL_FILL, K9_TORQUE_PANEL_EDGE, 1.0)
+        xa, bar_w = x0 + K9_TORQUE_PANEL_PAD, (x1 - x0) - 2.0 * K9_TORQUE_PANEL_PAD
+        for i, row in enumerate(rows):
+            color = self._k9l_torque_bar_color(row)
+            base = K9_TORQUE_ROW_BASE0 + i * K9_TORQUE_ROW_STEP
+            size = K9_TORQUE_TEXT_SIZE
+            tw = self._k9l_width(row.text, size)
+            if tw > bar_w > 0.0:  # an unusually wide CustomSteerMax line shrinks to the panel width
+                size *= bar_w / tw
+            self._k9l_text(row.text, xa, 0.0, size, color, base=base)
+            self._k9l_torque_bar(xa, base + K9_TORQUE_BAR_DY, bar_w, K9_TORQUE_BAR_H, row.fraction, color)
+
     def _k9l_draw_hud(self, state: ClusterUiState, signal_lights: tuple[bool, bool]) -> None:
         tex = self._k9l_background()
         rl.draw_texture_pro(tex, rl.Rectangle(0, 0, tex.width, tex.height), rl.Rectangle(0, 0, DESIGN_WIDTH, DESIGN_HEIGHT),
@@ -8793,6 +8861,7 @@ class ClusterUiRenderer:
             self._k9l_draw_left(state)
         with self._k9_shift(K9L_SWAP_RIGHT_DX):
             self._k9l_draw_right(state)
+        self._k9l_draw_torque_laf(state)   # 2026-12-26: torque + LAF 2-row bar, middle scene bottom-left
         self._k9l_draw_drive_badges(state)
 
     def _k9l_draw_drive_badges(self, state: ClusterUiState) -> None:
