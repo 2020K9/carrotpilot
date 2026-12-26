@@ -21,6 +21,13 @@ Select the white carrot icon on the device to show a large QR code for its curre
 
 Carrot Web is a local device-management interface. Do not expose it directly to the internet or give its address, a remote-support link, or terminal access to an untrusted person.
 
+<a id="web-version"></a>
+## Choosing and recovering Carrot Web
+
+Modern is the default. To change versions, open Settings → Display → Brightness & View → Carrot Web Version. The first update that includes this change switches Carrot Web to Modern (`1`) once. Later updates preserve the selection. Reboot while parked after changing it. Reconnect on the same private network using the current device IP and port 7000. If the new service fails to start, the device attempts to return to the previous interface. Check the current device address and network if you cannot connect. The existing recovery address on port 6999 remains available.
+
+The following sections describe the Legacy interface available for recovery.
+
 ## Pages at a glance
 
 Navigation may appear as a left rail on a wide display or a bottom bar on a portrait phone.

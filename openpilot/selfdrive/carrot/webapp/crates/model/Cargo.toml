@@ -1,0 +1,14 @@
+[package]
+name = "model"
+description = "화면이 읽는 값의 모양. 어디서 왔는지는 모른다"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+publish = false
+
+[dependencies]
+arrayvec.workspace = true
+
+[lints]
+workspace = true

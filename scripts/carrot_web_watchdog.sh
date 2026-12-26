@@ -8,7 +8,16 @@ LOCK_FILE="${CARROT_WEB_LOCK_FILE:-/tmp/carrot_web_watchdog.lock}"
 PORT="${CARROT_WEB_PORT:-7000}"
 RESTART_DELAY="${CARROT_WEB_RESTART_DELAY:-2}"
 
-if [ -z "$PY_BIN" ]; then
+# The watchdog can start before manager writes defaults. Only an absent setting
+# or an explicit 1 selects Modern on a supported device. Keep recovery on Legacy.
+if [[ $DIR == /data/openpilot && $PORT == 7000 && -f /AGNOS && -f /TICI &&
+      ${CARROT_WEB_FALLBACK:-0} != 1 && -f $DIR/scripts/carrot_web_native.sh &&
+      ( ! -e /data/params/d/CarrotWebMode || $(cat /data/params/d/CarrotWebMode 2>/dev/null) == 1 ) ]]; then
+  source "$DIR/scripts/carrot_web_native.sh" "$DIR" external
+fi
+
+LEGACY_RUST="$DIR/rust/bin/openpilot-carrot-server"
+if [ ! -x "$LEGACY_RUST" ] && [ -z "$PY_BIN" ]; then
   echo "[carrot_web] python not found"
   exit 1
 fi
@@ -52,8 +61,15 @@ while true; do
   fi
 
   echo "[carrot_web] starting external carrot_server on port ${PORT}"
-  "$PY_BIN" -m openpilot.selfdrive.carrot.carrot_server --host 0.0.0.0 --port "$PORT"
-  rc=$?
+  if [ -x "$LEGACY_RUST" ]; then
+    # The rust branch runs the native carrot_server; the Python tree is gone.
+    OPENPILOT_ROOT="$DIR" BASEDIR="$DIR" CARROT_WEB_EXTERNAL=1 \
+      "$LEGACY_RUST" --host 0.0.0.0 --port "$PORT"
+    rc=$?
+  else
+    "$PY_BIN" -m openpilot.selfdrive.carrot.carrot_server --host 0.0.0.0 --port "$PORT"
+    rc=$?
+  fi
   echo "[carrot_web] carrot_server exited rc=${rc}; restarting in ${RESTART_DELAY}s"
   sleep "$RESTART_DELAY"
 done

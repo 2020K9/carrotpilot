@@ -75,6 +75,38 @@ fn get(config: &Config, support: &Support, path: &str) -> Result<Response, Error
         ));
         return Ok(response);
     }
+    // Legacy Carrot Web status URLs. Recovery is a reduced process, so report
+    // only what it can read from Params and never pretend the full service runs.
+    if path == "/api/egpu/model" {
+        return Response::json(200, legacy_egpu_model(config));
+    }
+    if path == "/api/carrot_navi/status" {
+        return Response::json(
+            200,
+            Value::object([
+                ("stateClients", Value::integer(0)),
+                ("mediaClients", Value::integer(0)),
+                ("streamAllowed", Value::Bool(false)),
+                ("readerActive", Value::Bool(false)),
+                ("connected", Value::Bool(false)),
+                ("guidanceActive", Value::Bool(false)),
+                ("recovery", Value::Bool(true)),
+            ]),
+        );
+    }
+    if path == "/api/carrot_navi/capabilities" {
+        return Response::json(
+            200,
+            Value::object([
+                ("ok", Value::Bool(true)),
+                ("feature", Value::text("carrotNavi")),
+                ("connected", Value::Bool(false)),
+                ("stateProtocolVersion", Value::integer(1)),
+                ("mediaProtocolVersion", Value::integer(1)),
+                ("recovery", Value::Bool(true)),
+            ]),
+        );
+    }
     let relative = path.trim_start_matches('/');
     if relative.starts_with("css/") || relative.starts_with("js/") {
         if let (Ok(root), Ok(target)) = (
@@ -101,6 +133,39 @@ fn get(config: &Config, support: &Support, path: &str) -> Result<Response, Error
             ("error", Value::text("not found")),
         ]),
     )
+}
+
+fn param_flag(config: &Config, key: &str) -> bool {
+    std::fs::read_to_string(config.params.join("d").join(key))
+        .map(|value| value.trim() == "1")
+        .unwrap_or(false)
+}
+
+// `/api/egpu/model`: the legacy model status URL, from the same Params the
+// eGPU worker writes. The full service is unavailable during recovery.
+fn legacy_egpu_model(config: &Config) -> Value {
+    let seen = param_flag(config, "UsbGpuHardwareSeen");
+    let present = param_flag(config, "UsbGpuPresent");
+    let active = param_flag(config, "UsbGpuActive") && !param_flag(config, "UsbGpuLoading");
+    let failed = !active && param_flag(config, "UsbGpuStartupFailed");
+    let state = if active {
+        "active"
+    } else if failed {
+        "error"
+    } else if !seen {
+        "checking"
+    } else if present {
+        "waiting"
+    } else {
+        "checking"
+    };
+    Value::object([
+        ("ok", Value::Bool(true)),
+        ("available", Value::Bool(seen || present)),
+        ("state", Value::text(state)),
+        ("error_code", if failed { Value::text("runtime") } else { Value::Null }),
+        ("recovery", Value::Bool(true)),
+    ])
 }
 
 fn connection(

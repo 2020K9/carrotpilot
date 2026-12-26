@@ -630,6 +630,7 @@
           "zh": "亮度与视图",
           "params": [
             "ShowCustomBrightness",
+            "CarrotWebMode",
             "ShowModelView",
             "ShowCameraWithCluster"
           ]
@@ -3486,6 +3487,10 @@
       "min": 0,
       "max": 1,
       "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "조향일반",
       "name": "AtcGapSeek",
       "title": "ATC 막힌 차로 양보 감속(0)",
       "descr": "회전 쪽으로 가는 ATC 차로 변경이 그쪽 사각지대 차량 때문에 2초 넘게 기다리면, 기다리기 시작한 속도보다 12km/h 낮게(최소 20km/h) 속도를 묶어 옆 차가 지나가게 합니다. 차로 변경은 여전히 BSD·차선 조건이 맞을 때만 시작합니다\n0(기본): 끄기\n1: 켜기 (회전 지점 60~600m 앞, 20km/h 이상, 사각지대가 1.5초 비면 풀림, 최대 25초, 가속·브레이크를 밟으면 그 요청에서는 다시 안 함)",
@@ -5182,6 +5187,28 @@
       "default": 100,
       "unit": 5,
       "display_unit": "percent"
+    },
+    {
+      "group": "화면",
+      "name": "CarrotWebMode",
+      "title": "당근웹 선택(1)",
+      "descr": "당근웹 버전 선택\n0: 기존 당근웹(복구용)\n1: 새 당근웹(기본)\n재부팅 후 같은 주소에서 사용. AR 표시와 외부 터미널 원격 지원은 기존 웹에서만 제공",
+      "egroup": "DISPLAY",
+      "etitle": "Carrot Web Version(1)",
+      "edescr": "Choose the web interface.\n0: Legacy (recovery)\n1: Modern (default)\nReboot and reopen the same address. AR overlays and external terminal support require Legacy.",
+      "cgroup": "显示",
+      "ctitle": "网页版本(1)",
+      "cdescr": "选择网页版本。\n0: 经典（恢复用）\n1: 现代（默认）\n重启后使用原地址。仅经典版支持 AR 叠加和外部终端远程支持。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": ["0 레거시", "1 모던"],
+        "en": ["0 Legacy", "1 Modern"],
+        "zh": ["0 经典", "1 现代"]
+      }
     },
     {
       "group": "화면",

@@ -1,0 +1,15 @@
+[package]
+name = "wire"
+description = "기기와 브라우저가 주고받는 장면과 값의 모양"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+publish = false
+
+[dependencies]
+arrayvec.workspace = true
+model.workspace = true
+
+[lints]
+workspace = true
