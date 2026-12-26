@@ -575,10 +575,13 @@ class LaneTextHold:
 #   row 1 steering torque: |actuatorsOutput.torqueOutputCan| / CustomSteerMax (0 = K9 default 409 CAN torque units)
 #         0..74 % green, 75..97 % orange, 98..100 % fixed red (no blink)
 #         a release from >= 75 % to < 5 % (even 1-2 frames) blinks THIS row red for 2.8 s, also when it re-engages
-#   row 2 real-time lateral acceleration [m/s²] (magnitude): abs(lateralControlState.torqueState.actualLateralAccel)
-#         while torque control is active, else the fallback abs(controlsState.curvature * vEgo^2) (0.00 at standstill)
-#         - lateral_accel_value(); bar 0.00 (0 %) .. 3.00 (100 %) m/s²
-#         0.00..1.99 green, 2.00..2.69 orange, >= 2.70 red; missing / invalid data blinks THIS row only
+#   row 2 real-time lateral acceleration (magnitude): abs(lateralControlState.torqueState.actualLateralAccel)
+#         while torque control is active, else the fallback abs(controlsState.curvature * vEgo^2) (0 at standstill)
+#         - lateral_accel_value(); shown as a rounded integer x1000 (0 .. 3000, e.g. '횡가속 1420'): 준이님 2026-12-26
+#         '2500처럼 × 1000 정수로 표기'; bar 0.00 (0 %) .. 3.00 (100 %) m/s²
+#         0..1999 green, 2000..2799 orange, >= 2800 fixed red; missing / invalid data blinks THIS row only
+#   row 1 also blinks red for 2.8 s when carState.steerFaultTemporary / steerFaultPermanent is True (EPS fault flag;
+#         route 00000331 seg 21 released/re-engaged 415 -> 0 -> 40 -> 415 within 0.05 s, too fast for a 10 Hz drop edge)
 K9_STEER_TORQUE_MAX = 409.0        # K9 LKAS CAN torque full scale (torqueOutputCan 0..409); CustomSteerMax 0 = this
 K9_TORQUE_ORANGE_PCT = 75.0        # 0 .. 74 green
 K9_TORQUE_RED_PCT = 98.0           # 75 .. 97 orange, 98 .. 100 red
@@ -587,8 +590,9 @@ K9_TORQUE_RELEASE_DROP_PCT = 5.0   # ... suddenly released (torque < 5 %) -> err
 K9_TORQUE_ERROR_HOLD_S = 2.8       # 2.5 .. 3 s blink, even when the torque re-engages right away
 K9_LATACCEL_BAR_MIN = 0.0          # bar bottom 0 %
 K9_LATACCEL_BAR_MAX = 3.0          # bar full 100 % [m/s²]
-K9_LATACCEL_ORANGE_MIN = 2.00      # >= 2.00 orange
-K9_LATACCEL_RED_MIN = 2.70         # >= 2.70 red (0.00 .. 1.99 green, 2.00 .. 2.69 orange)
+K9_LATACCEL_SCALE = 1000.0         # shown as a rounded integer x1000: 0 .. 3000
+K9_LATACCEL_ORANGE_INT = 2000      # >= 2000 orange
+K9_LATACCEL_RED_INT = 2800         # >= 2800 red (0 .. 1999 green, 2000 .. 2799 orange, 2800 .. fixed red)
 K9_LATACCEL_ERROR_HOLD_S = 2.8     # a brief invalid sample keeps this row's blink this long
 K9_BAR_BLINK_PERIOD_S = 0.4        # red on 0.2 s / off 0.2 s
 K9_BAR_BLINK_ON_SECONDS = 0.2
@@ -641,6 +645,7 @@ class TorqueBarWatch:
 
     def reset(self) -> None:
         self.prev_torque_pct: float | None = None
+        self.prev_steer_fault: bool = False
         self.last_t: float | None = None
         self.torque_err_started: float | None = None
         self.torque_err_until: float = float("-inf")
@@ -653,20 +658,30 @@ class TorqueBarWatch:
         return max(0.0, now - started) % self.period_s < self.on_s
 
     def update(self, now: float, torque: Any = None, torque_kind: Any = None, torque_limit: Any = None,
-               lat_accel: Any = None) -> tuple[K9BarRow, K9BarRow]:
-        """(torque row, lateral acceleration row) for one rendered frame at `now` (monotonic seconds)."""
+               lat_accel: Any = None, steer_fault: Any = False) -> tuple[K9BarRow, K9BarRow]:
+        """(torque row, lateral acceleration row) for one rendered frame at `now` (monotonic seconds).
+        steer_fault: carState.steerFaultTemporary / steerFaultPermanent (EPS fault) - True starts the same 2.8 s
+        red blink of row 1 even when the torqueOutputCan release edge falls between two HUD frames."""
         if self.last_t is not None and (now < self.last_t or now - self.last_t > self.stale_s):
             self.prev_torque_pct = None   # not a consecutive frame: never a release edge across the gap
         self.last_t = now
-        return self._torque_row(now, torque, torque_kind, torque_limit), self._lat_accel_row(now, lat_accel)
+        return self._torque_row(now, torque, torque_kind, torque_limit, steer_fault), self._lat_accel_row(now, lat_accel)
 
-    def _torque_row(self, now: float, torque: Any, kind: Any, limit: Any) -> K9BarRow:
+    def _torque_row(self, now: float, torque: Any, kind: Any, limit: Any, steer_fault: Any = False) -> K9BarRow:
         lim = k9_torque_limit(limit)
         raw = _finite(torque)
+        # carState.steerFaultTemporary / steerFaultPermanent: the EPS fault flag itself triggers the error blink
+        # (rising edge, and kept alive while the flag stays True), independent of the torque value seen this frame.
+        fault = bool(steer_fault)
+        if fault and (not self.prev_steer_fault or now >= self.torque_err_until):
+            self.torque_err_started = now
+            self.torque_err_until = now + self.hold_s
+        self.prev_steer_fault = fault
         # only the torque-control CAN torque (torqueOutputCan; 999 is the sentinel cluster_live rejects)
         if str(kind or "") != "torque" or raw is None or abs(raw) > 999.0:
             self.prev_torque_pct = None
-            return K9BarRow(False, "토크 --", 0.0, "dim", False, False)
+            blink = now < self.torque_err_until
+            return K9BarRow(False, "토크 --", 0.0, "dim", blink, blink and self._phase_on(now, self.torque_err_started))
         mag = abs(raw)
         pct = min(100.0, max(0.0, mag / lim * 100.0))
         pct_int = int(math.floor(pct + 0.5))
@@ -689,9 +704,9 @@ class TorqueBarWatch:
             return K9BarRow(False, "횡가속 --", 0.0, "dim", True, self._phase_on(now, self.lat_err_started))
         mag = abs(v)
         blink = now < self.lat_err_until
-        scaled = int(math.floor(mag * 100.0 + 0.5 + 1e-9))   # the shown 2 decimals drive the colour too
-        level = ("red" if scaled >= round(K9_LATACCEL_RED_MIN * 100.0)
-                 else "orange" if scaled >= round(K9_LATACCEL_ORANGE_MIN * 100.0) else "green")
+        scaled = int(math.floor(mag * K9_LATACCEL_SCALE + 0.5 + 1e-9))   # the shown x1000 integer drives the colour too
+        level = ("red" if scaled >= K9_LATACCEL_RED_INT
+                 else "orange" if scaled >= K9_LATACCEL_ORANGE_INT else "green")
         fraction = min(1.0, max(0.0, (mag - K9_LATACCEL_BAR_MIN) / (K9_LATACCEL_BAR_MAX - K9_LATACCEL_BAR_MIN)))
-        text = f"횡가속 {_fixed2(mag)} m/s²"
+        text = f"횡가속 {scaled}"
         return K9BarRow(True, text, fraction, level, blink, blink and self._phase_on(now, self.lat_err_started))

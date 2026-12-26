@@ -51,7 +51,9 @@ SERVICE_FIELDS = {
                'rightLatDist', 'leftLongDist', 'rightLongDist', 'leftLaneLine', 'rightLaneLine', 'datetime',
                'leftRearLongDist', 'rightRearLongDist', 'leftRearLatDist', 'rightRearLatDist', 'ureaGauge',
                'evModeActive', 'evModeValid', 'vehicleNaviAvailable', 'vehicleNaviCurveIsRamp',
-               'vehicleNaviJunctionDistance', 'vehicleNaviJunctionSide', 'vehicleNaviJunctionType'),
+               'vehicleNaviJunctionDistance', 'vehicleNaviJunctionSide', 'vehicleNaviJunctionType',
+               # 2026-12-26: K9 torque bar row 1 error blink (cluster_live._live_steer_faults)
+               'steerFaultTemporary', 'steerFaultPermanent'),
   'carParams': ('brand', 'carFingerprint', 'wheelbase', 'steerRatio', 'flags', 'maxLateralAccel', 'extFlags'),
   'modelV2': ('frameAge', 'frameDropPerc', 'position', 'orientation', 'velocity', 'orientationRate', 'laneLines',
               'laneLineProbs', 'roadEdges', 'leads', 'meta', 'laneLineStds', 'roadEdgeStds', 'modelExecutionTime',

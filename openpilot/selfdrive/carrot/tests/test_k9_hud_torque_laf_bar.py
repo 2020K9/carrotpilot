@@ -10,8 +10,11 @@ Spec:
   row 1 steering torque 0..409 (Params CustomSteerMax when set, 0 = 409): 0..74 % green, 75..97 % orange,
         98..100 % fixed red (no blink); a release from >= 75 % to < 5 % (even 1-2 frames, even when it re-engages at
         once) blinks THIS row red for 2.5..3 s (2.8 s) - the lateral acceleration row keeps its colour.
-  row 2 real-time lateral acceleration [m/s²] 0.00 (0 % bar) .. 3.00 (100 % bar): 0.00..1.99 green,
-        2.00..2.69 orange, >= 2.70 red; missing / invalid data blinks THIS row only.
+        carState.steerFaultTemporary / steerFaultPermanent (EPS fault) also blinks THIS row red for 2.8 s, even when
+        the torque value itself stays normal or is invalid (route 00000331 seg 21: 415 -> 0 -> 40 -> 415 in ~0.05 s).
+  row 2 real-time lateral acceleration shown as a rounded integer x1000 (0 .. 3000, e.g. "횡가속 1420"):
+        0..1999 green, 2000..2799 orange, >= 2800 fixed red (bar 0 .. 3.00 m/s², 0 % .. 100 %);
+        missing / invalid data blinks THIS row only.
 The number colour is always the bar colour of that row.
 """
 import math
@@ -30,9 +33,9 @@ import cluster_lat_values as lv  # noqa: E402
 from cluster_lat_values import K9BarRow, TorqueBarWatch, k9_torque_limit, lateral_accel_value  # noqa: E402
 
 
-def _rows(t, torque=0.0, kind="torque", limit=None, lat=1.20, watch=None):
+def _rows(t, torque=0.0, kind="torque", limit=None, lat=1.20, watch=None, steer_fault=False):
   w = watch or TorqueBarWatch()
-  return w.update(t, torque, kind, limit, lat)
+  return w.update(t, torque, kind, limit, lat, steer_fault)
 
 
 def _torque(torque, kind="torque", limit=None, t=0.0):
@@ -88,20 +91,21 @@ def test_torque_missing_or_not_torque_control_shows_dashes_without_blink(torque,
 # ---- row 2: real-time lateral acceleration [m/s²] --------------------------------------------------------------
 
 @pytest.mark.parametrize("accel, level, text, fraction", (
-    (0.00, "green", "횡가속 0.00 m/s²", 0.0),
-    (0.42, "green", "횡가속 0.42 m/s²", 0.42 / 3.0),
-    (1.42, "green", "횡가속 1.42 m/s²", 1.42 / 3.0),
-    (1.99, "green", "횡가속 1.99 m/s²", 1.99 / 3.0),
-    (1.994, "green", "횡가속 1.99 m/s²", 1.994 / 3.0),       # shows 1.99 -> green
-    (1.995, "orange", "횡가속 2.00 m/s²", 1.995 / 3.0),      # shows 2.00 -> orange
-    (2.00, "orange", "횡가속 2.00 m/s²", 2.00 / 3.0),
-    (2.35, "orange", "횡가속 2.35 m/s²", 2.35 / 3.0),
-    (2.69, "orange", "횡가속 2.69 m/s²", 2.69 / 3.0),
-    (2.695, "red", "횡가속 2.70 m/s²", 2.695 / 3.0),         # shows 2.70 -> red
-    (2.70, "red", "횡가속 2.70 m/s²", 2.70 / 3.0),
-    (3.00, "red", "횡가속 3.00 m/s²", 1.0),
-    (4.20, "red", "횡가속 4.20 m/s²", 1.0),                  # above 3.00: full bar, red
-    (-1.42, "green", "횡가속 1.42 m/s²", 1.42 / 3.0),        # direction sign dropped: magnitude
+    (0.00, "green", "횡가속 0", 0.0),                          # standstill -> 0
+    (0.42, "green", "횡가속 420", 0.42 / 3.0),
+    (1.42, "green", "횡가속 1420", 1.42 / 3.0),              # 준이님 example '횡가속 1420'
+    (1.999, "green", "횡가속 1999", 1.999 / 3.0),            # 1999 -> green
+    (1.9994, "green", "횡가속 1999", 1.9994 / 3.0),          # rounds to 1999 -> green
+    (1.9995, "orange", "횡가속 2000", 1.9995 / 3.0),         # rounds to 2000 -> orange
+    (2.00, "orange", "횡가속 2000", 2.00 / 3.0),
+    (2.35, "orange", "횡가속 2350", 2.35 / 3.0),
+    (2.50, "orange", "횡가속 2500", 2.50 / 3.0),             # 준이님 example '2500'
+    (2.799, "orange", "횡가속 2799", 2.799 / 3.0),           # 2799 -> orange
+    (2.7995, "red", "횡가속 2800", 2.7995 / 3.0),            # rounds to 2800 -> red
+    (2.80, "red", "횡가속 2800", 2.80 / 3.0),
+    (3.00, "red", "횡가속 3000", 1.0),
+    (4.20, "red", "횡가속 4200", 1.0),                       # above 3.00: full bar, red
+    (-1.42, "green", "횡가속 1420", 1.42 / 3.0),             # direction sign dropped: magnitude
 ))
 def test_lat_accel_thresholds_text_and_bar(accel, level, text, fraction):
   row = _lat(accel)
@@ -109,7 +113,9 @@ def test_lat_accel_thresholds_text_and_bar(accel, level, text, fraction):
   assert row.fraction == pytest.approx(fraction, abs=1e-3)
   assert row.blink is False and row.blink_on is False
   assert (lv.K9_LATACCEL_BAR_MIN, lv.K9_LATACCEL_BAR_MAX) == (0.0, 3.0)
-  assert (lv.K9_LATACCEL_ORANGE_MIN, lv.K9_LATACCEL_RED_MIN) == (2.00, 2.70)
+  assert (lv.K9_LATACCEL_SCALE, lv.K9_LATACCEL_ORANGE_INT, lv.K9_LATACCEL_RED_INT) == (1000.0, 2000, 2800)
+  # no decimal point / unit any more: the x1000 integer is the whole text
+  assert row.text.split()[-1].isdigit()
 
 
 @pytest.mark.parametrize("accel", (None, float("nan"), float("inf"), -float("inf")))
@@ -277,7 +283,7 @@ def test_lat_accel_invalid_blink_holds_then_stops_and_is_independent_of_torque_b
   r = watch.update(3.24, torque=312.0, torque_kind="torque", lat_accel=1.20)
   assert r[1].blink is True
   r = watch.update(3.26, torque=312.0, torque_kind="torque", lat_accel=2.80)     # red while the blink is over
-  assert r[1].blink is False and r[1].level == "red"
+  assert r[1].blink is False and r[1].level == "red" and r[1].text == "횡가속 2800"
   # lat invalid does not touch a torque blink running at the same time, and the phase anchors stay separate
   watch = TorqueBarWatch()
   watch.update(0.0, torque=327.0, torque_kind="torque", lat_accel=1.20)         # 80 %
@@ -341,7 +347,7 @@ def test_row_texts_fit_the_panel_and_bars_run_inside_it():
   inner_w = (x1 - x0) - 2.0 * cr.K9_TORQUE_PANEL_PAD
   kr = ImageFont.truetype(str(cr.K9L_KR_FONT_PATH), round(cr.K9_TORQUE_TEXT_SIZE * cr.K9L_KR_INK))
   for text in ("토크 409/409 · 100%", "토크 312/409 · 76%", "토크 0/409 · 0%",
-               "횡가속 0.00 m/s²", "횡가속 1.42 m/s²", "횡가속 2.70 m/s²", "횡가속 3.00 m/s²", "횡가속 4.20 m/s²",
+               "횡가속 0", "횡가속 420", "횡가속 1420", "횡가속 2500", "횡가속 2800", "횡가속 3000", "횡가속 4200",
                "횡가속 --", "토크 --"):
     assert kr.getlength(text) <= inner_w, (text, kr.getlength(text), inner_w)
   # text rows and bars stay inside the box (cap height ~ 0.71 x size x ink)
@@ -353,6 +359,46 @@ def test_row_texts_fit_the_panel_and_bars_run_inside_it():
   # row 1 bar ends above row 2 text ink
   bar1_bottom = cr.K9_TORQUE_ROW_BASE0 + cr.K9_TORQUE_BAR_DY + cr.K9_TORQUE_BAR_H
   assert bar1_bottom < cr.K9_TORQUE_ROW_BASE0 + cr.K9_TORQUE_ROW_STEP - cap
+
+
+def test_steer_fault_flag_blinks_torque_row_2_8s_without_a_torque_drop():
+  # carState.steerFaultTemporary (EPS fault; seg 21 415 -> 0 -> 40 -> 415 in 0.05 s) seen by the 10 Hz HUD
+  watch = TorqueBarWatch()
+  r = watch.update(0.0, torque=20.0, torque_kind="torque", lat_accel=1.20, steer_fault=True)   # torque 5 %, no release
+  assert r[0].valid and r[0].level == "green" and r[0].blink is True and r[0].blink_on is True
+  assert r[1].blink is False and r[1].level == "green"                    # lat accel row keeps its colour
+  # flag off next frame: the red blink still runs the full 2.8 s with the 0.4 s / 0.2 s phase
+  assert watch.update(0.25, torque=20.0, torque_kind="torque", lat_accel=1.20, steer_fault=False)[0].blink_on is False   # 0.4 s period, 0.2 s on
+  assert watch.update(0.45, torque=20.0, torque_kind="torque", lat_accel=1.20, steer_fault=False)[0].blink_on is True
+  assert watch.update(2.79, torque=20.0, torque_kind="torque", lat_accel=1.20, steer_fault=False)[0].blink is True      # still running at 2.79 s
+  assert watch.update(2.81, torque=20.0, torque_kind="torque", lat_accel=1.20, steer_fault=False)[0].blink is False     # over at 2.81 s
+  # steerFaultPermanent alone does the same; a held flag keeps the blink going past 2.8 s
+  watch = TorqueBarWatch()
+  assert watch.update(0.0, torque=309.0, torque_kind="torque", lat_accel=1.20, steer_fault=True)[0].blink is True
+  assert watch.update(2.75, torque=309.0, torque_kind="torque", lat_accel=1.20, steer_fault=True)[0].blink is True
+  assert watch.update(3.00, torque=309.0, torque_kind="torque", lat_accel=1.20, steer_fault=True)[0].blink is True   # re-anchored
+  assert watch.update(3.05, torque=309.0, torque_kind="torque", lat_accel=1.20, steer_fault=False)[0].blink is True
+  assert watch.update(5.86, torque=309.0, torque_kind="torque", lat_accel=1.20, steer_fault=False)[0].blink is False
+  # a fault while the torque row is invalid ("토크 --") still blinks red on the on-phase
+  watch = TorqueBarWatch()
+  r = watch.update(0.0, torque=None, torque_kind="torque", lat_accel=1.20, steer_fault=True)
+  assert r[0].valid is False and r[0].text == "토크 --" and r[0].blink is True and r[0].blink_on is True
+  # default (no flag) never blinks on its own
+  assert _rows(0.0, torque=20.0, kind="torque")[0].blink is False
+
+
+def test_live_source_reads_steer_fault_flags_from_car_state():
+  src = _live_source(NS(lateralControlState=_FakeLateralState("pidState"), curvature=0.0),
+                     NS(vEgo=0.0, steerFaultTemporary=True, steerFaultPermanent=False),
+                     {"controlsState": True, "carState": True})
+  assert src._live_steer_faults() == (True, False)
+  src = _live_source(None, NS(vEgo=0.0, steerFaultTemporary=False, steerFaultPermanent=True),
+                     {"controlsState": True, "carState": True})
+  assert src._live_steer_faults() == (False, True)
+  src = _live_source(None, NS(vEgo=0.0), {"controlsState": True, "carState": True})
+  assert src._live_steer_faults() == (False, False)                      # fields absent -> no blink
+  src = _live_source(None, NS(vEgo=0.0, steerFaultTemporary=True), {"controlsState": True, "carState": False})
+  assert src._live_steer_faults() == (False, False)                      # carState not alive -> no blink
 
 
 def test_renderer_draws_two_rows_with_bar_coloured_numbers(monkeypatch):
@@ -370,14 +416,15 @@ def test_renderer_draws_two_rows_with_bar_coloured_numbers(monkeypatch):
   r._k9l_text = lambda text, x, y, size, color, **k: texts.append((text, x, k.get("base"), size, color))
   r._k9l_torque_bar = lambda *a: bars.append(a)
 
-  state = lambda torque, lat: SimpleNamespace(steering_output=torque, steering_output_kind="torque",
-                                              steer_torque_max=None, lateral_accel_mps2=lat)
+  state = lambda torque, lat, fault_t=False, fault_p=False: SimpleNamespace(
+      steering_output=torque, steering_output_kind="torque", steer_torque_max=None, lateral_accel_mps2=lat,
+      steer_fault_temporary=fault_t, steer_fault_permanent=fault_p)
   r._k9l_draw_torque_bars(state(-312.0, 1.17))                    # 76 % orange, 횡가속 1.17 green
   x0, y0, x1, y1 = r._k9l_torque_panel_rect()
   assert rects[0][:4] == (x0, y0, x1 - x0, y1 - y0)              # the panel box first
   assert texts == [("토크 312/409 · 76%", x0 + cr.K9_TORQUE_PANEL_PAD, cr.K9_TORQUE_ROW_BASE0,
                     cr.K9_TORQUE_TEXT_SIZE, cr.K9_TORQUE_COLOR_ORANGE),
-                   ("횡가속 1.17 m/s²", x0 + cr.K9_TORQUE_PANEL_PAD, cr.K9_TORQUE_ROW_BASE0 + cr.K9_TORQUE_ROW_STEP,
+                   ("횡가속 1170", x0 + cr.K9_TORQUE_PANEL_PAD, cr.K9_TORQUE_ROW_BASE0 + cr.K9_TORQUE_ROW_STEP,
                     cr.K9_TORQUE_TEXT_SIZE, cr.K9_TORQUE_COLOR_GREEN)]
   assert len(bars) == 2
   for i, (bar_x, bar_y, bar_w, bar_h, fraction, color) in enumerate(bars):
@@ -400,7 +447,7 @@ def test_renderer_draws_two_rows_with_bar_coloured_numbers(monkeypatch):
   clock["t"] = 504.0
   r._k9l_draw_torque_bars(state(409.0, 2.80))
   assert texts[-2][4] == cr.K9_TORQUE_COLOR_RED and bars[-2][5] == cr.K9_TORQUE_COLOR_RED
-  assert texts[-1][0] == "횡가속 2.80 m/s²" and texts[-1][4] == cr.K9_TORQUE_COLOR_RED and bars[-1][5] == cr.K9_TORQUE_COLOR_RED
+  assert texts[-1][0] == "횡가속 2800" and texts[-1][4] == cr.K9_TORQUE_COLOR_RED and bars[-1][5] == cr.K9_TORQUE_COLOR_RED
   # orange band 2.00 .. 2.69
   clock["t"] = 504.05
   r._k9l_draw_torque_bars(state(100.0, 2.35))
@@ -410,6 +457,23 @@ def test_renderer_draws_two_rows_with_bar_coloured_numbers(monkeypatch):
   r._k9l_draw_torque_bars(state(100.0, None))
   assert texts[-2][4] == cr.K9_TORQUE_COLOR_GREEN
   assert texts[-1][0] == "횡가속 --" and texts[-1][4] == cr.K9_TORQUE_COLOR_RED
+  # steerFaultTemporary streamed in the snapshot: row 1 blinks red for 2.8 s although torque stays 100 (24 %)
+  clock["t"] = 510.0
+  r._k9l_draw_torque_bars(state(100.0, 1.17, fault_t=True))
+  assert texts[-2][4] == cr.K9_TORQUE_COLOR_RED and bars[-2][5] == cr.K9_TORQUE_COLOR_RED
+  assert texts[-1][0] == "횡가속 1170" and texts[-1][4] == cr.K9_TORQUE_COLOR_GREEN
+  clock["t"] = 511.0
+  r._k9l_draw_torque_bars(state(100.0, 1.17))                                # flag off: still blinking (on-phase)
+  assert texts[-2][4] == cr.K9_TORQUE_COLOR_RED
+  clock["t"] = 511.1
+  r._k9l_draw_torque_bars(state(100.0, 1.17))                                # off-phase -> normal green
+  assert texts[-2][4] == cr.K9_TORQUE_COLOR_GREEN
+  clock["t"] = 512.85
+  r._k9l_draw_torque_bars(state(100.0, 1.17))                                # 2.85 s after: blink over
+  assert texts[-2][4] == cr.K9_TORQUE_COLOR_GREEN
+  clock["t"] = 520.0
+  r._k9l_draw_torque_bars(state(100.0, 1.17, fault_p=True))                 # steerFaultPermanent alone
+  assert texts[-2][4] == cr.K9_TORQUE_COLOR_RED
 
 
 def test_renderer_hud_wiring_state_field_and_snapshot_param():
@@ -424,18 +488,26 @@ def test_renderer_hud_wiring_state_field_and_snapshot_param():
   # renderer reads the state fields and keeps one watch per renderer
   draw = src[src.index("    def _k9l_draw_torque_bars("):src.index("    def _k9l_draw_hud(")]
   for word in ("TorqueBarWatch", "steering_output", "steering_output_kind", "steer_torque_max",
-               "lateral_accel_mps2"):
+               "lateral_accel_mps2", "steer_fault_temporary", "steer_fault_permanent"):
     assert word in draw, word
   from cluster_models import ClusterUiState
   assert ClusterUiState.__dataclass_fields__["steer_torque_max"].default is None
   assert ClusterUiState.__dataclass_fields__["lateral_accel_mps2"].default is None
+  assert ClusterUiState.__dataclass_fields__["steer_fault_temporary"].default is False
+  assert ClusterUiState.__dataclass_fields__["steer_fault_permanent"].default is False
   # the live source computes the real-time lateral acceleration (primary actualLateralAccel, curvature*vEgo^2 fallback)
   live_src = Path(cluster_live.__file__).read_text(encoding="utf-8")
   assert "steer_torque_max=steer_torque_max" in live_src
   assert "lateral_accel_mps2=lateral_accel_mps2" in live_src
+  assert "steer_fault_temporary=steer_fault_temporary" in live_src
+  assert "steer_fault_permanent=steer_fault_permanent" in live_src
   assert "lateral_accel_value(actual, torque_active, curvature, v_ego)" in live_src
   assert callable(cluster_live.OpenpilotLiveSource._live_steer_torque_max)
   assert callable(cluster_live.OpenpilotLiveSource._live_lateral_accel)
+  assert callable(cluster_live.OpenpilotLiveSource._live_steer_faults)
+  # the snapshot carState carry the EPS fault flags the steerFault blink reads
+  assert "steerFaultTemporary" in P.SERVICE_FIELDS["carState"]
+  assert "steerFaultPermanent" in P.SERVICE_FIELDS["carState"]
   # the snapshot already carries controlsState.lateralControlState (torqueState.actualLateralAccel included),
   # controlsState.curvature and carState.vEgo (see tools/jetlink/test_hud_payload.py)
   assert "lateralControlState" in P.SERVICE_FIELDS["controlsState"]

@@ -8804,15 +8804,18 @@ class ClusterUiRenderer:
         """2026-12-26 (준이님): K9 3-panel HUD middle scene bottom-left (below km/h, left of my car) - steering torque
         bar + real-time lateral acceleration bar, 2 rows with their numbers (number colour = bar colour). Display only:
           row 1 |torqueOutputCan| / CustomSteerMax (0 = 409): 0..74 % green, 75..97 % orange, 98..100 % red;
-                a release from >= 75 % to < 5 % blinks THIS row red for 2.8 s (row 2 keeps its colour)
-          row 2 real-time lateral acceleration |a_lat| [m/s²] 0.00..3.00: 0.00..1.99 green, 2.00..2.69 orange,
-                >= 2.70 red; missing / invalid data blinks THIS row only (cluster_lat_values.TorqueBarWatch)."""
+                a release from >= 75 % to < 5 % blinks THIS row red for 2.8 s (row 2 keeps its colour);
+                carState.steerFaultTemporary / steerFaultPermanent (EPS fault) also blinks THIS row red for 2.8 s
+          row 2 real-time lateral acceleration |a_lat| as a rounded integer x1000 (0 .. 3000, e.g. '횡가속 1420'):
+                0..1999 green, 2000..2799 orange, >= 2800 fixed red (bar 0 .. 3.00 m/s²); missing / invalid data
+                blinks THIS row only (cluster_lat_values.TorqueBarWatch)."""
         watch = getattr(self, "_k9_torque_bar_watch", None)
         if watch is None:
             watch = self._k9_torque_bar_watch = TorqueBarWatch()
+        steer_fault = bool(getattr(state, "steer_fault_temporary", False) or getattr(state, "steer_fault_permanent", False))
         rows = watch.update(time.monotonic(), getattr(state, "steering_output", None),
                             getattr(state, "steering_output_kind", None), getattr(state, "steer_torque_max", None),
-                            getattr(state, "lateral_accel_mps2", None))
+                            getattr(state, "lateral_accel_mps2", None), steer_fault)
         x0, y0, x1, y1 = self._k9l_torque_panel_rect()
         self._rounded_rect(x0, y0, x1 - x0, y1 - y0, 10.0, K9_TORQUE_PANEL_FILL, K9_TORQUE_PANEL_EDGE, 1.0)
         xa, bar_w = x0 + K9_TORQUE_PANEL_PAD, (x1 - x0) - 2.0 * K9_TORQUE_PANEL_PAD

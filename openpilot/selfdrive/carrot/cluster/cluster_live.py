@@ -744,6 +744,10 @@ class OpenpilotLiveSource:
         except Exception:
             lateral_accel_mps2 = None
         try:
+            steer_fault_temporary, steer_fault_permanent = self._live_steer_faults()
+        except Exception:
+            steer_fault_temporary = steer_fault_permanent = False
+        try:
             (d_perc, d_s), (t_perc, t_af, t_fr) = self._live_learn_values(now)
         except Exception:
             (d_perc, d_s), (t_perc, t_af, t_fr) = (None, None), (None, None, None)
@@ -792,6 +796,8 @@ class OpenpilotLiveSource:
             steering_output_kind=steering_output_kind,
             steer_torque_max=steer_torque_max,
             lateral_accel_mps2=lateral_accel_mps2,
+            steer_fault_temporary=steer_fault_temporary,
+            steer_fault_permanent=steer_fault_permanent,
             fuel_gauge=fuel_gauge,
             energy_gauge_label=energy_gauge_label,
             urea_gauge=urea_gauge,
@@ -937,6 +943,17 @@ class OpenpilotLiveSource:
         curvature = safe_optional_float(controls_state, "curvature")
         v_ego = safe_optional_float(car_state, "vEgo") if car_state is not None else None
         return lateral_accel_value(actual, torque_active, curvature, v_ego)
+
+    def _live_steer_faults(self) -> tuple[bool, bool]:
+        """K9 torque bar row 1 fault blink: carState.steerFaultTemporary / steerFaultPermanent (EPS fault flags).
+        A temporary fault can release and re-engage within 0.05 s (route 00000331 seg 21: torqueOutputCan
+        415 -> 0 -> 40 -> 415, 52 km/h, actualLateralAccel -1.92 m/s²), so a 10 Hz HUD may never see the drop
+        edge; the flag itself starts the same 2.8 s red blink of row 1 (cluster_lat_values.TorqueBarWatch)."""
+        car_state = self._service_data("carState") if self._service_alive("carState") else None
+        if car_state is None:
+            return False, False
+        return (bool(safe_get(car_state, "steerFaultTemporary", False)),
+                bool(safe_get(car_state, "steerFaultPermanent", False)))
 
     def _live_learned_steer_ratio(self) -> float | None:
         """학습 조향비 line: liveParameters.steerRatio (display only)."""
