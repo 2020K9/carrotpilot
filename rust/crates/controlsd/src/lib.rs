@@ -6,6 +6,7 @@ pub mod controller;
 pub mod curve_gain;
 mod feedback;
 pub mod fingerprints;
+pub mod high_torque_laf;
 mod hud;
 pub mod input_decode;
 pub mod inputs;

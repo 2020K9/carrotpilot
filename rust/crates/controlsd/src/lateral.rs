@@ -112,6 +112,9 @@ pub struct Lateral {
     pub custom: i32,
     pub frame: u64,
     pub neural: Option<Neural>,
+    /// K9HighTorqueNonlinearLaf is on (see `high_torque_laf.rs`): raise the
+    /// torque model's factor smoothly above 2.0 m/s² of desired lateral accel.
+    pub high_torque_laf: bool,
     /// What the last refresh/live call actually applied (read by publication).
     pub applied: Applied,
     /// The learner's gains currently replace the vehicle defaults.
@@ -136,6 +139,7 @@ impl Lateral {
             custom: 0,
             frame: 0,
             neural: None,
+            high_torque_laf: false,
             applied: Applied::default(),
             pif_applied: false,
             error_prev: 0.,
@@ -151,6 +155,7 @@ impl Lateral {
                     out.defaults = Some(torque.clone());
                     out.custom = params.integer("LateralTorqueCustom")?;
                     out.neural = Some(Neural::new(config, interface, params)?);
+                    out.high_torque_laf = crate::high_torque_laf::read(params);
                 }
                 Tuning::Other => return Err(Error::Contract("unsupported lateral tuning")),
             }
@@ -297,6 +302,7 @@ impl Lateral {
             return Ok(());
         }
         let custom = params.integer("LateralTorqueCustom")?;
+        self.high_torque_laf = crate::high_torque_laf::read(params);
         let torque = self
             .torque
             .as_mut()
@@ -448,6 +454,7 @@ mod tests {
             custom: 0,
             frame: 0,
             neural: None,
+            high_torque_laf: false,
             applied: Applied::default(),
             pif_applied: false,
             error_prev: 0.,
@@ -531,5 +538,68 @@ mod tests {
         lateral.apply_pif(true, Some([1.2, 0.2, 1.2, 0.5]));
         assert!((lateral.applied.p - 1.0).abs() < 1e-6);
         assert!(!lateral.pif_applied);
+    }
+
+    struct SwitchParams {
+        high_torque_laf: i32,
+        unregistered: bool,
+    }
+    impl Parameters for SwitchParams {
+        fn integer(&mut self, _: &'static str) -> Result<i32, Error> {
+            Ok(0)
+        }
+        fn integer_or(&mut self, key: &'static str, _default: i32) -> Result<i32, Error> {
+            assert_eq!(key, crate::high_torque_laf::KEY);
+            if self.unregistered {
+                return Err(openpilot_params::Error::UnknownKey(key.to_owned()).into());
+            }
+            Ok(self.high_torque_laf)
+        }
+        fn float(&mut self, _: &'static str) -> Result<f64, Error> {
+            Ok(0.)
+        }
+        fn boolean(&mut self, _: &'static str) -> Result<bool, Error> {
+            Ok(false)
+        }
+        fn string(&mut self, _: &'static str) -> Result<Option<String>, Error> {
+            Ok(None)
+        }
+        fn put_integer(&mut self, _: &'static str, _: i32) -> Result<(), Error> {
+            Ok(())
+        }
+        fn put_boolean(&mut self, _: &'static str, _: bool) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn high_torque_switch_follows_the_ten_frame_torque_refresh() {
+        let mut lateral = lateral_with_torque();
+        let mut params = SwitchParams {
+            high_torque_laf: 0,
+            unregistered: false,
+        };
+        for _ in 0..9 {
+            lateral.refresh(&mut params).unwrap();
+        }
+        assert!(!lateral.high_torque_laf);
+        params.high_torque_laf = 1;
+        // Frame 10 is the torque refresh: the change applies within 0.1 s.
+        lateral.refresh(&mut params).unwrap();
+        assert!(lateral.high_torque_laf);
+        params.high_torque_laf = 0;
+        for _ in 0..9 {
+            lateral.refresh(&mut params).unwrap();
+        }
+        assert!(lateral.high_torque_laf);
+        lateral.refresh(&mut params).unwrap();
+        assert!(!lateral.high_torque_laf);
+        // A read error (for example an unregistered key) is off, not a failed frame.
+        params.high_torque_laf = 1;
+        params.unregistered = true;
+        for _ in 0..10 {
+            lateral.refresh(&mut params).unwrap();
+        }
+        assert!(!lateral.high_torque_laf);
     }
 }

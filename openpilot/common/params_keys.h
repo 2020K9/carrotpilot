@@ -396,6 +396,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // K9LatLimitUp (실험중 맨 위): 1 = carrot-dev curvature limits (control-policy
     // drive.rs). 0 / unreadable = the normal limits.
     {"K9LatLimitUp", {PERSISTENT, INT, "0"}},
+    // K9HighTorqueNonlinearLaf (실험중): 1 = raise the torque model's lateral
+    // acceleration factor smoothly above 2.0 m/s² of desired lateral accel
+    // (controlsd/src/high_torque_laf.rs). 0 / unreadable = one linear factor.
+    {"K9HighTorqueNonlinearLaf", {PERSISTENT, INT, "0"}},
     // Kova controller (당근웹 도구 > 제어 방식): 1 = 러스트 (default), 2 = 코바.
     // controlsd and plannerd read it once at start, so a change applies from the
     // next start.

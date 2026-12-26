@@ -1,4 +1,5 @@
 use crate::{
+    config::Torque,
     interface::ControlInterface,
     lateral::{Lateral, Log, Request},
     parameters::Parameters,
@@ -74,11 +75,26 @@ impl Lateral {
             setpoint: desired_accel + low * curvature,
             measurement: actual_accel + low * actual,
         };
+        // K9HighTorqueNonlinearLaf: `interface.torque` divides the accel by
+        // `tuning.factor` for the feedforward and the P error alike, so one
+        // scaled copy keeps both terms consistent. Off, or below the ramp,
+        // keeps the stored torque untouched.
+        let base_factor = f64::from(torque.factor);
+        let factor = crate::high_torque_laf::effective_factor(
+            base_factor,
+            desired_accel,
+            self.high_torque_laf,
+        );
+        let scaled = (factor != base_factor).then(|| Torque {
+            factor: factor as f32,
+            ..torque.clone()
+        });
+        let tuning = scaled.as_ref().unwrap_or(torque);
         let [error, feedforward] = self
             .neural
             .as_mut()
             .ok_or(Error::Contract("torque response"))?
-            .response(interface, torque, input, acceleration)?;
+            .response(interface, tuning, input, acceleration)?;
         let mut step = Step::new(error, cs.speed, feedforward);
         // Filtered error rate for the D term. Kd defaults to 0, so without a
         // learned Kd this term stays exactly zero (the output is unchanged).

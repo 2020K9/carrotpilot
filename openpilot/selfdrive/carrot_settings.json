@@ -453,7 +453,8 @@
           "en": "Experimental",
           "zh": "试验中",
           "params": [
-            "K9LatLimitUp"
+            "K9LatLimitUp",
+            "K9HighTorqueNonlinearLaf"
           ]
         }
       ]
@@ -3287,6 +3288,24 @@
           "1 开启（提高限制）"
         ]
       },
+      "risk": "high"
+    },
+    {
+      "group": "조향튜닝",
+      "name": "K9HighTorqueNonlinearLaf",
+      "title": "고토크 비선형 가속계수 (실험)",
+      "descr": "0 끔(기본): 지금처럼 횡가속을 하나의 가속계수로 나눠 조향 토크를 계산합니다.\n1 켬: 원하는 횡가속이 2.0m/s²를 넘는 강한 커브에서 가속계수를 부드럽게 키워 최대 1.35배까지 계산합니다(2.0m/s² 이하 1.0배 그대로, 3.2m/s² 이상 1.35배 유지, 예: 2.1 → 2.84). 고토크에서 실제 차가 모델보다 더 잘 도는 구간이라 미리 409 토크 한도에 닿아 조향 보정 여력을 잃는 것을 늦춥니다. 피드포워드와 P 보정에 같이 적용되고, 주행 중 바꿔도 0.1초 안에 적용됩니다. 차량 토크 한도와 판다 안전 제한은 그대로입니다. 실차 미확인.",
+      "egroup": "LAT",
+      "etitle": "High-torque nonlinear accel factor (experimental)",
+      "edescr": "0 Off (default): divides lateral acceleration by one factor for the steering torque as before.\n1 On: above 2.0 m/s² of desired lateral acceleration the factor is raised smoothly, up to 1.35x (1.0x at or below 2.0 m/s², held at 1.35x from 3.2 m/s²; e.g. 2.1 → 2.84). At high torque the car answers more than the linear model predicts, so this keeps the model from reaching the 409 torque rail early and losing steering correction room. Applies to the feedforward and the P error together, and a change applies within 0.1 s while driving. Car torque limits and panda safety limits unchanged. Not vehicle-validated.",
+      "cgroup": "转向",
+      "ctitle": "高扭矩非线性加速度系数（试验）",
+      "cdescr": "0 关闭（默认）：与现在一样，用一个加速度系数计算转向力矩。\n1 开启：目标横向加速度超过 2.0m/s² 的强弯道中，将加速度系数平滑提高，最多 1.35 倍（2.0m/s² 以下保持 1.0 倍，3.2m/s² 以上保持 1.35 倍，例：2.1 → 2.84）。高扭矩时车辆实际响应高于线性模型，可减缓过早达到 409 力矩上限而失去转向修正余量的问题。同时作用于前馈和 P 修正，行驶中切换 0.1 秒内生效。车辆力矩限制与 panda 安全限制不变。未实车验证。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
       "risk": "high"
     },
     {
