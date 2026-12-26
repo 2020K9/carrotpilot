@@ -6,7 +6,7 @@
     "services_sha256": "26dad294f3735b1cf8b9edc64aac77dde817236490a47ffda2be4cd6ab48ae3a",
     "schemas": {
       "openpilot/cereal/log.capnp": {
-        "sha256": "4ecd1d30d6a688417e0b78b1848598733457e74dab18b32a5e308ea95a1d9082",
+        "sha256": "3b02158f50a4e2a1b3cd5ac60079903c66bcf3f9a3bb23cbd95b2c06ca923fa1",
         "imports": [
           "/include/c++.capnp",
           "/car.capnp",
@@ -27,7 +27,7 @@
         ]
       },
       "opendbc_repo/opendbc/car/car.capnp": {
-        "sha256": "fee2082464679f8e02ddd8b96b16ccea3a39e689246c8bb1fedc17a24f962ece",
+        "sha256": "3beef7c86b949a0f056c5c1f18dec3a627ecff0543288100910fadac66fe4433",
         "imports": [
           "/include/c++.capnp"
         ]
@@ -42,31 +42,23 @@
     "interpreter": "/lib/ld-linux-aarch64.so.1",
     "programs": {
       "carrot-web": {
-        "libgcc_s.so.1": [
-          "GCC_3.3",
-          "GCC_3.0",
-          "GCC_4.2.0"
-        ],
         "libm.so.6": [
-          "GLIBC_2.29",
-          "GLIBC_2.17"
+          "GLIBC_2.17",
+          "GLIBC_2.29"
         ],
         "libc.so.6": [
-          "GLIBC_2.32",
-          "GLIBC_2.27",
-          "GLIBC_2.38",
-          "GLIBC_2.25",
+          "GLIBC_2.17",
           "GLIBC_2.18",
-          "GLIBC_2.29",
-          "GLIBC_2.39",
-          "GLIBC_2.30",
+          "GLIBC_2.25",
+          "GLIBC_2.27",
           "GLIBC_2.28",
-          "GLIBC_2.34",
+          "GLIBC_2.29",
+          "GLIBC_2.30",
+          "GLIBC_2.32",
           "GLIBC_2.33",
-          "GLIBC_2.17"
-        ],
-        "ld-linux-aarch64.so.1": [
-          "GLIBC_2.17"
+          "GLIBC_2.34",
+          "GLIBC_2.36",
+          "GLIBC_2.39"
         ]
       },
       "carrot-collector": {
@@ -124,9 +116,9 @@
     }
   },
   "toolchain": {
-    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)\nbinary: rustc\ncommit-hash: e408947bfd200af42db322daf0fadfe7e26d3bd1\ncommit-date: 2026-03-25\nhost: aarch64-unknown-linux-gnu\nrelease: 1.94.1\nLLVM version: 21.1.8",
-    "capnp": "Cap'n Proto version 1.0.1",
-    "cxx": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)\nbinary: rustc\ncommit-hash: e408947bfd200af42db322daf0fadfe7e26d3bd1\ncommit-date: 2026-03-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.94.1\nLLVM version: 21.1.8",
+    "capnp": "Cap'n Proto version 1.1.0",
+    "cxx": "clang version 22.1.8 (zig cc 0.17.1 -target aarch64-linux-gnu.2.39)",
     "libc": "glibc 2.39",
     "node": "v24.22.1"
   },
@@ -197,11 +189,11 @@
     "pyproject.toml": "01ce32de8321ab2c34d7fcbb60c73ed25505bdbd0eb7991033ebf03b70558d92",
     "uv.lock": "e7890237e2298525248ab49164088627b9707d7110aefe9c2c9a01f3e10a5d7b"
   },
-  "build_id": "cfe83d3eb9bef25bbc124a2a28da37c23b87531d-aarch64-candidate",
-  "server_build_id": "cfe83d3eb9bef25bbc124a2a28da37c23b87531d-aarch64-candidate",
+  "build_id": "55957f5a1d029cd525130613735c38cfebbb7158-aarch64-candidate",
+  "server_build_id": "55957f5a1d029cd525130613735c38cfebbb7158-aarch64-candidate",
   "protocol_version": 1,
   "api_version": "1.0.0",
-  "openpilot_commit": "cfe83d3eb9bef25bbc124a2a28da37c23b87531d",
+  "openpilot_commit": "55957f5a1d029cd525130613735c38cfebbb7158",
   "arch": "aarch64",
   "token_rule": "0.2.0",
   "inputs_sha256": {
@@ -213,18 +205,18 @@
     "web/.node-version": "d9f318747a126ce2247661af67852b185def7789492eabfad7bba322be087c33",
     "schemas/openapi.json": "738c00e95bcb9115dd32efbec4604dbe0d8f506db5377e0795fe3bcbd8d8b0b1",
     "languages.json": "46f5510bdda495843eac5b7ea64d66edf335dceb752be027076f443f337ba2c5",
-    "schemas/cereal.lock.json": "a305c4b1929308398eca6249f9614f9c1ae6d6150fe71bbeb5d1e95883ec0059",
+    "schemas/cereal.lock.json": "e0ecae6527b38f1cf0426471422cc062805be665ae6232cae418456d6f02aade",
     "schemas/agnos.lock.json": "b25c1bc4a21c3f0fbf51b5153c502bdf534bad5c273381facc743446e13356b3",
     "uv.lock": "3d3a7e31e04e654a86ed332fb8b97d67f5648905ee0b276bc53cfbc87fe5dcdf",
-    "carrot_settings.json": "a189b355d6c790b07b6ea60a0b5dddf583a298e20201be22562d11ac6d619d70",
-    "car.capnp": "fee2082464679f8e02ddd8b96b16ccea3a39e689246c8bb1fedc17a24f962ece",
-    "big_model_catalog.py": "a35527506ed5ad033f03ae40af8a258de90ce960fd3dc47b21a548425400a98f",
+    "carrot_settings.json": "7dee95c351c0afd171f2040787cbf3fab10c18d9a094fe5b92bb37e39fa615db",
+    "car.capnp": "9816c735447f43cba9d1aeeb5861532e3427e7f8e5a1da4bb28de6146a9e2a1c",
+    "big_model_catalog.py": "9f345a55bcd95d4293e607e1a97f64043fe96fa2f15ad6e4793ea9c51b1256ae",
     "model_library.py": "c65acdb2cce93f98c899428887684a4028162ebe4422e37d0d112e2320ca2811",
-    "params_keys.h": "a2f95e367b86cd7558f5c3b684f15978214bcdb3fa2810fc29957ceea29c88c5",
-    "log.capnp": "4ecd1d30d6a688417e0b78b1848598733457e74dab18b32a5e308ea95a1d9082"
+    "params_keys.h": "a58e9291002e60659859e44ae5fb805179a7d3b8fe5e0cc1a293055ad5b53518",
+    "log.capnp": "6953d644e275fa4106330831e12f934a7c6b237b8d5651f9f933ce292094f230"
   },
   "files_sha256": {
-    "carrot-web": "cd5c8ac038d31e814b6aaba17b9d44cc6ec8b918e174688b93abdf676b3c1662",
+    "carrot-web": "66592aa8f49aef18413fd9c468af64c11bdbb25e40f467846182cf6c2b28fc97",
     "carrot-collector": "b2f49a790deefbe2f03a5db4e6136c42ec5c0117197f8e09ac3da6cb9e37cac3",
     "carrot-vision": "834756e88b42d6cf8c842d7f36c22a72001d01e869ddc5c2e849a2a9c2e25622",
     "handoff.html": "a114067e9e73216d12f8bf253a9373dd9f441fbc3c4cf1b04f34a8e028784810",
