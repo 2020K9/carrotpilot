@@ -25,7 +25,7 @@ from cluster_navi_source import NaviIpcMediaSource
 from cluster_route_replay import RouteLogParser, finite_float, frame_to_state, safe_get, safe_optional_float
 from cluster_utils import clamp
 from cluster_lat_values import LaneTextHold, applied_steer_delay_s, applied_steer_ratio, live_parameters_usable
-from cluster_lat_values import applied_torque, learned_delay, learned_torque_filtered, parse_kova_learned
+from cluster_lat_values import applied_torque, lateral_accel_value, learned_delay, learned_torque_filtered, parse_kova_learned
 
 
 def find_openpilot_root(start: Path) -> Path | None:
@@ -740,6 +740,10 @@ class OpenpilotLiveSource:
         except Exception:
             steer_torque_max = None
         try:
+            lateral_accel_mps2 = self._live_lateral_accel()
+        except Exception:
+            lateral_accel_mps2 = None
+        try:
             (d_perc, d_s), (t_perc, t_af, t_fr) = self._live_learn_values(now)
         except Exception:
             (d_perc, d_s), (t_perc, t_af, t_fr) = (None, None), (None, None, None)
@@ -787,6 +791,7 @@ class OpenpilotLiveSource:
             steering_output_normalized=steering_output_normalized,
             steering_output_kind=steering_output_kind,
             steer_torque_max=steer_torque_max,
+            lateral_accel_mps2=lateral_accel_mps2,
             fuel_gauge=fuel_gauge,
             energy_gauge_label=energy_gauge_label,
             urea_gauge=urea_gauge,
@@ -911,6 +916,27 @@ class OpenpilotLiveSource:
             self._steer_torque_max = value
             self._next_steer_torque_max_read_t = now + 1.0
         return getattr(self, "_steer_torque_max", None)
+
+    def _live_lateral_accel(self) -> float | None:
+        """K9 torque / lateral-accel bar row 2: real-time |lateral acceleration| [m/s²] (display only).
+        Primary abs(lateralControlState.torqueState.actualLateralAccel) while torque control is active (torqueState);
+        otherwise the fallback abs(controlsState.curvature * vEgo^2) (0.00 at standstill) - cluster_lat_values.
+        lateral_accel_value. None = controlsState absent / no finite data (the row blinks)."""
+        controls_state = self._service_data("controlsState") if self._service_alive("controlsState") else None
+        if controls_state is None:
+            return None
+        lateral_state = safe_get(controls_state, "lateralControlState")
+        try:
+            lateral_kind = str(lateral_state.which()) if lateral_state is not None else ""
+        except Exception:
+            lateral_kind = ""
+        torque_state = safe_get(lateral_state, "torqueState") if lateral_kind == "torqueState" else None
+        torque_active = bool(safe_get(torque_state, "active", False)) if torque_state is not None else False
+        actual = safe_optional_float(torque_state, "actualLateralAccel") if torque_active else None
+        car_state = self._service_data("carState") if self._service_alive("carState") else None
+        curvature = safe_optional_float(controls_state, "curvature")
+        v_ego = safe_optional_float(car_state, "vEgo") if car_state is not None else None
+        return lateral_accel_value(actual, torque_active, curvature, v_ego)
 
     def _live_learned_steer_ratio(self) -> float | None:
         """학습 조향비 line: liveParameters.steerRatio (display only)."""

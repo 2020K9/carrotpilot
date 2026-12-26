@@ -116,7 +116,7 @@ from cluster_taxi_meter import TaxiMeterPanel  # noqa: F401  (bd09c076 look, kep
 from cluster_taxi_c1 import C1MeterPanel
 from cluster_lat_values import (lane_gap_text, lane_offset_text, lat_values_text, torque_applied_text,
                                 learned_steer_ratio_text, torque_learned_text, learned_pid_text, learned_df_text,
-                                learned_angle_stiffness_text, learned_laneless_kova_text, TorqueLafBarWatch)
+                                learned_angle_stiffness_text, learned_laneless_kova_text, TorqueBarWatch)
 from cluster_vehicle_models import ego_model_name
 from cluster_utils import blink_visible, clamp
 
@@ -464,14 +464,14 @@ K9C_EGO_MAX_W, K9L_EGO_MAX_W = 140.0, 150.0
 K9C_ROAD_GEO = (108.0, 467.0, 1430.0 * K9C_ROAD_K, min(K9C_EGO_MAX_W, 108.0 * K9C_ROAD_K))  # horizon y, rear bumper y, KX, ego w
 K9L_ROAD_GEO = (K9_TURZX_ROAD_HORIZON_Y, K9_TURZX_ROAD_EGO_Y, K9_TURZX_ROAD_KX * K9L_ROAD_K,
                 min(K9L_EGO_MAX_W, K9_TURZX_EGO_W * K9L_ROAD_K))
-# 2026-12-26 (준이님): steering torque bar + LAF bar, 2 rows at the K9 3-panel HUD middle scene bottom-left
+# 2026-12-26 (준이님): steering torque bar + real-time lateral acceleration bar, 2 rows at the K9 3-panel HUD middle scene bottom-left
 # (below km/h, left of my K9). Screen design px (1920 x 480): 392 = middle scene left edge (left list ends 376), right
 # end 744 stays left of the ego lane line (>= 753 at the panel bottom) and my K9 sprite (827 .. 957); right block
 # starts 1408. Box 352 x 90: a number line + a full-width bar under it per row (text 24 px, bar 9 px).
 K9_TORQUE_PANEL_X0, K9_TORQUE_PANEL_Y0 = 392.0, 378.0
 K9_TORQUE_PANEL_X1, K9_TORQUE_PANEL_Y1 = 744.0, 468.0
 K9_TORQUE_PANEL_PAD = 12.0
-K9_TORQUE_ROW_BASE0, K9_TORQUE_ROW_STEP = 405.0, 43.0   # text baselines: torque row, LAF row
+K9_TORQUE_ROW_BASE0, K9_TORQUE_ROW_STEP = 405.0, 43.0   # text baselines: torque row, lateral accel row
 K9_TORQUE_BAR_DY, K9_TORQUE_BAR_H = 5.0, 9.0            # bar top below the text baseline, bar height
 K9_TORQUE_TEXT_SIZE = 24.0
 K9_TORQUE_COLOR_GREEN = (90, 220, 110)
@@ -8775,8 +8775,8 @@ class ClusterUiRenderer:
             rl.draw_text_ex(font, text, rl.Vector2(float(round(x)), dy + 1.0), fs, 0.0, rl.Color(0, 0, 0, 150))
             rl.draw_text_ex(font, text, rl.Vector2(float(round(x)), dy), fs, 0.0, rl_color(color))
 
-    def _k9l_torque_laf_rect(self) -> tuple[float, float, float, float]:
-        """2026-12-26: screen box (design px) of the K9 torque / LAF 2-row bar panel. Inside the middle scene
+    def _k9l_torque_panel_rect(self) -> tuple[float, float, float, float]:
+        """2026-12-26: screen box (design px) of the K9 torque / lateral acceleration 2-row bar panel. Inside the middle scene
         (x >= 392), clear of the left list (32..376), the ego lane line (>= 753 at the panel bottom), my K9
         sprite (827..957) and the right block (1408..1888)."""
         return K9_TORQUE_PANEL_X0, K9_TORQUE_PANEL_Y0, K9_TORQUE_PANEL_X1, K9_TORQUE_PANEL_Y1
@@ -8800,20 +8800,20 @@ class ClusterUiRenderer:
         else:
             rl.draw_rectangle_rec(rl.Rectangle(x, y, max(2.0, fill_w), h), rl_color(color))
 
-    def _k9l_draw_torque_laf(self, state: ClusterUiState) -> None:
+    def _k9l_draw_torque_bars(self, state: ClusterUiState) -> None:
         """2026-12-26 (준이님): K9 3-panel HUD middle scene bottom-left (below km/h, left of my car) - steering torque
-        bar + LAF bar, 2 rows with their numbers (number colour = bar colour). Display only:
+        bar + real-time lateral acceleration bar, 2 rows with their numbers (number colour = bar colour). Display only:
           row 1 |torqueOutputCan| / CustomSteerMax (0 = 409): 0..74 % green, 75..97 % orange, 98..100 % red;
                 a release from >= 75 % to < 5 % blinks THIS row red for 2.8 s (row 2 keeps its colour)
-          row 2 applied LAF 1.70..2.50: >= 2.00 green, 1.71..1.99 orange, <= 1.70 red; invalid LAF data blinks
-                THIS row only (cluster_lat_values.TorqueLafBarWatch)."""
-        watch = getattr(self, "_k9_torque_laf_watch", None)
+          row 2 real-time lateral acceleration |a_lat| [m/s²] 0.00..3.00: 0.00..1.99 green, 2.00..2.69 orange,
+                >= 2.70 red; missing / invalid data blinks THIS row only (cluster_lat_values.TorqueBarWatch)."""
+        watch = getattr(self, "_k9_torque_bar_watch", None)
         if watch is None:
-            watch = self._k9_torque_laf_watch = TorqueLafBarWatch()
+            watch = self._k9_torque_bar_watch = TorqueBarWatch()
         rows = watch.update(time.monotonic(), getattr(state, "steering_output", None),
                             getattr(state, "steering_output_kind", None), getattr(state, "steer_torque_max", None),
-                            getattr(state, "torque_learn_lat_accel_factor", None))
-        x0, y0, x1, y1 = self._k9l_torque_laf_rect()
+                            getattr(state, "lateral_accel_mps2", None))
+        x0, y0, x1, y1 = self._k9l_torque_panel_rect()
         self._rounded_rect(x0, y0, x1 - x0, y1 - y0, 10.0, K9_TORQUE_PANEL_FILL, K9_TORQUE_PANEL_EDGE, 1.0)
         xa, bar_w = x0 + K9_TORQUE_PANEL_PAD, (x1 - x0) - 2.0 * K9_TORQUE_PANEL_PAD
         for i, row in enumerate(rows):
@@ -8861,7 +8861,7 @@ class ClusterUiRenderer:
             self._k9l_draw_left(state)
         with self._k9_shift(K9L_SWAP_RIGHT_DX):
             self._k9l_draw_right(state)
-        self._k9l_draw_torque_laf(state)   # 2026-12-26: torque + LAF 2-row bar, middle scene bottom-left
+        self._k9l_draw_torque_bars(state)   # 2026-12-26: torque + lateral accel 2-row bar, middle scene bottom-left
         self._k9l_draw_drive_badges(state)
 
     def _k9l_draw_drive_badges(self, state: ClusterUiState) -> None:

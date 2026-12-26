@@ -1,15 +1,17 @@
-"""K9 3-panel external HUD: steering torque bar + LAF (lat accel factor) bar, 2 rows (준이님 2026-12-26).
+"""K9 3-panel external HUD: steering torque bar + real-time lateral acceleration bar, 2 rows (준이님 2026-12-26).
 
-Pure unit checks (no GL): the row colours / numbers / independent blink timers of cluster_lat_values.TorqueLafBarWatch,
-the panel box against the K9 scene layout (left list, ego lane line, my K9 sprite, right block), the renderer wiring
-(_k9l_draw_hud -> _k9l_draw_torque_laf) and the one snapshot Param the Jetson HUD needs (CustomSteerMax).
+Pure unit checks (no GL): the row colours / numbers / independent blink timers of cluster_lat_values.TorqueBarWatch,
+the live value selection (lateral_accel_value: actualLateralAccel while torque control is active, else the
+curvature * vEgo^2 fallback), the panel box against the K9 scene layout (left list, ego lane line, my K9 sprite,
+right block), the renderer wiring (_k9l_draw_hud -> _k9l_draw_torque_bars) and the one snapshot Param the Jetson HUD
+needs for row 1 (CustomSteerMax).
 
 Spec:
   row 1 steering torque 0..409 (Params CustomSteerMax when set, 0 = 409): 0..74 % green, 75..97 % orange,
         98..100 % fixed red (no blink); a release from >= 75 % to < 5 % (even 1-2 frames, even when it re-engages at
-        once) blinks THIS row red for 2.5..3 s (2.8 s) - the LAF row keeps its colour.
-  row 2 applied LAF 1.70 (0 % bar) .. 2.50 (100 % bar): >= 2.00 green, 1.71..1.99 orange, <= 1.70 fixed red;
-        invalid LAF data (None / non-finite / <= 0 / > 10) blinks THIS row only.
+        once) blinks THIS row red for 2.5..3 s (2.8 s) - the lateral acceleration row keeps its colour.
+  row 2 real-time lateral acceleration [m/s²] 0.00 (0 % bar) .. 3.00 (100 % bar): 0.00..1.99 green,
+        2.00..2.69 orange, >= 2.70 red; missing / invalid data blinks THIS row only.
 The number colour is always the bar colour of that row.
 """
 import math
@@ -25,20 +27,20 @@ sys.path.insert(0, str(CLUSTER))
 sys.path.insert(0, str(JETLINK))
 
 import cluster_lat_values as lv  # noqa: E402
-from cluster_lat_values import K9BarRow, TorqueLafBarWatch, k9_torque_limit  # noqa: E402
+from cluster_lat_values import K9BarRow, TorqueBarWatch, k9_torque_limit, lateral_accel_value  # noqa: E402
 
 
-def _rows(t, torque=0.0, kind="torque", limit=None, laf=2.20, watch=None):
-  w = watch or TorqueLafBarWatch()
-  return w.update(t, torque, kind, limit, laf)
+def _rows(t, torque=0.0, kind="torque", limit=None, lat=1.20, watch=None):
+  w = watch or TorqueBarWatch()
+  return w.update(t, torque, kind, limit, lat)
 
 
 def _torque(torque, kind="torque", limit=None, t=0.0):
   return _rows(t, torque=torque, kind=kind, limit=limit)[0]
 
 
-def _laf(laf, t=0.0):
-  return _rows(t, torque=0.0, kind="torque", laf=laf)[1]
+def _lat(lat, t=0.0):
+  return _rows(t, torque=0.0, kind="torque", lat=lat)[1]
 
 
 # ---- row 1: steering torque -------------------------------------------------------------------------------------
@@ -83,120 +85,204 @@ def test_torque_missing_or_not_torque_control_shows_dashes_without_blink(torque,
          (False, "토크 --", 0.0, "dim", False, False)
 
 
-# ---- row 2: LAF ------------------------------------------------------------------------------------------------
+# ---- row 2: real-time lateral acceleration [m/s²] --------------------------------------------------------------
 
-@pytest.mark.parametrize("laf, level, text, fraction", (
-    (2.50, "green", "가속 2.50", 1.0),
-    (2.745, "green", "가속 2.75", 1.0),             # above 2.50: full bar
-    (2.00, "green", "가속 2.00", (2.00 - 1.70) / 0.80),
-    (2.10, "green", "가속 2.10", 0.5),
-    (1.99, "orange", "가속 1.99", (1.99 - 1.70) / 0.80),
-    (1.90, "orange", "가속 1.90", 0.25),
-    (1.71, "orange", "가속 1.71", (1.71 - 1.70) / 0.80),
-    (1.704, "red", "가속 1.70", (1.704 - 1.70) / 0.80),   # 1.704 shows 1.70 -> red, bar just off the bottom
-    (1.70, "red", "가속 1.70", 0.0),
-    (1.50, "red", "가속 1.50", 0.0),                # bar bottom
+@pytest.mark.parametrize("accel, level, text, fraction", (
+    (0.00, "green", "횡가속 0.00 m/s²", 0.0),
+    (0.42, "green", "횡가속 0.42 m/s²", 0.42 / 3.0),
+    (1.42, "green", "횡가속 1.42 m/s²", 1.42 / 3.0),
+    (1.99, "green", "횡가속 1.99 m/s²", 1.99 / 3.0),
+    (1.994, "green", "횡가속 1.99 m/s²", 1.994 / 3.0),       # shows 1.99 -> green
+    (1.995, "orange", "횡가속 2.00 m/s²", 1.995 / 3.0),      # shows 2.00 -> orange
+    (2.00, "orange", "횡가속 2.00 m/s²", 2.00 / 3.0),
+    (2.35, "orange", "횡가속 2.35 m/s²", 2.35 / 3.0),
+    (2.69, "orange", "횡가속 2.69 m/s²", 2.69 / 3.0),
+    (2.695, "red", "횡가속 2.70 m/s²", 2.695 / 3.0),         # shows 2.70 -> red
+    (2.70, "red", "횡가속 2.70 m/s²", 2.70 / 3.0),
+    (3.00, "red", "횡가속 3.00 m/s²", 1.0),
+    (4.20, "red", "횡가속 4.20 m/s²", 1.0),                  # above 3.00: full bar, red
+    (-1.42, "green", "횡가속 1.42 m/s²", 1.42 / 3.0),        # direction sign dropped: magnitude
 ))
-def test_laf_thresholds_text_and_bar(laf, level, text, fraction):
-  row = _laf(laf)
+def test_lat_accel_thresholds_text_and_bar(accel, level, text, fraction):
+  row = _lat(accel)
   assert row.valid and row.level == level and row.text == text
   assert row.fraction == pytest.approx(fraction, abs=1e-3)
-  assert row.blink is False and row.blink_on is False   # <= 1.70 is fixed red, not a blink
+  assert row.blink is False and row.blink_on is False
+  assert (lv.K9_LATACCEL_BAR_MIN, lv.K9_LATACCEL_BAR_MAX) == (0.0, 3.0)
+  assert (lv.K9_LATACCEL_ORANGE_MIN, lv.K9_LATACCEL_RED_MIN) == (2.00, 2.70)
 
 
-@pytest.mark.parametrize("laf", (None, float("nan"), float("inf"), -float("inf"), 0.0, -1.0, 10.1, 100.0))
-def test_laf_invalid_data_blinks_the_laf_row_only(laf):
-  watch = TorqueLafBarWatch()
-  torque_row, laf_row = watch.update(100.0, torque=100.0, torque_kind="torque", laf=laf)   # torque 24 % green
-  assert laf_row.valid is False and laf_row.text == "가속 --" and laf_row.fraction == 0.0 and laf_row.level == "dim"
-  assert laf_row.blink is True and laf_row.blink_on is True
+@pytest.mark.parametrize("accel", (None, float("nan"), float("inf"), -float("inf")))
+def test_lat_accel_invalid_data_blinks_the_lat_row_only(accel):
+  watch = TorqueBarWatch()
+  torque_row, lat_row = watch.update(100.0, torque=100.0, torque_kind="torque", lat_accel=accel)   # torque 24 % green
+  assert lat_row.valid is False and lat_row.text == "횡가속 --" and lat_row.fraction == 0.0 and lat_row.level == "dim"
+  assert lat_row.blink is True and lat_row.blink_on is True
   assert torque_row.valid and torque_row.level == "green" and torque_row.blink is False   # independent
+
+
+# ---- live value: actualLateralAccel primary, curvature * vEgo^2 fallback ----------------------------------------
+
+def test_live_value_uses_actual_lateral_accel_while_torque_control_is_active():
+  # active torqueState: primary wins, curvature / vEgo are ignored (even at standstill steering angle gives accel)
+  assert lateral_accel_value(1.42, True, 0.003, 0.0) == pytest.approx(1.42)
+  assert lateral_accel_value(-1.42, True, 0.0, 0.0) == pytest.approx(1.42)        # magnitude
+  assert lateral_accel_value(0.0, True, 0.003, 20.0) == pytest.approx(0.0)
+  # active torqueState without a usable actualLateralAccel is abnormal -> None (blinks), no silent fallback
+  assert lateral_accel_value(None, True, 0.003, 20.0) is None
+  assert lateral_accel_value(float("nan"), True, 0.003, 20.0) is None
+
+
+def test_live_value_falls_back_to_curvature_times_v_ego_squared_when_torque_state_absent_or_inactive():
+  # curvature [1/m] * vEgo^2 [m²/s²] = m/s²; 0.002 * 20^2 = 0.8
+  assert lateral_accel_value(0.0, False, 0.002, 20.0) == pytest.approx(0.8)
+  assert lateral_accel_value(None, False, -0.002, 40.0) == pytest.approx(3.2)     # magnitude
+  assert lateral_accel_value(None, None, 0.002, 20.0) == pytest.approx(0.8)       # torque_active unknown
+  # standstill: 0.00
+  assert lateral_accel_value(None, False, 0.005, 0.0) == pytest.approx(0.0)
+  assert lateral_accel_value(None, False, 0.005, -1.0) == pytest.approx(0.0)
+  # no finite source data -> None (blinks)
+  assert lateral_accel_value(None, False, None, 20.0) is None
+  assert lateral_accel_value(None, False, 0.002, None) is None
+  assert lateral_accel_value(None, False, float("nan"), 20.0) is None
+  assert lateral_accel_value(None, False, 0.002, float("inf")) is None
+
+
+class _FakeLateralState:
+  def __init__(self, kind, torque_state=None):
+    self._kind = kind
+    self.torqueState = torque_state
+
+  def which(self):
+    return self._kind
+
+
+class _FakeSM:
+  def __init__(self, data, alive=None):
+    self.data = data
+    self.alive = dict(alive or {})
+
+  def __getitem__(self, key):
+    return self.data[key]
+
+
+def _live_source(controls_state, car_state, alive=None):
+  from cluster_live import OpenpilotLiveSource
+  src = object.__new__(OpenpilotLiveSource)
+  src.sm = _FakeSM({"controlsState": controls_state, "carState": car_state}, alive)
+  return src
+
+
+def test_live_source_reads_actual_lateral_accel_then_curvature_fallback():
+  cs_active = NS(lateralControlState=_FakeLateralState("torqueState", NS(active=True, actualLateralAccel=-1.84)),
+                 curvature=0.003)
+  src = _live_source(cs_active, NS(vEgo=0.0), {"controlsState": True, "carState": True})
+  assert src._live_lateral_accel() == pytest.approx(1.84)           # actualLateralAccel while active
+
+  cs_inactive = NS(lateralControlState=_FakeLateralState("torqueState", NS(active=False, actualLateralAccel=0.5)),
+                   curvature=0.002)
+  src = _live_source(cs_inactive, NS(vEgo=20.0), {"controlsState": True, "carState": True})
+  assert src._live_lateral_accel() == pytest.approx(0.8)            # inactive -> fallback
+
+  cs_pid = NS(lateralControlState=_FakeLateralState("pidState"), curvature=-0.002)
+  src = _live_source(cs_pid, NS(vEgo=30.0), {"controlsState": True, "carState": True})
+  assert src._live_lateral_accel() == pytest.approx(1.8)            # no torqueState -> fallback
+
+  cs_stop = NS(lateralControlState=_FakeLateralState("torqueState", NS(active=False, actualLateralAccel=0.0)),
+               curvature=0.01)
+  src = _live_source(cs_stop, NS(vEgo=0.0), {"controlsState": True, "carState": True})
+  assert src._live_lateral_accel() == pytest.approx(0.0)            # standstill -> 0.00
+
+  src = _live_source(cs_pid, NS(vEgo=30.0), {"controlsState": False, "carState": True})
+  assert src._live_lateral_accel() is None                          # controlsState not alive -> blink
+  src = _live_source(cs_pid, NS(vEgo=30.0), {"controlsState": True, "carState": False})
+  assert src._live_lateral_accel() is None                          # carState (vEgo) not alive -> no fallback
 
 
 # ---- blink timing ----------------------------------------------------------------------------------------------
 
 def test_torque_release_blinks_2_8s_and_reengage_keeps_it():
-  watch = TorqueLafBarWatch()
-  r = watch.update(0.0, torque=312.0, torque_kind="torque", laf=2.20)     # 76 % orange
+  watch = TorqueBarWatch()
+  r = watch.update(0.0, torque=312.0, torque_kind="torque", lat_accel=1.20)     # 76 % orange
   assert r[0].level == "orange" and r[0].blink is False
-  r = watch.update(0.1, torque=0.0, torque_kind="torque", laf=2.20)       # released -> trigger
+  r = watch.update(0.1, torque=0.0, torque_kind="torque", lat_accel=1.20)       # released -> trigger
   assert r[0].blink is True and r[0].blink_on is True                     # red on the trigger frame
-  assert r[1].level == "green" and r[1].blink is False                    # LAF keeps its colour
+  assert r[1].level == "green" and r[1].blink is False                    # lat accel row keeps its colour
   # 0.4 s period, 0.2 s on: on 0.1..0.3, off 0.3..0.5, on 0.5..0.7
-  assert watch.update(0.25, torque=0.0, torque_kind="torque", laf=2.20)[0].blink_on is True
-  assert watch.update(0.35, torque=0.0, torque_kind="torque", laf=2.20)[0].blink_on is False
-  assert watch.update(0.51, torque=0.0, torque_kind="torque", laf=2.20)[0].blink_on is True
-  assert watch.update(0.71, torque=0.0, torque_kind="torque", laf=2.20)[0].blink_on is False
+  assert watch.update(0.25, torque=0.0, torque_kind="torque", lat_accel=1.20)[0].blink_on is True
+  assert watch.update(0.35, torque=0.0, torque_kind="torque", lat_accel=1.20)[0].blink_on is False
+  assert watch.update(0.51, torque=0.0, torque_kind="torque", lat_accel=1.20)[0].blink_on is True
+  assert watch.update(0.71, torque=0.0, torque_kind="torque", lat_accel=1.20)[0].blink_on is False
   # 2.5 .. 3 s: still blinking at 2.89 s (0.1 + 2.79), over at 2.91 s (0.1 + 2.81)
-  assert watch.update(2.89, torque=0.0, torque_kind="torque", laf=2.20)[0].blink is True
-  assert watch.update(2.91, torque=0.0, torque_kind="torque", laf=2.20)[0].blink is False
+  assert watch.update(2.89, torque=0.0, torque_kind="torque", lat_accel=1.20)[0].blink is True
+  assert watch.update(2.91, torque=0.0, torque_kind="torque", lat_accel=1.20)[0].blink is False
   assert 2.5 <= lv.K9_TORQUE_ERROR_HOLD_S <= 3.0
 
 
 def test_one_or_two_frame_drop_then_immediate_reengage_still_blinks_the_full_hold():
-  watch = TorqueLafBarWatch()
-  watch.update(0.0, torque=312.0, torque_kind="torque", laf=2.20)         # 76 %
-  r = watch.update(0.1, torque=10.0, torque_kind="torque", laf=2.20)      # 2.4 % for one frame
+  watch = TorqueBarWatch()
+  watch.update(0.0, torque=312.0, torque_kind="torque", lat_accel=1.20)         # 76 %
+  r = watch.update(0.1, torque=10.0, torque_kind="torque", lat_accel=1.20)      # 2.4 % for one frame
   assert r[0].blink is True and r[0].blink_on is True
-  r = watch.update(0.2, torque=312.0, torque_kind="torque", laf=2.20)     # back to 76 % at once
+  r = watch.update(0.2, torque=312.0, torque_kind="torque", lat_accel=1.20)     # back to 76 % at once
   assert r[0].blink is True and r[0].blink_on is True                     # red, not orange, on the on-phase
   assert r[0].level == "orange"
-  r = watch.update(1.0, torque=312.0, torque_kind="torque", laf=2.20)
+  r = watch.update(1.0, torque=312.0, torque_kind="torque", lat_accel=1.20)
   assert r[0].blink is True
-  r = watch.update(2.95, torque=312.0, torque_kind="torque", laf=2.20)    # 2.85 s after the drop
+  r = watch.update(2.95, torque=312.0, torque_kind="torque", lat_accel=1.20)    # 2.85 s after the drop
   assert r[0].blink is False
 
 
 def test_release_needs_high_torque_before_and_a_real_drop():
   # 74 % -> 0 : not high torque before
-  w = TorqueLafBarWatch()
-  w.update(0.0, torque=303.0, torque_kind="torque", laf=2.2)
-  assert w.update(0.1, torque=0.0, torque_kind="torque", laf=2.2)[0].blink is False
+  w = TorqueBarWatch()
+  w.update(0.0, torque=303.0, torque_kind="torque", lat_accel=1.2)
+  assert w.update(0.1, torque=0.0, torque_kind="torque", lat_accel=1.2)[0].blink is False
   # 80 % -> 6 % : a drop, but not released (< 5 %)
-  w = TorqueLafBarWatch()
-  w.update(0.0, torque=327.0, torque_kind="torque", laf=2.2)
-  assert w.update(0.1, torque=25.0, torque_kind="torque", laf=2.2)[0].blink is False
+  w = TorqueBarWatch()
+  w.update(0.0, torque=327.0, torque_kind="torque", lat_accel=1.2)
+  assert w.update(0.1, torque=25.0, torque_kind="torque", lat_accel=1.2)[0].blink is False
   # 80 % -> 4.9 % : released
-  w = TorqueLafBarWatch()
-  w.update(0.0, torque=327.0, torque_kind="torque", laf=2.2)
-  assert w.update(0.1, torque=20.0, torque_kind="torque", laf=2.2)[0].blink is True
+  w = TorqueBarWatch()
+  w.update(0.0, torque=327.0, torque_kind="torque", lat_accel=1.2)
+  assert w.update(0.1, torque=20.0, torque_kind="torque", lat_accel=1.2)[0].blink is True
   # 99 % -> 0 : released too
-  w = TorqueLafBarWatch()
-  w.update(0.0, torque=405.0, torque_kind="torque", laf=2.2)
-  assert w.update(0.1, torque=0.0, torque_kind="torque", laf=2.2)[0].blink is True
+  w = TorqueBarWatch()
+  w.update(0.0, torque=405.0, torque_kind="torque", lat_accel=1.2)
+  assert w.update(0.1, torque=0.0, torque_kind="torque", lat_accel=1.2)[0].blink is True
   # a frame gap (> 1 s: HUD not drawn meanwhile) is not a release edge
-  w = TorqueLafBarWatch()
-  w.update(0.0, torque=327.0, torque_kind="torque", laf=2.2)
-  assert w.update(2.0, torque=0.0, torque_kind="torque", laf=2.2)[0].blink is False
+  w = TorqueBarWatch()
+  w.update(0.0, torque=327.0, torque_kind="torque", lat_accel=1.2)
+  assert w.update(2.0, torque=0.0, torque_kind="torque", lat_accel=1.2)[0].blink is False
   # invalid torque in between forgets the previous value too
-  w = TorqueLafBarWatch()
-  w.update(0.0, torque=327.0, torque_kind="torque", laf=2.2)
-  w.update(0.1, torque=None, torque_kind="torque", laf=2.2)
-  assert w.update(0.2, torque=0.0, torque_kind="torque", laf=2.2)[0].blink is False
+  w = TorqueBarWatch()
+  w.update(0.0, torque=327.0, torque_kind="torque", lat_accel=1.2)
+  w.update(0.1, torque=None, torque_kind="torque", lat_accel=1.2)
+  assert w.update(0.2, torque=0.0, torque_kind="torque", lat_accel=1.2)[0].blink is False
 
 
-def test_laf_invalid_blink_holds_then_stops_and_is_independent_of_torque_blink():
-  watch = TorqueLafBarWatch()
-  r = watch.update(0.0, torque=312.0, torque_kind="torque", laf=None)     # LAF invalid, torque 76 % orange
+def test_lat_accel_invalid_blink_holds_then_stops_and_is_independent_of_torque_blink():
+  watch = TorqueBarWatch()
+  r = watch.update(0.0, torque=312.0, torque_kind="torque", lat_accel=None)     # lat invalid, torque 76 % orange
   assert r[1].blink is True and r[1].blink_on is True
   assert r[0].blink is False and r[0].level == "orange"                   # torque row untouched
   # kept while invalid: phase toggles, timer moves on
-  r = watch.update(0.25, torque=312.0, torque_kind="torque", laf=None)
+  r = watch.update(0.25, torque=312.0, torque_kind="torque", lat_accel=None)
   assert r[1].blink is True and r[1].blink_on is False
-  r = watch.update(0.45, torque=312.0, torque_kind="torque", laf=None)
+  r = watch.update(0.45, torque=312.0, torque_kind="torque", lat_accel=None)
   assert r[1].blink is True and r[1].blink_on is True
-  # data back at 2.0 s: holds 2.8 s from the last invalid sample (0.45 + 2.8 = 3.25 s), then normal again
-  r = watch.update(2.0, torque=312.0, torque_kind="torque", laf=2.20)
+  # data back at 1.2 s: holds 2.8 s from the last invalid sample (0.45 + 2.8 = 3.25 s), then normal again
+  r = watch.update(1.2, torque=312.0, torque_kind="torque", lat_accel=1.20)
   assert r[1].valid and r[1].level == "green" and r[1].blink is True
-  r = watch.update(3.24, torque=312.0, torque_kind="torque", laf=2.20)
+  r = watch.update(3.24, torque=312.0, torque_kind="torque", lat_accel=1.20)
   assert r[1].blink is True
-  r = watch.update(3.26, torque=312.0, torque_kind="torque", laf=2.20)
-  assert r[1].blink is False
-  # LAF invalid does not touch a torque blink running at the same time, and the phase anchors stay separate
-  watch = TorqueLafBarWatch()
-  watch.update(0.0, torque=327.0, torque_kind="torque", laf=2.20)         # 80 %
-  watch.update(0.1, torque=0.0, torque_kind="torque", laf=None)           # torque release + LAF invalid
-  r = watch.update(0.41, torque=0.0, torque_kind="torque", laf=2.20)      # torque 0.31 s (off), LAF 0.31 s (off), valid now
+  r = watch.update(3.26, torque=312.0, torque_kind="torque", lat_accel=2.80)     # red while the blink is over
+  assert r[1].blink is False and r[1].level == "red"
+  # lat invalid does not touch a torque blink running at the same time, and the phase anchors stay separate
+  watch = TorqueBarWatch()
+  watch.update(0.0, torque=327.0, torque_kind="torque", lat_accel=1.20)         # 80 %
+  watch.update(0.1, torque=0.0, torque_kind="torque", lat_accel=None)           # torque release + lat invalid
+  r = watch.update(0.41, torque=0.0, torque_kind="torque", lat_accel=1.20)      # torque 0.31 s (off), lat 0.31 s (off), valid now
   assert r[0].blink is True and r[0].blink_on is False
   assert r[1].blink is True and r[1].blink_on is False
 
@@ -210,7 +296,7 @@ def _renderer():
 
 def test_panel_box_is_middle_bottom_left_free_of_panels_ego_and_ego_lane():
   cr, r = _renderer()
-  x0, y0, x1, y1 = r._k9l_torque_laf_rect()
+  x0, y0, x1, y1 = r._k9l_torque_panel_rect()
   assert (x0, y0, x1, y1) == (cr.K9_TORQUE_PANEL_X0, cr.K9_TORQUE_PANEL_Y0, cr.K9_TORQUE_PANEL_X1, cr.K9_TORQUE_PANEL_Y1)
   # middle scene: starts at its left edge (392), inside the scene and the screen bottom
   assert x0 == cr.K9L_SCENE_X0 and x1 <= cr.K9L_SCENE_X1 and y0 < y1 <= cr.DESIGN_HEIGHT - 8.0
@@ -251,11 +337,12 @@ def test_panel_box_is_middle_bottom_left_free_of_panels_ego_and_ego_lane():
 def test_row_texts_fit_the_panel_and_bars_run_inside_it():
   cr, r = _renderer()
   from PIL import ImageFont
-  x0, y0, x1, y1 = r._k9l_torque_laf_rect()
+  x0, y0, x1, y1 = r._k9l_torque_panel_rect()
   inner_w = (x1 - x0) - 2.0 * cr.K9_TORQUE_PANEL_PAD
   kr = ImageFont.truetype(str(cr.K9L_KR_FONT_PATH), round(cr.K9_TORQUE_TEXT_SIZE * cr.K9L_KR_INK))
-  for text in ("토크 409/409 · 100%", "토크 312/409 · 76%", "토크 0/409 · 0%", "가속 2.50", "가속 10.00",
-               "토크 --", "가속 --"):
+  for text in ("토크 409/409 · 100%", "토크 312/409 · 76%", "토크 0/409 · 0%",
+               "횡가속 0.00 m/s²", "횡가속 1.42 m/s²", "횡가속 2.70 m/s²", "횡가속 3.00 m/s²", "횡가속 4.20 m/s²",
+               "횡가속 --", "토크 --"):
     assert kr.getlength(text) <= inner_w, (text, kr.getlength(text), inner_w)
   # text rows and bars stay inside the box (cap height ~ 0.71 x size x ink)
   cap = 0.71 * cr.K9_TORQUE_TEXT_SIZE * cr.K9L_KR_INK
@@ -283,14 +370,14 @@ def test_renderer_draws_two_rows_with_bar_coloured_numbers(monkeypatch):
   r._k9l_text = lambda text, x, y, size, color, **k: texts.append((text, x, k.get("base"), size, color))
   r._k9l_torque_bar = lambda *a: bars.append(a)
 
-  state = lambda torque, laf: SimpleNamespace(steering_output=torque, steering_output_kind="torque",
-                                              steer_torque_max=None, torque_learn_lat_accel_factor=laf)
-  r._k9l_draw_torque_laf(state(-312.0, 2.17))                    # 76 % orange, LAF 2.17 green
-  x0, y0, x1, y1 = r._k9l_torque_laf_rect()
+  state = lambda torque, lat: SimpleNamespace(steering_output=torque, steering_output_kind="torque",
+                                              steer_torque_max=None, lateral_accel_mps2=lat)
+  r._k9l_draw_torque_bars(state(-312.0, 1.17))                    # 76 % orange, 횡가속 1.17 green
+  x0, y0, x1, y1 = r._k9l_torque_panel_rect()
   assert rects[0][:4] == (x0, y0, x1 - x0, y1 - y0)              # the panel box first
   assert texts == [("토크 312/409 · 76%", x0 + cr.K9_TORQUE_PANEL_PAD, cr.K9_TORQUE_ROW_BASE0,
                     cr.K9_TORQUE_TEXT_SIZE, cr.K9_TORQUE_COLOR_ORANGE),
-                   ("가속 2.17", x0 + cr.K9_TORQUE_PANEL_PAD, cr.K9_TORQUE_ROW_BASE0 + cr.K9_TORQUE_ROW_STEP,
+                   ("횡가속 1.17 m/s²", x0 + cr.K9_TORQUE_PANEL_PAD, cr.K9_TORQUE_ROW_BASE0 + cr.K9_TORQUE_ROW_STEP,
                     cr.K9_TORQUE_TEXT_SIZE, cr.K9_TORQUE_COLOR_GREEN)]
   assert len(bars) == 2
   for i, (bar_x, bar_y, bar_w, bar_h, fraction, color) in enumerate(bars):
@@ -298,27 +385,31 @@ def test_renderer_draws_two_rows_with_bar_coloured_numbers(monkeypatch):
     assert bar_y == cr.K9_TORQUE_ROW_BASE0 + i * cr.K9_TORQUE_ROW_STEP + cr.K9_TORQUE_BAR_DY
     assert bar_h == cr.K9_TORQUE_BAR_H and 0.0 <= fraction <= 1.0
   assert bars[0][4] == pytest.approx(312.0 / 409.0) and bars[0][5] == cr.K9_TORQUE_COLOR_ORANGE
-  assert bars[1][4] == pytest.approx((2.17 - 1.70) / 0.80) and bars[1][5] == cr.K9_TORQUE_COLOR_GREEN
+  assert bars[1][4] == pytest.approx(1.17 / 3.0) and bars[1][5] == cr.K9_TORQUE_COLOR_GREEN
 
-  # release from 76 % to 0 %: on-phase red (number and bar), LAF stays green
+  # release from 76 % to 0 %: on-phase red (number and bar), lat accel row stays green
   clock["t"] = 500.1
-  r._k9l_draw_torque_laf(state(0.0, 2.17))
+  r._k9l_draw_torque_bars(state(0.0, 1.17))
   assert texts[-2][4] == cr.K9_TORQUE_COLOR_RED and bars[-2][5] == cr.K9_TORQUE_COLOR_RED
   assert texts[-1][4] == cr.K9_TORQUE_COLOR_GREEN and bars[-1][5] == cr.K9_TORQUE_COLOR_GREEN
   # off-phase: back to the row's normal colour
   clock["t"] = 500.35
-  r._k9l_draw_torque_laf(state(0.0, 2.17))
+  r._k9l_draw_torque_bars(state(0.0, 1.17))
   assert texts[-2][4] == cr.K9_TORQUE_COLOR_GREEN
-  # 98 % + : fixed red, no blink after the timer
+  # 98 % + torque and >= 2.70 m/s² lat accel: fixed red, no blink after the timer
   clock["t"] = 504.0
-  r._k9l_draw_torque_laf(state(409.0, 1.70))
+  r._k9l_draw_torque_bars(state(409.0, 2.80))
   assert texts[-2][4] == cr.K9_TORQUE_COLOR_RED and bars[-2][5] == cr.K9_TORQUE_COLOR_RED
-  assert texts[-1][4] == cr.K9_TORQUE_COLOR_RED and bars[-1][5] == cr.K9_TORQUE_COLOR_RED
-  # invalid LAF only: LAF row red on the on-phase, torque row keeps its colour
+  assert texts[-1][0] == "횡가속 2.80 m/s²" and texts[-1][4] == cr.K9_TORQUE_COLOR_RED and bars[-1][5] == cr.K9_TORQUE_COLOR_RED
+  # orange band 2.00 .. 2.69
+  clock["t"] = 504.05
+  r._k9l_draw_torque_bars(state(100.0, 2.35))
+  assert texts[-1][4] == cr.K9_TORQUE_COLOR_ORANGE and bars[-1][5] == cr.K9_TORQUE_COLOR_ORANGE
+  # invalid lat accel only: lat row red on the on-phase, torque row keeps its colour
   clock["t"] = 504.1
-  r._k9l_draw_torque_laf(state(100.0, None))
+  r._k9l_draw_torque_bars(state(100.0, None))
   assert texts[-2][4] == cr.K9_TORQUE_COLOR_GREEN
-  assert texts[-1][0] == "가속 --" and texts[-1][4] == cr.K9_TORQUE_COLOR_RED
+  assert texts[-1][0] == "횡가속 --" and texts[-1][4] == cr.K9_TORQUE_COLOR_RED
 
 
 def test_renderer_hud_wiring_state_field_and_snapshot_param():
@@ -327,22 +418,33 @@ def test_renderer_hud_wiring_state_field_and_snapshot_param():
   import hud_protocol as P
   src = Path(cr.__file__).read_text(encoding="utf-8")
   body = src[src.index("    def _k9l_draw_hud("):src.index("    def _k9l_draw_drive_badges(")]
-  assert "self._k9l_draw_torque_laf(state)" in body
-  assert body.index("self._k9l_draw_torque_laf(state)") > body.index("rl.end_scissor_mode()")
-  assert body.index("self._k9l_draw_torque_laf(state)") > body.index("self._k9l_draw_right(state)")
+  assert "self._k9l_draw_torque_bars(state)" in body
+  assert body.index("self._k9l_draw_torque_bars(state)") > body.index("rl.end_scissor_mode()")
+  assert body.index("self._k9l_draw_torque_bars(state)") > body.index("self._k9l_draw_right(state)")
   # renderer reads the state fields and keeps one watch per renderer
-  draw = src[src.index("    def _k9l_draw_torque_laf("):src.index("    def _k9l_draw_hud(")]
-  for word in ("TorqueLafBarWatch", "steering_output", "steering_output_kind", "steer_torque_max",
-               "torque_learn_lat_accel_factor"):
+  draw = src[src.index("    def _k9l_draw_torque_bars("):src.index("    def _k9l_draw_hud(")]
+  for word in ("TorqueBarWatch", "steering_output", "steering_output_kind", "steer_torque_max",
+               "lateral_accel_mps2"):
     assert word in draw, word
   from cluster_models import ClusterUiState
   assert ClusterUiState.__dataclass_fields__["steer_torque_max"].default is None
+  assert ClusterUiState.__dataclass_fields__["lateral_accel_mps2"].default is None
+  # the live source computes the real-time lateral acceleration (primary actualLateralAccel, curvature*vEgo^2 fallback)
+  live_src = Path(cluster_live.__file__).read_text(encoding="utf-8")
+  assert "steer_torque_max=steer_torque_max" in live_src
+  assert "lateral_accel_mps2=lateral_accel_mps2" in live_src
+  assert "lateral_accel_value(actual, torque_active, curvature, v_ego)" in live_src
+  assert callable(cluster_live.OpenpilotLiveSource._live_steer_torque_max)
+  assert callable(cluster_live.OpenpilotLiveSource._live_lateral_accel)
+  # the snapshot already carries controlsState.lateralControlState (torqueState.actualLateralAccel included),
+  # controlsState.curvature and carState.vEgo (see tools/jetlink/test_hud_payload.py)
+  assert "lateralControlState" in P.SERVICE_FIELDS["controlsState"]
+  assert "curvature" in P.SERVICE_FIELDS["controlsState"]
+  assert "vEgo" in P.SERVICE_FIELDS["carState"]
   # Jetson external HUD snapshot carries the CustomSteerMax Param (0 / unset = 409 default in the renderer)
   assert "CustomSteerMax" in P.PARAMS
   import base64
   assert base64.b64decode(P.display_param("CustomSteerMax", 350)) == b"350"
-  assert "steer_torque_max=steer_torque_max" in Path(cluster_live.__file__).read_text(encoding="utf-8")
-  assert callable(cluster_live.OpenpilotLiveSource._live_steer_torque_max)
 
 
 class _Params:
