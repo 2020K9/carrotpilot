@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-26T17:40:52+09:00",
+ "updated_at": "2026-12-26T17:52:52+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "2afc3dfde9b93bbb29de18b2459baca3aed2a0d0",
-   "rust": "c45759da98d9968fff21d658b4492fdbd9100141"
+   "rust": "745133777da23b1a1cd6c4a87839574fee75245d"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -12,7 +12,7 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "81e8957555b6f1b2f43a0c73fd57b995d2508183",
+   "carrot-wip": "7c927b5a0cd1a2c9610b44a88f0428f02ebcc4a5",
    "happymaj11r/carrot-wip-model_selector": "bcf3f511bc70cd033bdbdcf80209ae62a82fa264",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
@@ -186,8 +186,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-26T17:40:52+09:00",
+  "updated_at": "2026-12-26T17:52:52+09:00",
   "runs": {
+   "51924415156": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "745133777da23b1a1cd6c4a87839574fee75245d",
+    "updated_at": "2026-12-26T08:52:47Z"
+   },
    "51662288935": {
     "notified": "completed",
     "conclusion": "success",
