@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-27T16:01:38+09:00",
+ "updated_at": "2026-12-27T16:24:31+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "6a8ad2c15d7c8d8b40143a780285e2b2946f8f3f",
-   "rust": "6d6ac576a76318be2ca600b768c8f9add0124310"
+   "rust": "64066976ef8b0b8374dbe600c80b9c545fd0fdd7"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -12,8 +12,8 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "568de5b44a9d72ecb373fabf8723503a7a4870ce",
-   "happymaj11r/carrot-wip-model_selector": "fd685ca4d8d3321c4e9a44773fce029efaa7680d",
+   "carrot-wip": "6e09f8042f6845cee47b864b4ed388484af0992e",
+   "happymaj11r/carrot-wip-model_selector": "675e11c07d229c6862572e608412523570a92848",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
@@ -186,8 +186,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-27T16:01:38+09:00",
+  "updated_at": "2026-12-27T16:24:30+09:00",
   "runs": {
+   "52074730897": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "64066976ef8b0b8374dbe600c80b9c545fd0fdd7",
+    "updated_at": "2026-12-27T07:24:19Z"
+   },
    "52069366281": {
     "notified": "completed",
     "conclusion": "success",
