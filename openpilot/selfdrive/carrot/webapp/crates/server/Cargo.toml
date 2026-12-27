@@ -44,6 +44,10 @@ wire.workspace = true
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 rustix = { workspace = true, features = ["process", "thread", "time", "pty", "termios"] }
 tokio = { workspace = true, features = ["process", "io-util"] }
+# Carrot Vision 3D compat: /ws/compact_state reads msgq directly and encodes
+# CVS1 frames with the shared encoder crate from the main rust workspace.
+openpilot-carrot-state = { path = "../../../../../../rust/crates/carrot-state" }
+openpilot-msgq = { path = "../../../../../../rust/crates/msgq" }
 
 [dev-dependencies]
 model.workspace = true
@@ -51,6 +55,10 @@ futures-util = { version = "0.3", features = ["sink"] }
 tokio-tungstenite = "0.29"
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+capnp = "=0.27.2"
+openpilot-cereal = { path = "../../../../../../rust/crates/cereal" }
 
 [lints]
 workspace = true

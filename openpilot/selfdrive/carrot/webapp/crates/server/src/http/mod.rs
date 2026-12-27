@@ -8,6 +8,8 @@ mod backup;
 mod bluetooth;
 mod commands;
 use commands::*;
+mod compact;
+pub use compact::CompactHub;
 mod compat;
 mod dashcam;
 mod diagnostics;
@@ -681,6 +683,7 @@ fn assemble(
         .layer(Extension(Cabin(video.cabin)))
         .layer(Extension(video.logs))
         .layer(Extension(video.navi))
+        .layer(Extension(CompactHub::new()))
         .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))
         .method_not_allowed_fallback(method_not_allowed)

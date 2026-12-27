@@ -18,6 +18,12 @@ pub(super) const LEGACY_NAVI: &str = "/navi";
 pub(super) fn legacy_routes(access: &Access) -> Router {
     Router::new()
         .route(LEGACY_NAVI, get(navi_page))
+        // Carrot Vision 3D (com.carrotvision3d.cv4) loads the decoder script
+        // and opens the compact-state socket. The Android app's WebView origin
+        // and cross-site script fetch never satisfy the browser policy, so
+        // these stay open like the legacy web's realtime routes.
+        .route(super::compact::VISION_COMPACT_JS, get(super::compact::vision_compact_js))
+        .route(super::compact::COMPACT_STATE, get(super::compact::compact_state))
         .route(
             LEGACY_EGPU_MODEL,
             access.guard(Policy::Read, get(egpu_model)),
@@ -191,7 +197,7 @@ fn legacy_place(value: &serde_json::Value) -> Option<Destination> {
     })
 }
 
-fn query_param(raw: &str, name: &str) -> Option<String> {
+pub(super) fn query_param(raw: &str, name: &str) -> Option<String> {
     for pair in raw.split('&') {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         if percent_decode(key)? != name {
