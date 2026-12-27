@@ -1,12 +1,16 @@
 use crate::{
     config::Torque,
+    high_torque_laf::Mode,
     interface::ControlInterface,
     lateral::{Lateral, Log, Request},
     parameters::Parameters,
     torque_neural::Acceleration,
     Error,
 };
-use openpilot_control_policy::{math::interp, pid::Step};
+use openpilot_control_policy::{
+    math::interp,
+    pid::{Pid, Step},
+};
 
 /// Low-pass time constant of the error derivative used by the D term (s).
 const ERROR_RATE_TAU_S: f64 = 0.08;
@@ -77,14 +81,11 @@ impl Lateral {
         };
         // K9HighTorqueNonlinearLaf: `interface.torque` divides the accel by
         // `tuning.factor` for the feedforward and the P error alike, so one
-        // scaled copy keeps both terms consistent. Off, or below the ramp,
-        // keeps the stored torque untouched.
+        // scaled copy keeps both terms consistent. Modes 1 and 2 ramp the
+        // factor; mode 0, or below the ramp, keeps the stored torque untouched.
+        let mode = self.high_torque_laf;
         let base_factor = f64::from(torque.factor);
-        let factor = crate::high_torque_laf::effective_factor(
-            base_factor,
-            desired_accel,
-            self.high_torque_laf,
-        );
+        let factor = crate::high_torque_laf::effective_factor(base_factor, desired_accel, mode);
         let scaled = (factor != base_factor).then(|| Torque {
             factor: factor as f32,
             ..torque.clone()
@@ -95,6 +96,9 @@ impl Lateral {
             .as_mut()
             .ok_or(Error::Contract("torque response"))?
             .response(interface, tuning, input, acceleration)?;
+        // Mode 2 (통합): clip the model feedforward to ±0.85 of the torque rail
+        // so the rest stays with the P/I correction. Modes 0/1 keep it as is.
+        let feedforward = crate::high_torque_laf::cap_feedforward(feedforward, mode);
         let mut step = Step::new(error, cs.speed, feedforward);
         // Filtered error rate for the D term. Kd defaults to 0, so without a
         // learned Kd this term stays exactly zero (the output is unchanged).
@@ -113,6 +117,11 @@ impl Lateral {
         step.error_rate = self.error_rate.clamp(-ERROR_RATE_MAX, ERROR_RATE_MAX);
         step.freeze = limited || cs.steering_pressed || cs.speed < 5.;
         let pid = self.pid.as_mut().ok_or(Error::Contract("torque PID"))?;
+        // Mode 2 (통합): while the PID's candidate output is at the ±1 (409)
+        // rail with the error pushing further that way, hold the integral
+        // (freeze) through the PID's own flag; an error of the other sign
+        // still lets it unwind. Modes 0/1 never freeze from here.
+        step.freeze |= integral_frozen(mode, pid, error, step.error_rate, feedforward, cs.speed)?;
         let output = pid.update(step)?;
         let mut log = Log {
             active: true,
@@ -134,5 +143,192 @@ impl Lateral {
             10.,
         );
         Ok((-output, angle, log))
+    }
+}
+
+/// Mode 2's same-direction integral freeze, evaluated on the PID's own terms:
+/// the candidate output this frame (`p + i_next + d + f`, before the PID's
+/// clip to `[low, high]`) reaching the rail with the error pushing further
+/// that way. Reuses the PID exactly as it will compute the frame (same gains,
+/// same rate, same `interp`), so the decision agrees with what `Pid::update`
+/// is about to do. Modes 0/1 return false without touching anything.
+fn integral_frozen(
+    mode: Mode,
+    pid: &Pid,
+    error: f64,
+    error_rate: f64,
+    feedforward: f64,
+    speed: f64,
+) -> Result<bool, Error> {
+    if !mode.integrated() {
+        return Ok(false);
+    }
+    let p = error * interp(speed, &pid.gains.p.x, &pid.gains.p.y)?;
+    let d = error_rate * interp(speed, &pid.gains.d.x, &pid.gains.d.y)?;
+    let f = feedforward * pid.gains.f;
+    let i = pid.i + error * interp(speed, &pid.gains.i.x, &pid.gains.i.y)? * (1. / pid.rate);
+    Ok(crate::high_torque_laf::freeze_integral(
+        mode,
+        p + i + d + f,
+        error,
+        pid.low,
+        pid.high,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_control_policy::pid::Gains;
+
+    /// A torque-table-like PID: P 1.0, I 0.5, D 0, F 1.0 on the ±1 rail.
+    fn pid() -> Pid {
+        Pid::new(Gains::constants(1.0, 0.5, 1.0), [-1., 1.])
+    }
+
+    /// One frame of the mode's torque path (cap + freeze + PID), at 20 m/s.
+    fn frame(mode: Mode, pid: &mut Pid, error: f64, feedforward: f64) -> (f64, bool) {
+        let feedforward = crate::high_torque_laf::cap_feedforward(feedforward, mode);
+        let mut step = Step::new(error, 20., feedforward);
+        step.freeze = integral_frozen(mode, pid, error, 0., feedforward, 20.).unwrap();
+        (pid.update(step).unwrap(), step.freeze)
+    }
+
+    #[test]
+    fn mode_zero_and_one_keep_the_feedforward_and_mode_two_caps_it_at_085() {
+        // Feedforward 1.2 alone fills the rail: mode 2 cuts it to 0.85 and
+        // leaves 0.15 for P/I, mode 0 and mode 1 leave it at 1.2 (clipped to
+        // the rail only by the PID's own output clip).
+        for mode in [Mode::Off, Mode::Existing] {
+            let mut p = pid();
+            let (output, frozen) = frame(mode, &mut p, 0.1, 1.2);
+            assert_eq!(output, 1.0, "{mode:?}");
+            assert!(!frozen, "{mode:?}");
+        }
+        let mut p = pid();
+        let (output, frozen) = frame(Mode::Integrated, &mut p, 0.1, 1.2);
+        assert!(!frozen);
+        // f = 0.85, p = 0.1, i = 0.1 * 0.5 * 0.01 = 0.0005 → 0.9505.
+        assert!((output - 0.9505).abs() < 1e-9, "{output}");
+        assert!(output < 1.0);
+        // Below the cap mode 2 is the same as mode 1.
+        for mode in [Mode::Existing, Mode::Integrated] {
+            let mut p = pid();
+            let (output, _) = frame(mode, &mut p, 0.1, 0.5);
+            assert!((output - 0.6005).abs() < 1e-9, "{mode:?}: {output}");
+        }
+    }
+
+    #[test]
+    fn mode_one_is_unchanged_and_never_gets_the_extra_integral_freeze() {
+        // At saturation the old PID alone clips `i`, but our freeze flag stays
+        // false in mode 1, and the output matches the old computation.
+        let mut p = pid();
+        for _ in 0..100 {
+            let (output, frozen) = frame(Mode::Existing, &mut p, 0.5, 0.9);
+            assert!(!frozen);
+            assert_eq!(output, 1.0);
+        }
+        // p = 0.5, f = 0.9 → p + f = 1.4 clips to 1.0 and i is clipped to ≤ 0.
+        assert!(p.i <= 1e-12, "i = {}", p.i);
+        // Mode 0 too: no factor ramp, no cap, no freeze.
+        let mut p = pid();
+        let (output, frozen) = frame(Mode::Off, &mut p, 0.5, 0.9);
+        assert!(!frozen);
+        assert_eq!(output, 1.0);
+    }
+
+    #[test]
+    fn mode_two_freezes_the_integral_at_the_high_rail_in_the_same_direction() {
+        // p = 0.05, f = 0.8 → 0.85, so the integral climbs 0.00025 a frame
+        // toward the rail; once the candidate would cross 1.0 the frame is
+        // frozen and `i` holds where it was.
+        let mut p = pid();
+        let mut frozen_at = None;
+        let mut previous_i = 0.;
+        for frame_index in 0..1000 {
+            let (output, frozen) = frame(Mode::Integrated, &mut p, 0.05, 0.8);
+            assert!(output <= 1.0);
+            if frozen {
+                frozen_at = Some(frame_index);
+                assert_eq!(p.i, previous_i, "frozen frame changed i");
+                break;
+            }
+            previous_i = p.i;
+        }
+        let frozen_at = frozen_at.expect("reached the rail");
+        // 0.15 / 0.00025 = 600 frames to the rail.
+        assert!((590..=601).contains(&frozen_at), "{frozen_at}");
+        // Held frozen: further same-direction frames leave `i` exactly as is,
+        // and the output stays one integral step under the rail.
+        let held = p.i;
+        for _ in 0..50 {
+            let (output, frozen) = frame(Mode::Integrated, &mut p, 0.05, 0.8);
+            assert!(frozen);
+            assert_eq!(p.i, held);
+            assert!(output < 1.0, "{output}");
+            assert!((output - (0.85 + held)).abs() < 1e-12, "{output}");
+        }
+        assert!(held > 0.14 && held < 0.15, "i = {held}");
+    }
+
+    #[test]
+    fn mode_two_lets_the_integral_return_when_the_error_turns_the_other_way() {
+        // Build the frozen state at the high rail first.
+        let mut p = pid();
+        loop {
+            let (_, frozen) = frame(Mode::Integrated, &mut p, 0.05, 0.8);
+            if frozen {
+                break;
+            }
+        }
+        let held = p.i;
+        assert!(held > 0.14, "i = {held}");
+        // Error turns negative: the candidate falls under the rail, the frame
+        // is not frozen and the integral comes back down.
+        let mut last = held;
+        let mut returned = false;
+        for _ in 0..2000 {
+            let (output, frozen) = frame(Mode::Integrated, &mut p, -0.05, 0.8);
+            assert!(!frozen);
+            assert!(p.i <= last + 1e-12, "i rose: {} > {last}", p.i);
+            assert!(output < 1.0);
+            if p.i < held - 0.01 {
+                returned = true;
+            }
+            last = p.i;
+            if p.i < 0. {
+                break;
+            }
+        }
+        assert!(returned, "i never came back: {last}");
+        assert!(last < 0., "i = {last}");
+    }
+
+    #[test]
+    fn mode_two_freezes_the_low_rail_too_and_allows_the_way_back() {
+        let mut p = pid();
+        let mut frozen = false;
+        for _ in 0..1000 {
+            let (output, freeze) = frame(Mode::Integrated, &mut p, -0.05, -0.8);
+            assert!(output >= -1.0);
+            if freeze {
+                frozen = true;
+                break;
+            }
+        }
+        assert!(frozen, "never froze at the low rail");
+        let held = p.i;
+        assert!(held < -0.14, "i = {held}");
+        // Same direction stays frozen and one step under the rail.
+        let (output, freeze) = frame(Mode::Integrated, &mut p, -0.05, -0.8);
+        assert!(freeze);
+        assert_eq!(p.i, held);
+        assert!(output > -1.0, "{output}");
+        assert!((output - (-0.85 + held)).abs() < 1e-12, "{output}");
+        // Opposite error is allowed to bring the integral back.
+        let (_, freeze) = frame(Mode::Integrated, &mut p, 0.05, -0.8);
+        assert!(!freeze);
+        assert!(p.i > held, "i = {}", p.i);
     }
 }

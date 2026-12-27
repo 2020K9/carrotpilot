@@ -112,9 +112,10 @@ pub struct Lateral {
     pub custom: i32,
     pub frame: u64,
     pub neural: Option<Neural>,
-    /// K9HighTorqueNonlinearLaf is on (see `high_torque_laf.rs`): raise the
-    /// torque model's factor smoothly above 2.0 m/s² of desired lateral accel.
-    pub high_torque_laf: bool,
+    /// K9HighTorqueNonlinearLaf mode (see `high_torque_laf.rs`): 0 off, 1 the
+    /// high-torque nonlinear factor ramp, 2 the ramp plus the ±0.85
+    /// feedforward cap and the saturation integral freeze.
+    pub high_torque_laf: crate::high_torque_laf::Mode,
     /// What the last refresh/live call actually applied (read by publication).
     pub applied: Applied,
     /// The learner's gains currently replace the vehicle defaults.
@@ -139,7 +140,7 @@ impl Lateral {
             custom: 0,
             frame: 0,
             neural: None,
-            high_torque_laf: false,
+            high_torque_laf: crate::high_torque_laf::Mode::Off,
             applied: Applied::default(),
             pif_applied: false,
             error_prev: 0.,
@@ -467,7 +468,7 @@ mod tests {
             custom: 0,
             frame: 0,
             neural: None,
-            high_torque_laf: false,
+            high_torque_laf: crate::high_torque_laf::Mode::Off,
             applied: Applied::default(),
             pif_applied: false,
             error_prev: 0.,
@@ -587,6 +588,7 @@ mod tests {
 
     #[test]
     fn high_torque_switch_follows_the_ten_frame_torque_refresh() {
+        use crate::high_torque_laf::Mode;
         let mut lateral = lateral_with_torque();
         let mut params = SwitchParams {
             high_torque_laf: 0,
@@ -595,25 +597,32 @@ mod tests {
         for _ in 0..9 {
             lateral.refresh(&mut params).unwrap();
         }
-        assert!(!lateral.high_torque_laf);
+        assert_eq!(lateral.high_torque_laf, Mode::Off);
         params.high_torque_laf = 1;
         // Frame 10 is the torque refresh: the change applies within 0.1 s.
         lateral.refresh(&mut params).unwrap();
-        assert!(lateral.high_torque_laf);
+        assert_eq!(lateral.high_torque_laf, Mode::Existing);
+        params.high_torque_laf = 2;
+        for _ in 0..9 {
+            lateral.refresh(&mut params).unwrap();
+        }
+        assert_eq!(lateral.high_torque_laf, Mode::Existing);
+        lateral.refresh(&mut params).unwrap();
+        assert_eq!(lateral.high_torque_laf, Mode::Integrated);
         params.high_torque_laf = 0;
         for _ in 0..9 {
             lateral.refresh(&mut params).unwrap();
         }
-        assert!(lateral.high_torque_laf);
+        assert_eq!(lateral.high_torque_laf, Mode::Integrated);
         lateral.refresh(&mut params).unwrap();
-        assert!(!lateral.high_torque_laf);
+        assert_eq!(lateral.high_torque_laf, Mode::Off);
         // A read error (for example an unregistered key) is off, not a failed frame.
-        params.high_torque_laf = 1;
+        params.high_torque_laf = 2;
         params.unregistered = true;
         for _ in 0..10 {
             lateral.refresh(&mut params).unwrap();
         }
-        assert!(!lateral.high_torque_laf);
+        assert_eq!(lateral.high_torque_laf, Mode::Off);
     }
 
     #[test]

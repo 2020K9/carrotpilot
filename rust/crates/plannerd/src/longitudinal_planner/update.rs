@@ -270,10 +270,11 @@ impl LongitudinalPlanner {
             },
             mono_clock,
         );
-        // Kova mode: early approach, cruise personality limits and the launch /
-        // turn profile lower the MPC target (stop-line and signal holds below win).
+        // Kova mode: curve cap candidate, early approach, free-road/follow
+        // raise, cruise personality limits and the launch/turn profile change
+        // the MPC target (stop-line and signal holds below win).
         if let Some(mut kova) = self.kova.take() {
-            kova.apply(self, input, reset);
+            kova.apply(self, input, carrot, cruise, reset);
             self.kova = Some(kova);
         }
         if let Some(decision) = self.stop_line_decision.clone().filter(|d| d.active) {
