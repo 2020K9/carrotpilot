@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-27T16:28:17+09:00",
+ "updated_at": "2026-12-27T17:41:43+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "6a8ad2c15d7c8d8b40143a780285e2b2946f8f3f",
@@ -151,10 +151,10 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "b2c08a6fd31acc68bc2667cfb483860b0b5b1b9b",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "b093127248a9b73ad2b31b64277d1920b6c82dd0",
+   "master-jh": "bc2ae257c3f338b60ba4a89d649577f4a3f5cfae",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
-   "release": "9434eaa5fc5e6aeed2946d08e18804f9919ea76d",
+   "release": "8819f37a977b3d3cd4d32a2dcb8507cc20370e3e",
    "senior/device-restart": "fe277e40be4c536735fcdcb6516b552625484f3a",
    "senior/dm-persistent-disable": "788f35be4c67551f68aa18becf3a14be103b246d",
    "senior/lab-stock-info": "bb2a427e176e75124dbedbd5189007f8a6e31243"
@@ -186,7 +186,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-27T16:28:17+09:00",
+  "updated_at": "2026-12-27T17:41:43+09:00",
   "runs": {
    "52074730897": {
     "notified": "completed",
