@@ -66,6 +66,11 @@ def test_k9_turzx_active_only_for_kia_k9_driving_default_screen():
   assert r._k9_turzx_active(_state(gear_text="R")) is False
   assert r._k9_turzx_active(_state(onroad=False)) is False
   assert r._k9_turzx_active(_state(car_fingerprint="HYUNDAI_IONIQ_5")) is False
+  # 2026-12-28: camera view modes 2/3/4 use the upstream camera UI, not the K9 3-panel scene
+  for cam in (2, 3, 4):
+    assert r._k9_turzx_active(_state(camera_view_mode=cam)) is False
+  for cam in (0, 1):
+    assert r._k9_turzx_active(_state(camera_view_mode=cam)) is True
   for mode in (cr.CLUSTER_SCREEN_MODE_NAVI, cr.CLUSTER_SCREEN_MODE_DEBUG, cr.CLUSTER_SCREEN_MODE_TRIP_REPORT):
     r.screen_mode = mode
     assert r._k9_turzx_active(_state()) is False

@@ -1,7 +1,8 @@
-"""External HUD K9HudNavdy 1 middle road on the camera picture (대감님 11/23 18:15 "주행화면에 일반카메라·광각카메라도
-선택할 수 있게"): ClusterHudCameraViewMode 2 road / 3 wide / 4 by speed draws the comma->Jetson preview frame under the
-path band, lane lines and cars (same calibration / intrinsics as the comma camera overlay); 0 / 1 and a missing or
-stale frame keep the 3D road. Render checks need a GL display (xvfb-run)."""
+"""External HUD K9 camera view (ClusterHudCameraViewMode 2 road / 3 wide / 4 by speed).
+2026-12-28 (준이님 "일반카메라 내가보낸것처럼"): KIA_K9 camera view modes 2 / 3 / 4 now draw the upstream original
+camera UI (camera picture filling the whole driving area 0 .. NAVI_LIVE_PANEL_X = 1124 behind the standard HUD), not
+the K9 3-panel middle camera window - so the old K9 center clip is gone and _k9_turzx_active is False there.
+Render checks need a GL display (xvfb-run)."""
 import base64
 import io
 import os
@@ -118,57 +119,51 @@ def _k9_state(mode, fingerprint="KIA_K9"):
                  road_transform_trans=(0.0, 0.0, 1.25))
 
 
-def test_k9_camera_center_clip_separates_the_side_panels():
-  """2026-12-25 (준이님 "양쪽 놔두고 가운데만 카메라가 쳐 나와야지"): the K9 external HUD camera view (modes 2/3/4)
-  is clipped to the middle road window between the left speed panel and the right steering / lane block; both side
-  panels keep the dark background and the other cars / 3D-road modes 0/1 keep the full driving-area camera."""
+def test_k9_camera_modes_route_to_the_upstream_camera_ui_not_the_3_panel():
+  """2026-12-28 (준이님 "일반카메라 내가보낸것처럼"): KIA_K9 camera view modes 2/3/4 leave the K9 3-panel scene
+  (_k9_turzx_active False) and use the upstream camera UI covering the whole driving area; the old K9 center clip is
+  gone. 3D modes 0/1 keep the K9 3-panel scene, other cars / other modes are unchanged."""
   r = cr.ClusterUiRenderer(language="ko", theme_mode="dark")
+  r.screen_mode = cr.CLUSTER_SCREEN_MODE_DEFAULT
   for mode in (2, 3, 4):
-    # camera view in both driving screens (default with the navigation panel / trip report without navigation)
-    clip = r._k9_camera_center_clip(_k9_state(mode))
-    assert clip is not None
-    assert (clip.x, clip.y, clip.width, clip.height) == (
-        cr.K9_CAMERA_CENTER_X0, 0.0, cr.K9_CAMERA_CENTER_X1 - cr.K9_CAMERA_CENTER_X0, cr.DESIGN_HEIGHT)
-    # left: clear of the speed panel (SPEED_PANEL_X + SPEED_PANEL_W = 322) by 4 px
-    assert clip.x >= cr.SPEED_PANEL_X + cr.SPEED_PANEL_W + 4.0
-    # right: clear of the widest lane value line (292 px, raylib advance) ending at LANE_VALUES_RIGHT_X and the
-    # widest learned steering line (357 px) ending at LAT_VALUES_RIGHT_X
-    assert clip.x + clip.width <= cr.LANE_VALUES_RIGHT_X - 292.0 - 4.0
-    assert clip.x + clip.width <= cr.LAT_VALUES_RIGHT_X - 357.0 - 4.0
-    assert clip.x + clip.width < cr.SIDE_GAUGE_LEFT_CENTER_X - cr.SIDE_GAUGE_WIDTH * 0.5
-    assert clip.x + clip.width < cr.TPMS_STATUS_CENTER_X - cr.TPMS_STATUS_ICON_W * 0.5
-    # the window stays inside the driving area (left of the navigation panel)
-    assert clip.x + clip.width <= cr.NAVI_LIVE_PANEL_X
+    st = _k9_state(mode)
+    assert r._k9_camera_ui(st) is True and r._k9_turzx_active(st) is False
+    assert r._k9_camera_center_clip(st) is None             # no middle-window clip: full camera picture 0 .. 1124
   for mode in (0, 1):
-    assert r._k9_camera_center_clip(_k9_state(mode)) is None
+    st = _k9_state(mode)
+    assert r._k9_camera_ui(st) is False and r._k9_turzx_active(st) is True   # 3D road: K9 3-panel untouched
+    assert r._k9_camera_center_clip(st) is None
   other = _k9_state(2, "HYUNDAI_IONIQ_5")
   assert cr.ego_model_name(other.car_fingerprint) != "k9"
-  assert r._k9_camera_center_clip(other) is None
+  assert r._k9_camera_ui(other) is False and r._k9_camera_center_clip(other) is None
+  assert r._k9_camera_ui(_k9_state(0, "HYUNDAI_IONIQ_5")) is False
 
 
-def test_camera_view_clip_rect_cuts_projection_dest_to_k9_center():
+def test_camera_view_clip_rect_is_the_full_driving_area_for_k9_camera_modes():
   r = cr.ClusterUiRenderer(language="ko", theme_mode="dark")
   r._camera_overlay_wide = False
   k9 = _k9_state(2)
   proj = r._camera_overlay_projection(k9)
   assert (proj.dest.x, proj.dest.y, proj.dest.width, proj.dest.height) == (0.0, 0.0, cr.NAVI_LIVE_PANEL_X, cr.DESIGN_HEIGHT)
-  clip = r._camera_view_clip_rect(k9, proj)
-  assert (clip.x, clip.y, clip.width, clip.height) == (326.0, 0.0, 370.0, cr.DESIGN_HEIGHT)
-  # mode 0 / another car -> the whole driving area
+  for mode in (2, 3, 4):
+    st = _k9_state(mode)
+    clip = r._camera_view_clip_rect(st, r._camera_overlay_projection(st))
+    assert (clip.x, clip.y, clip.width, clip.height) == (0.0, 0.0, cr.NAVI_LIVE_PANEL_X, cr.DESIGN_HEIGHT)
+  # mode 0 / another car -> the whole driving area as before
   for st in (_k9_state(0), _k9_state(2, "HYUNDAI_IONIQ_5")):
     c = r._camera_view_clip_rect(st, r._camera_overlay_projection(st))
     assert (c.x, c.y, c.width, c.height) == (proj.dest.x, proj.dest.y, proj.dest.width, proj.dest.height)
-  # driving-right panel layout shifts the window with the driving panel
+  # driving-right panel layout shifts the full driving area with the driving panel
   from cluster_config import CLUSTER_PANEL_LAYOUT_DRIVING_LEFT, CLUSTER_PANEL_LAYOUT_DRIVING_RIGHT
   r.set_panel_layout(CLUSTER_PANEL_LAYOUT_DRIVING_RIGHT)
   proj2 = r._camera_overlay_projection(k9)
   clip2 = r._camera_view_clip_rect(k9, proj2)
-  assert (clip2.x, clip2.width) == (cr.NAVI_LIVE_PANEL_W + 326.0, 370.0)
+  assert (clip2.x, clip2.width) == (cr.NAVI_LIVE_PANEL_W, cr.NAVI_LIVE_PANEL_X)
   assert proj2.dest.x == cr.NAVI_LIVE_PANEL_W
   r.set_panel_layout(CLUSTER_PANEL_LAYOUT_DRIVING_LEFT)
 
 
-def test_k9_camera_background_scissors_to_the_center_only(monkeypatch):
+def test_k9_camera_background_scissors_to_the_full_driving_area(monkeypatch):
   r = cr.ClusterUiRenderer(language="ko", theme_mode="dark")
   s = _k9_state(2)
   r._camera_overlay_wide = False
@@ -180,9 +175,8 @@ def test_k9_camera_background_scissors_to_the_center_only(monkeypatch):
   monkeypatch.setattr(r, "_draw_signal_detections", lambda *a, **k: None)
   cam = r._live_road_camera = _Cam(True)
   r._draw_camera_background(s, proj)
-  assert calls == [(326, 0, 370, 480)]
+  assert calls == [(0, 0, 1124, 480)]                      # upstream full driving-area camera, no middle window
   assert cam.calls and cam.calls[0][0] == 0.0 and cam.calls[0][2] == 1124.0  # the picture keeps its own coordinates
-  # non-K9 car: full driving area scissor
   monkeypatch.setattr(cr.rl, "begin_scissor_mode", lambda x, y, w, h: calls.append((x, y, w, h)))
   calls.clear()
   s2 = _k9_state(2, "HYUNDAI_IONIQ_5")
@@ -243,15 +237,14 @@ def test_render_camera_modes_and_fallback(monkeypatch):
     base = frame(0, True)
     road, wide = frame(2, True), frame(3, True)
     gone = frame(2, False)
-    sx = r.width / cr.DESIGN_WIDTH
-    x0, x1 = int(cr.K9L_SCENE_X0 * sx) + 120, int((cr.K9L_SCENE_X0 + 300) * sx)
-    patch = (slice(int(r.height * 0.05), int(r.height * 0.12)), slice(x0, x1))  # sky, beside the speed digits
+    sx, sy = r.width / cr.DESIGN_WIDTH, r.height / cr.DESIGN_HEIGHT
+    # 2026-12-28: camera modes are the upstream camera UI - the picture fills the driving area (not the K9 middle window)
+    patch = (slice(int(150 * sy), int(250 * sy)), slice(int(620 * sx), int(760 * sx)))  # camera picture, clear of HUD
     g, rr = road[patch].mean(axis=(0, 1)), wide[patch].mean(axis=(0, 1))
     assert g[1] > g[0] + 60 and rr[0] > rr[1] + 60
-    assert np.array_equal(gone, frame(2, False))
     assert not np.array_equal(gone, road)
-    # text panels outside the middle road are unchanged
+    assert not np.array_equal(base[patch], road[patch])      # 3D K9 panel (mode 0) != camera UI (mode 2)
     left = (slice(None), slice(0, int(cr.K9L_SCENE_X0 * sx) - 2))
-    assert np.array_equal(base[left], road[left]) and np.array_equal(base[left], wide[left])
+    assert not np.array_equal(base[left], road[left])        # full driving-area camera, not the old middle-only window
   finally:
     r.close()

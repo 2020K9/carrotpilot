@@ -481,6 +481,20 @@ K9_TORQUE_COLOR_DIM = (128, 138, 156)                   # no valid data ('--')
 K9_TORQUE_PANEL_FILL = (9, 12, 20)
 K9_TORQUE_PANEL_EDGE = (64, 75, 94)
 K9_TORQUE_BAR_TRACK = (45, 52, 65)
+# 2026-12-28 (준이님 "일반카메라 내가보낸것처럼 해놓고 오른쪽 상단 accel.steer 제거후 토크.횡가속 넣어놔"): KIA_K9 camera
+# view modes 2/3/4 render the upstream camera HUD; the accel / steer gauges at the upper right (x 937..1077, y 44..161)
+# are replaced there by the same K9 torque / lateral acceleration 2-row bar, inside the 1124 px camera area
+# (x 0 .. NAVI_LIVE_PANEL_X) and above the TPMS car (icon top 390.5). Approved preview: cam_upstream_torque_preview.jpg
+K9_CAM_TORQUE_PANEL_X0, K9_CAM_TORQUE_PANEL_Y0 = 850.0, 22.0
+K9_CAM_TORQUE_PANEL_X1, K9_CAM_TORQUE_PANEL_Y1 = 1112.0, 172.0
+K9_CAM_TORQUE_PANEL_PAD = 14.0
+K9_CAM_TORQUE_ROW_BASE0, K9_CAM_TORQUE_ROW_STEP = 65.0, 65.0   # text baselines: torque row, lateral accel row
+K9_CAM_TORQUE_BAR_DY, K9_CAM_TORQUE_BAR_H = 8.0, 12.0       # bar top below the text baseline, bar height
+K9_CAM_TORQUE_TEXT_SIZE = 20.0                               # fits the 234 px inner width (the widest line shrinks)
+K9_CAM_TORQUE_PANEL_RADIUS = 10.0
+K9_CAM_TORQUE_PANEL_FILL = (10, 18, 38, 210)                 # translucent navy, the camera picture shows through
+K9_CAM_TORQUE_PANEL_EDGE = (140, 175, 230, 220)
+K9_CAM_TORQUE_PANEL_EDGE_W = 2.0
 # K9HudNavdy 1 (대감님 11/19 06:05 "ClusterHudScreenMode 디버그 1 주행화면처럼 차선이고 뭐고 비율 맞춰라, 예상경로 등등",
 # 06:10 "디자인은 그대로"): menu 1 places the road, lane lines, road edges, path, arrows, cars and my car with the SAME
 # camera as the debug 1 3D driving view (cluster_scene.scene_camera drive camera, fovy, design height, the 0.5
@@ -4084,20 +4098,10 @@ class ClusterUiRenderer:
             self._live_road_camera = None
 
     def _k9_camera_center_clip(self, state: ClusterUiState) -> rl.Rectangle | None:
-        """Design-px x range of the K9 external HUD middle road camera window (None for other cars / other screens).
-
-        KIA_K9 draws the standard cluster HUD (K9HudNavdy layout removed 12/24); in camera view modes 2 / 3 / 4 the
-        camera picture is shown only between the left speed panel and the right steering / lane block (see the
-        K9_CAMERA_CENTER_X0 / X1 note). The driving panel offset is applied by the caller."""
-        if ego_model_name(str(getattr(state, "car_fingerprint", "") or "")) != "k9":
-            return None
-        if not cluster_camera_view_is_road_camera(getattr(state, "camera_view_mode", 0)):
-            return None
-        # driving screens: DEFAULT (navigation panel on the right) and TRIP_REPORT (shown when no navigation is
-        # received); debug / navigation-only screens keep the plain full driving-area camera
-        if self._effective_screen_mode(state) not in (CLUSTER_SCREEN_MODE_DEFAULT, CLUSTER_SCREEN_MODE_TRIP_REPORT):
-            return None
-        return rl.Rectangle(K9_CAMERA_CENTER_X0, 0.0, K9_CAMERA_CENTER_X1 - K9_CAMERA_CENTER_X0, DESIGN_HEIGHT)
+        """2026-12-28 (준이님 "일반카메라 내가보낸것처럼"): KIA_K9 camera view modes 2 / 3 / 4 now use the upstream
+        camera UI, where the camera picture fills the whole driving area (0 .. NAVI_LIVE_PANEL_X = 1124) behind the
+        standard HUD - the old K9 middle-window camera clip (K9_CAMERA_CENTER_X0 / X1) is gone, so no clip rect."""
+        return None
 
     def _camera_view_clip_rect(self, state: ClusterUiState, projection: CameraOverlayProjection) -> rl.Rectangle:
         """Pixel rect the camera background and its projected overlay may draw in: projection.dest, cut down to the
@@ -6827,9 +6831,19 @@ class ClusterUiRenderer:
     # removed; 2026-12-25 (준이님 old K9 외부 HUD photo / "맨오른쪽저건 왜넣은거임" — the blue 내비 column): back to
     # the K9 D 3-panel scene, always on, with the one photo look (navdy road, menu 1, diagnostics in the right block).
     # No setting: K9HudNavdy stays removed (12/24), the module level K9_*_LOOK defaults below carry the look.
+    def _k9_camera_ui(self, state: ClusterUiState) -> bool:
+        """2026-12-28 (준이님 "일반카메라 내가보낸것처럼 해놓고 오른쪽 상단 accel.steer 제거후 토크.횡가속 넣어놔"):
+        KIA_K9 in camera view modes 2 / 3 / 4 (cluster_camera_view_is_road_camera) draws the upstream original camera
+        UI (camera picture + standard HUD + K9 torque / lateral acceleration panel in the upper right) instead of the
+        K9 3-panel scene. 3D modes 0 / 1 (not on_cam) and other cars stay as before."""
+        return (str(getattr(state, "car_fingerprint", "") or "").startswith("KIA_K9")
+                and cluster_camera_view_is_road_camera(getattr(state, "camera_view_mode", 0)))
+
     def _k9_turzx_active(self, state: ClusterUiState) -> bool:
         if not str(getattr(state, "car_fingerprint", "") or "").startswith("KIA_K9"):
             return False
+        if cluster_camera_view_is_road_camera(getattr(state, "camera_view_mode", 0)):
+            return False  # 2026-12-28: camera view modes 2/3/4 = upstream camera UI (_k9_camera_ui), not the K9 3-panel
         if not getattr(state, "onroad", False) or clean_ui_enabled():
             return False
         if getattr(self, "screen_mode", CLUSTER_SCREEN_MODE_DEFAULT) != CLUSTER_SCREEN_MODE_DEFAULT:
@@ -8800,6 +8814,11 @@ class ClusterUiRenderer:
         sprite (827..957) and the right block (1408..1888)."""
         return K9_TORQUE_PANEL_X0, K9_TORQUE_PANEL_Y0, K9_TORQUE_PANEL_X1, K9_TORQUE_PANEL_Y1
 
+    def _k9l_camera_torque_panel_rect(self) -> tuple[float, float, float, float]:
+        """2026-12-28: camera UI (upstream camera picture) upper-right box of the K9 torque / lateral acceleration
+        2-row bar, where the accel / steer gauges sat - inside the 1124 px camera area, above the TPMS car."""
+        return K9_CAM_TORQUE_PANEL_X0, K9_CAM_TORQUE_PANEL_Y0, K9_CAM_TORQUE_PANEL_X1, K9_CAM_TORQUE_PANEL_Y1
+
     @staticmethod
     def _k9l_torque_bar_color(row) -> tuple[int, int, int]:
         """bar and number colour of one row: the row's level colour, red on the on-phase of its error blink."""
@@ -8819,9 +8838,10 @@ class ClusterUiRenderer:
         else:
             rl.draw_rectangle_rec(rl.Rectangle(x, y, max(2.0, fill_w), h), rl_color(color))
 
-    def _k9l_draw_torque_bars(self, state: ClusterUiState) -> None:
+    def _k9l_draw_torque_bars(self, state: ClusterUiState, *, camera: bool = False) -> None:
         """2026-12-26 (준이님): K9 3-panel HUD middle scene bottom-left (below km/h, left of my car) - steering torque
-        bar + real-time lateral acceleration bar, 2 rows with their numbers (number colour = bar colour). Display only:
+        bar + real-time lateral acceleration bar, 2 rows with their numbers (number colour = bar colour). 2026-12-28:
+        camera=True draws the same rows in the camera UI upper-right box where accel / steer used to be. Display only:
           row 1 |torqueOutputCan| / CustomSteerMax (0 = 409): 0..74 % green, 75..97 % orange, 98..100 % red;
                 a release from >= 75 % to < 5 % blinks THIS row red for 2.8 s (row 2 keeps its colour);
                 carState.steerFaultTemporary / steerFaultPermanent (EPS fault) also blinks THIS row red for 2.8 s
@@ -8835,18 +8855,27 @@ class ClusterUiRenderer:
         rows = watch.update(time.monotonic(), getattr(state, "steering_output", None),
                             getattr(state, "steering_output_kind", None), getattr(state, "steer_torque_max", None),
                             getattr(state, "lateral_accel_mps2", None), steer_fault)
-        x0, y0, x1, y1 = self._k9l_torque_panel_rect()
-        self._rounded_rect(x0, y0, x1 - x0, y1 - y0, 10.0, K9_TORQUE_PANEL_FILL, K9_TORQUE_PANEL_EDGE, 1.0)
-        xa, bar_w = x0 + K9_TORQUE_PANEL_PAD, (x1 - x0) - 2.0 * K9_TORQUE_PANEL_PAD
+        if camera:
+            x0, y0, x1, y1 = self._k9l_camera_torque_panel_rect()
+            self._rounded_rect(x0, y0, x1 - x0, y1 - y0, K9_CAM_TORQUE_PANEL_RADIUS, K9_CAM_TORQUE_PANEL_FILL,
+                               K9_CAM_TORQUE_PANEL_EDGE, K9_CAM_TORQUE_PANEL_EDGE_W)
+            pad, base0, step = K9_CAM_TORQUE_PANEL_PAD, K9_CAM_TORQUE_ROW_BASE0, K9_CAM_TORQUE_ROW_STEP
+            size0, bar_dy, bar_h = K9_CAM_TORQUE_TEXT_SIZE, K9_CAM_TORQUE_BAR_DY, K9_CAM_TORQUE_BAR_H
+        else:
+            x0, y0, x1, y1 = self._k9l_torque_panel_rect()
+            self._rounded_rect(x0, y0, x1 - x0, y1 - y0, 10.0, K9_TORQUE_PANEL_FILL, K9_TORQUE_PANEL_EDGE, 1.0)
+            pad, base0, step = K9_TORQUE_PANEL_PAD, K9_TORQUE_ROW_BASE0, K9_TORQUE_ROW_STEP
+            size0, bar_dy, bar_h = K9_TORQUE_TEXT_SIZE, K9_TORQUE_BAR_DY, K9_TORQUE_BAR_H
+        xa, bar_w = x0 + pad, (x1 - x0) - 2.0 * pad
         for i, row in enumerate(rows):
             color = self._k9l_torque_bar_color(row)
-            base = K9_TORQUE_ROW_BASE0 + i * K9_TORQUE_ROW_STEP
-            size = K9_TORQUE_TEXT_SIZE
+            base = base0 + i * step
+            size = size0
             tw = self._k9l_width(row.text, size)
             if tw > bar_w > 0.0:  # an unusually wide CustomSteerMax line shrinks to the panel width
                 size *= bar_w / tw
             self._k9l_text(row.text, xa, 0.0, size, color, base=base)
-            self._k9l_torque_bar(xa, base + K9_TORQUE_BAR_DY, bar_w, K9_TORQUE_BAR_H, row.fraction, color)
+            self._k9l_torque_bar(xa, base + bar_dy, bar_w, bar_h, row.fraction, color)
 
     def _k9l_draw_hud(self, state: ClusterUiState, signal_lights: tuple[bool, bool]) -> None:
         tex = self._k9l_background()
@@ -8996,15 +9025,23 @@ class ClusterUiRenderer:
             profile_stage = self._profile_start()
             self._draw_speed_block(state, tpms_offset_x=tpms_offset_x)
             self._profile_add("hud.speed_block", profile_stage)
+            k9_camera = self._k9_camera_ui(state)
             side_gauges_translated = abs(side_gauge_offset_x) > 0.001
             if side_gauges_translated:
                 rl.rl_push_matrix()
                 rl.rl_translatef(side_gauge_offset_x, 0.0, 0.0)
             try:
-                profile_stage = self._profile_start()
-                self._draw_accel_block(state)
-                self._profile_add("hud.accel_block", profile_stage)
-                self._draw_steering_output_block(state)
+                if k9_camera:
+                    # 2026-12-28: upstream camera HUD for KIA_K9 - no accel / steer gauges; the K9 torque + real-time
+                    # lateral acceleration 2-row bar takes their upper-right place
+                    profile_stage = self._profile_start()
+                    self._k9l_draw_torque_bars(state, camera=True)
+                    self._profile_add("hud.k9_camera_torque_bars", profile_stage)
+                else:
+                    profile_stage = self._profile_start()
+                    self._draw_accel_block(state)
+                    self._profile_add("hud.accel_block", profile_stage)
+                    self._draw_steering_output_block(state)
             finally:
                 if side_gauges_translated:
                     rl.rl_pop_matrix()
@@ -12105,6 +12142,18 @@ class ClusterUiRenderer:
             rl_color(outline, 210),
         )
 
+    def _draw_k9_camera_speed_limit(self, state: ClusterUiState) -> None:
+        """2026-12-28 (준이님 승인 카메라 시안): the upstream camera HUD (KIA_K9 camera view modes 2/3/4) shows the speed
+        limit circle on the left; other cars / modes keep the 12/19 removal of the classic speed block circle."""
+        if not self._k9_camera_ui(state) or state.speed_limit_kph is None:
+            return
+        center = rl.Vector2(SPEED_LIMIT_SIGN_CENTER_X, SPEED_LIMIT_SIGN_CENTER_Y)
+        rl.draw_circle_v(center, SPEED_LIMIT_SIGN_RADIUS, rl_color(RED))
+        rl.draw_circle_v(center, SPEED_LIMIT_SIGN_RADIUS - SPEED_LIMIT_SIGN_RING_WIDTH, rl_color(WHITE))
+        limit_text = str(int(round(display_speed(state.speed_limit_kph, self.is_metric))))
+        self._draw_text(limit_text, SPEED_LIMIT_SIGN_CENTER_X, SPEED_LIMIT_SIGN_CENTER_Y,
+                        42 if len(limit_text) <= 2 else 36, TEXT, anchor="center")
+
     def _draw_speed_block(self, state: ClusterUiState, *, tpms_offset_x: float = 0.0) -> None:
         theme = self._current_theme()
         display_speed_kph = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
@@ -12239,6 +12288,7 @@ class ClusterUiRenderer:
             )
 
         # 2026-12-19 (준이님): no speed limit circle (red ring + limit number) on the classic speed block either.
+        self._draw_k9_camera_speed_limit(state)  # 2026-12-28: K9 camera UI (upstream camera HUD) keeps it on the left
 
     # ---- EV6 HUD patch v6: clean layout -------------------------------------------------
     def _clean_text_colors(self, theme):
