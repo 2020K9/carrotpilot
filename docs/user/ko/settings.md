@@ -331,7 +331,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 |---|---|---|
 | 현대·기아 | `HyundaiCameraSCC`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera` | SCC 연결 방식, LDWS 차량과 카메라 구간 햅틱 |
 | CANFD·HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse`, `CcncClusterDisplay`, `CcncTrafficBackground`, `CanfdBvmView`, `CanfdBvmAltTime`, `CanfdBvmReverse` | HDA2 차량, 계기판 직접 송신, 차로변경 깜빡이 자동, CAN FD 디버그·HDP 기능과 CCNC 계기판 표시 옵션, 계기판 사각지대 카메라 표시 |
-| 레이더 | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity` | SCC·전방 레이더(지원되는 Bosch passive 수신 포함), 전방 트랙 좌우 보정, 코너 레이더와 당근레이더 처리·컷인 감도 |
+| 레이더 | `EnableRadarTracks`, `RadarTrackFlip`, `RadarCutInLoadShed`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity` | SCC·전방 레이더(지원되는 Bosch passive 수신 포함), 전방 트랙 좌우 보정, 코너 레이더와 당근레이더 처리·컷인 감도 |
 | 운전자 모니터링 | `DriverMonitoringEnabled`(검색 전용), `DriverMonitoringMode`, `CarrotVisionEnabled`, `MuteDoor`, `MuteSeatbelt` | 운전자 모니터링과 일부 차량 경고음 처리 |
 | 차량 보조 | `MaxAngleFrames`, `SpeedFromPCM` | 최대 조향각 관련 프레임과 순정 SCC 속도 제어 방식 |
 | 기기 하드웨어 | `CommaPedalEnabled`, `HardwareC3xLite` | ACC 미장착 차량의 Comma Pedal 허용 설정, C3X Lite 하드웨어 구성 |
@@ -373,6 +373,8 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 차량마다 결과가 다릅니다. 같은 방식으로 팰리세이드는 바깥 램프가 켜졌고, K5 DL3는 계기판과 후측방 표시만 켜졌습니다. 먼저 **일반 CAN 깜박이 P단 시험**(`ClassicCgwBlinkerTest`)을 쓰세요. P단 정차, 크루즈 해제, 순정 깜박이 꺼짐 상태에서 3초 보내고 0으로 돌아갑니다. 1 왼쪽 / 2 오른쪽은 CGW1만, 3 왼쪽 / 4 오른쪽은 CGW1과 `0x5B6`을 함께, 5 왼쪽 / 6 오른쪽은 `0x5B6`만 보냅니다. 3~6은 K5 DL3 바깥 램프 시험용이며 순정 `0x5B6`이 보이는 차량에서만 시작하고, Panda도 정차·크루즈 해제 상태에서만 허용합니다. 차 밖에서 바깥 램프가 점멸하는지 확인하고, 계기판만 켜지면 그 값으로는 지원되지 않습니다. 결과는 [깜빡이 제어 장치](indicator-adapters.md#classic-cgw1)의 표에 정리합니다.
 
 `RadarTrackFlip`은 `0: 정상`(기본값), `1: 좌우 반전`입니다. 전방 레이더 트랙의 좌우 위치·횡속도를 함께 반전하여 선행차 선택과 표시에 적용하며 SCC·코너·비전은 그대로 유지합니다. 차종별 자동 반전은 없고, 실제 좌우 불일치가 확인된 차량에서만 사용합니다. 변경 후 재시동 또는 재부팅하면 다음 OnRoad 시작부터 적용됩니다. [레이더 좌우 반전](radar.md#radar-track-flip)을 참고하세요.
+
+`RadarCutInLoadShed`(기본값 `0` 꺼짐)는 radard가 처리에서 밀려 낮은 주기로 떨어질 때(하한·상한 히스테리시스 있음) 끼어들기 검출기가 이번 프레임에 쓸 수 없는 점(정지 물체, 50km/h 미만에서는 먼 점)을 끼어들기 계산에서 빼서 다시 주기에 돌아오게 합니다. 첫 선행차는 항상 남기며, 뺀 점의 표시 가시성은 유지합니다. 비·정체에서 `장치 프로세스 동작오류`/`통신속도 오류` 수동운전 경고가 뜨는 차만 켜세요(그동안 끼어들기 감지가 조금 늦을 수 있음). 꺼져 있으면 지금과 완전히 같습니다.
 
 Bosch MRRevo14F 수신을 지원하는 버전에서 Bosch MRRevo14F 후보 차종(실차 검증은 아반떼 AD뿐)의 Bosch 메시지 그룹이 감지되고 `EnableRadarTracks=1`~`3`이면, 이미 전송 중인 트랙을 passive 방식으로 수신하며 시작 시 레이더 활성화 UDS 쓰기와 SCC ECU 통신 비활성화를 건너뜁니다. `EnableRadarTracksResult`는 갱신하지 않으므로 실제 수신·CAN 유효성·레이더 오류로 확인하세요. 별도 방향지시등 ECU 통신 비활성화 요청과 주기적인 tester-present 진단 유지 메시지는 기존의 개별 조건에 따라 계속 동작합니다. passive는 차량 제어 전체가 꺼진다는 뜻이 아닙니다. [Bosch passive 수신 예외](radar.md#bosch-passive-reception)를 참고하세요.
 
@@ -546,7 +548,7 @@ CCNC 계기판(`CcncClusterDisplay`에 적은 차량):
 ### 차량 구성을 확인해야 하는 설정
 
 - `HyundaiCameraSCC`, `CanfdHDA2`
-- `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity`
+- `EnableRadarTracks`, `RadarTrackFlip`, `RadarCutInLoadShed`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity`
 - `SpeedFromPCM`, `DisableMinSteerSpeed`
 - `LateralTorqueCustom`, `CustomSteer*`
 - `DriverMonitoringMode`
