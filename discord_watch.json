@@ -1,14 +1,14 @@
 {
  "version": 1,
- "updated_at": "2026-12-27T19:00:07+09:00",
+ "updated_at": "2026-12-27T21:09:53+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "6a8ad2c15d7c8d8b40143a780285e2b2946f8f3f",
-   "rust": "291d719644f17eda7f8d769aa7dc2e0459ff7969"
+   "rust": "5aefe70bf345637a97d00ba435831a865a20bc0e"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
-   "bin9208/carrot-rust-dev": "9d83325a295385b2d33cdb9f8b1c4dfcb16784ef",
+   "bin9208/carrot-rust-dev": "f1341e953c5dfcc3c3dd0d557286db4b94d7b187",
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
@@ -18,7 +18,7 @@
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
    "jominki354/web_token": "f2e971da05bc69f8496bb316c6fa5c1d40ba6f75",
-   "joongyu01/carrot-wip-dev": "615ba6436c0a91d2b739b8b871b2c66d7a555916",
+   "joongyu01/carrot-wip-dev": "2bb80fd5876a664162421bb8a96436e10d0170b1",
    "joongyu01/carrot-wip-optimized": "ec49ccf723300ebcf464a6b1a403259a980a84f0",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
@@ -123,7 +123,7 @@
    "codex/md-upstream-sync": "4dd8693179bd31ff17173a5644bec0badaec93d0",
    "dev": "482215f882ddb3c6ee702ba2bf883e7a2569bb09",
    "dev-md": "102caa849c2afe7eef08ea50c604555032a74680",
-   "prebuilt/carrot-rust-dev": "9d83325a295385b2d33cdb9f8b1c4dfcb16784ef",
+   "prebuilt/carrot-rust-dev": "f1341e953c5dfcc3c3dd0d557286db4b94d7b187",
    "prebuilt/md": "e86b7f66ac10d3810db270475e463ac8cbe68d73",
    "prebuilt/md-1219": "2c6728c653d457cdd2525a427f625346200a6f74",
    "prebuilt/md-extra-inputs": "1e0c1296cd5def8e1e6379635566c9b179a111ce",
@@ -138,7 +138,8 @@
    "claude/shallow-branch-list": "21769840849032f4d88e45800772cb18a8071325",
    "prebuilt/parallax-test": "7bc5a4a2d8d39c47981d90eb43e251217b123594",
    "claude/noo-v8-gather-fix": "05dd5fd8eee343b338fa58edd5281d0861f88c7e",
-   "claude/parallax-v426": "e370a270fb39e0eba39ac6e148bca95c0ba4c252"
+   "claude/parallax-v426": "e370a270fb39e0eba39ac6e148bca95c0ba4c252",
+   "bundle/carrot-wip-1227": "754f021e2bf03e4f8c25f72d2558f26f80119283"
   },
   "janpoo6427/kovapilot": {
    "checker/c4-installer-1201": "ead4ed834a0be948d0b9ce2dc969292516a4d889",
@@ -151,7 +152,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "d03001fe9020e4d123498f792011b5e7007c63ff",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "bc2ae257c3f338b60ba4a89d649577f4a3f5cfae",
+   "master-jh": "9f57042e70f0a96c4798e776bb1776813bdd07c8",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "340e59dfd756a2994c77888fec0970809e4d0a58",
@@ -187,8 +188,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-27T19:00:06+09:00",
+  "updated_at": "2026-12-27T21:09:52+09:00",
   "runs": {
+   "52106313465": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "5aefe70bf345637a97d00ba435831a865a20bc0e",
+    "updated_at": "2026-12-27T12:09:25Z"
+   },
    "52088058205": {
     "notified": "completed",
     "conclusion": "success",
