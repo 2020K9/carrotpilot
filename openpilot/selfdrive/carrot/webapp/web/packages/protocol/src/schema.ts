@@ -2936,7 +2936,7 @@ export interface components {
             upload: components["schemas"]["PopularUpload"];
         };
         /** @enum {string} */
-        PowerAction: "reboot" | "shutdown" | "compile_restart" | "rebuild_all" | "reset_settings" | "reset_calibration" | "reset_camera_calibration" | "delete_videos" | "delete_logs" | "uninstall" | "restart_gpu";
+        PowerAction: "reboot" | "shutdown" | "compile_restart" | "rebuild_all" | "reset_settings" | "reset_calibration" | "reset_camera_calibration" | "reset_steering_learning" | "delete_videos" | "delete_logs" | "uninstall" | "restart_gpu";
         PowerConfirmation: {
             action: components["schemas"]["PowerAction"];
             ticket: string;

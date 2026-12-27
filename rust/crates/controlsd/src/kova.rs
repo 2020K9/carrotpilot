@@ -181,6 +181,14 @@ impl Kova {
         self.lane.reset();
     }
 
+    /// `SteeringLearnReset`: forget the learned low-speed centring shifts and
+    /// write the zeroed record back, so a queued older save cannot win.
+    pub fn reset_learned(&mut self, params: &mut impl Parameters) -> Result<(), Error> {
+        self.lane.clear_learned();
+        let text = self.lane.learned_json();
+        self.persist(text, params)
+    }
+
     fn persist(&mut self, text: Option<String>, params: &mut impl Parameters) -> Result<(), Error> {
         if let Some(text) = text {
             match &self.writer {

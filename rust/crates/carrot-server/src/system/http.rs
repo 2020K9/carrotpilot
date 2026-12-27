@@ -12,6 +12,7 @@ pub fn matches(path: &str) -> bool {
         "/api/reboot"
             | "/api/poweroff"
             | "/api/recalibrate"
+            | "/api/steering_learn_reset"
             | "/api/set_default"
             | "/api/time_sync"
             | "/api/device_network"
@@ -64,6 +65,7 @@ fn write(app: &Application, path: &str) -> Result<Value, super::actions::Failure
         "/api/reboot" => super::actions::Action::Reboot,
         "/api/poweroff" => super::actions::Action::Poweroff,
         "/api/recalibrate" => super::actions::Action::Recalibrate,
+        "/api/steering_learn_reset" => super::actions::Action::SteeringLearnReset,
         _ => return Err(Error::Source("unregistered system action".into()).into()),
     };
     let engaged = app.drive_engaged();

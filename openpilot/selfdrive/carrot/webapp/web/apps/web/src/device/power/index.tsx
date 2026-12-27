@@ -12,7 +12,7 @@ type Props = { locale: Locale; features: Capabilities | undefined };
 type Group = { title?: 'power' | 'restore' | 'remove'; actions: PowerAction[] };
 const groups: Group[] = [
   { title: 'power', actions: ['reboot', 'shutdown'] },
-  { title: 'restore', actions: ['rebuild_all', 'reset_settings', 'reset_camera_calibration'] },
+  { title: 'restore', actions: ['rebuild_all', 'reset_settings', 'reset_camera_calibration', 'reset_steering_learning'] },
   { title: 'remove', actions: ['delete_videos', 'delete_logs', 'uninstall'] },
 ];
 export const powerActionCount = groups.reduce((count, group) => count + group.actions.length, 0);
@@ -180,7 +180,7 @@ export function createStockPower(props: Props & { disabled: boolean }) {
   const disabled = () => !source.supported() || props.disabled || source.outcome()?.state === 'pending';
   const title = (action: PowerAction) =>
     action === 'reboot' ? t().restart : action === 'uninstall' ? t().uninstall : t().actions[action][0];
-  const destroys = (action: PowerAction) => action === 'reset_calibration' || action === 'uninstall';
+  const destroys = (action: PowerAction) => action === 'reset_calibration' || action === 'reset_steering_learning' || action === 'uninstall';
   const problem = () => {
     const state = source.outcome()?.state;
     return state && state !== 'pending' && state !== 'requested' && state !== 'complete' ? state : undefined;

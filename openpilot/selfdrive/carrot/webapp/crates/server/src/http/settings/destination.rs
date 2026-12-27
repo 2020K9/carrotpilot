@@ -118,6 +118,21 @@ impl SettingsSource {
         let onroad = matches!(self.params()?.setting_int("IsOnroad"), Ok(1));
         carrot_platform::navigation::preview(shared, onroad).map_err(|_| ErrorCode::Unavailable)
     }
+
+    /// Legacy `/api/navigation/destination` writes carried only the place (or
+    /// nothing to clear) and no edit revision. Apply them against the state
+    /// just read, through the same write path and checks as the v1 patch.
+    #[cfg(unix)]
+    pub(in crate::http) fn legacy_destination(
+        &self,
+        place: Option<Destination>,
+    ) -> Result<DestinationState, ErrorCode> {
+        let expected = self.destination(None)?.revision;
+        self.destination(Some(DestinationPatch {
+            expected,
+            destination: place,
+        }))
+    }
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = DESTINATION, responses(

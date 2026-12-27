@@ -407,6 +407,13 @@ impl Pif {
             ..Self::default()
         }
     }
+    /// `SteeringLearnReset`: drop every learned gain and the evidence behind it
+    /// (a fresh learner in this process, same run id). The controller slews to
+    /// its vehicle defaults separately (`Lateral::reset_pif`) and the next
+    /// update re-reads the mode.
+    pub fn reset_learning(&mut self) {
+        *self = Self::new(self.run_id);
+    }
     /// The shadow gains start from what the controller is actually running, so
     /// a drive is not spent walking back from a default.
     fn seed(&mut self, sample: &Sample) {
@@ -1800,5 +1807,24 @@ mod tests {
         }
         assert!(pif.kp > 1.0, "kp = {}", pif.kp);
         assert!(pif.kp <= KP_MAX);
+    }
+
+    #[test]
+    fn reset_learning_drops_learned_gains_back_to_the_start() {
+        let mut pif = Pif::default();
+        let mut params = EmptyParams;
+        for _ in 0..4_500 {
+            let mut input = sample(20., 0., 0.0025, 0.3);
+            input.actual_accel = 0.;
+            input.p = 0.3;
+            pif.update(&input, &mut params);
+        }
+        assert!(pif.kp > 1.0, "kp = {}", pif.kp);
+        let run_id = pif.run_id;
+        pif.reset_learning();
+        assert_eq!(pif.run_id, run_id);
+        assert_eq!((pif.kp, pif.ki, pif.kd), (1., 0.1, 0.));
+        assert!(!pif.initialized);
+        assert_eq!(pif.frame, 0);
     }
 }

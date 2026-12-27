@@ -296,6 +296,19 @@ impl Lateral {
         self.pif_applied = !at_defaults;
         self.record();
     }
+    /// `SteeringLearnReset`: put the P·I·F·D learner's applied gains back to the
+    /// vehicle defaults at once (the learner itself is reset separately and
+    /// holds defaults again until it has fresh evidence).
+    pub(crate) fn reset_pif(&mut self) {
+        if !self.pif_applied {
+            return;
+        }
+        if let (Some(defaults), Some(pid)) = (self.defaults.as_ref(), self.pid.as_mut()) {
+            pid.gains = defaults.gains.clone();
+        }
+        self.pif_applied = false;
+        self.record();
+    }
     pub(crate) fn refresh(&mut self, params: &mut impl Parameters) -> Result<(), Error> {
         self.frame += 1;
         if !self.frame.is_multiple_of(10) {
@@ -601,5 +614,24 @@ mod tests {
             lateral.refresh(&mut params).unwrap();
         }
         assert!(!lateral.high_torque_laf);
+    }
+
+    #[test]
+    fn reset_pif_returns_the_controller_to_the_vehicle_defaults() {
+        let mut lateral = lateral_with_torque();
+        for _ in 0..6000 {
+            lateral.apply_pif(true, Some([1.5, 0.5, 1.3, 0.8]));
+        }
+        assert!(lateral.pif_applied);
+        assert!((lateral.applied.p - 1.5).abs() < 1e-3);
+        lateral.reset_pif();
+        assert!(!lateral.pif_applied);
+        assert_eq!(lateral.applied.p, 1.0);
+        assert_eq!(lateral.applied.i, 0.1);
+        assert_eq!(lateral.applied.f, 1.0);
+        assert_eq!(lateral.applied.d, 0.0);
+        // The learner holds defaults after a reset until it has fresh evidence.
+        lateral.apply_pif(true, None);
+        assert_eq!(lateral.applied.p, 1.0);
     }
 }

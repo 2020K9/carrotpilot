@@ -166,10 +166,33 @@ pub fn run(mut remaining: Option<u64>, memory_root: Option<PathBuf>) -> Result<(
     Store::remove(&mut memory, "LastGPSPosition");
     let memory = PendingWrites::new(memory, "LastGPSPosition")?;
     let mut geometry_params = Params::for_runtime()?;
-    let persistent = PendingWrites::new(params, "LiveParametersV2")?;
+    let mut persistent = PendingWrites::new(params, "LiveParametersV2")?;
+    let mut signal_params = Params::for_runtime()?;
+    let mut last_reset = signal_params.get("SteeringLearnReset")?;
     let mut last_geometry_time = monotonic() as f64 * 1e-9;
     while !stop.load(Ordering::Relaxed) {
         subscriber.update(Duration::from_millis(100))?;
+        // 당근웹 '조향 학습값 초기화': 토큰이 바뀌면 재부팅 없이 추정기를 차량 기본값
+        // (비율·강성 1·오프셋 0)에서 다시 시작하고 저장된 학습값 파일도 지운다.
+        let token = signal_params.get("SteeringLearnReset")?;
+        if token != last_reset {
+            last_reset = token;
+            let ratio_now = if replay {
+                car.center_to_front_ratio()
+            } else {
+                requested_ratio(&mut geometry_params)
+            };
+            state.estimator = Estimator::new(&car, car.ratio, 1., 0., None, ratio_now)?;
+            Store::remove(&mut geometry_params, "LiveParametersV2");
+            // Older queued saves must not land after the reset: a fresh writer
+            // takes over the next 60 s cache write (defaults until then).
+            persistent = PendingWrites::new(Params::for_runtime()?, "LiveParametersV2")?;
+            logs.push((
+                "info".into(),
+                "Parameter learner reset by SteeringLearnReset".into(),
+            ));
+            emit(&mut logger, &mut logs)?;
+        }
         let geometry_time = monotonic() as f64 * 1e-9;
         if !replay {
             let target = requested_ratio(&mut geometry_params);

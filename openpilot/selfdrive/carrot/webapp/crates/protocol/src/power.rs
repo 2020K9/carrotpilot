@@ -14,6 +14,10 @@ pub enum PowerAction {
     ResetCalibration,
     /// Carrot Tools and assistant action. Keep all driving adaptations.
     ResetCameraCalibration,
+    /// Every steering-related learned value (torque, vehicle parameters, delay,
+    /// laneless and Kova centring, P·I·F·D). Applied by the running processes at
+    /// once, with no reboot and no on-road cycle.
+    ResetSteeringLearning,
     DeleteVideos,
     DeleteLogs,
     /// Factory reset. The device asks again on its own screen after the reboot.

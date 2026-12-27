@@ -176,6 +176,7 @@ impl Power {
             Action::RebuildAll => Kind::Rebuild,
             Action::ResetCalibration => Kind::Calibration,
             Action::ResetCameraCalibration => Kind::CameraCalibration,
+            Action::ResetSteeringLearning => Kind::SteeringLearning,
             Action::Uninstall => Kind::Uninstall,
             Action::RestartGpu => Kind::GpuCycle,
         };

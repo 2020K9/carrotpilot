@@ -99,6 +99,8 @@ pub struct Controls {
     pub parallax_steering: crate::parallax_steering::ParallaxSteering,
     /// carrot-wip `lead_entry` controller observer (longitudinal PID handover).
     pub lead_entry: Option<openpilot_control_policy::lead_entry::LeadEntryPreview>,
+    /// Last `SteeringLearnReset` token seen from carrot web (re-read every frame).
+    pub learn_reset_seen: Option<String>,
 }
 impl Controls {
     pub fn new(
@@ -173,13 +175,36 @@ impl Controls {
             parallax_steering: crate::parallax_steering::ParallaxSteering::default(),
             lead_entry: openpilot_long
                 .then(|| openpilot_control_policy::lead_entry::LeadEntryPreview::new(true)),
+            learn_reset_seen: params.string("SteeringLearnReset")?,
         })
+    }
+    /// 당근웹 '조향 학습값 초기화' (`SteeringLearnReset`): 웹이 조향 학습값 파일을 지우고 토큰을
+    /// 새로 쓰면, 재부팅 없이 이 프로세스의 조향 학습 상태를 기본값으로 되돌린다.
+    /// (P·I·F·D 게인과 적용값, 레인리스 센터링 강도, 코바 저속 학습값)
+    fn check_learn_reset(&mut self, params: &mut impl Parameters) -> Result<(), Error> {
+        let token = params.string("SteeringLearnReset")?;
+        if token == self.learn_reset_seen {
+            return Ok(());
+        }
+        self.learn_reset_seen = token.clone();
+        if token.is_none() {
+            return Ok(());
+        }
+        self.pif.reset_learning();
+        self.lateral.reset_pif();
+        self.centering_strength.reset();
+        self.centering_learnt = Some(crate::centering_strength::DEFAULT);
+        if let Some(kova) = self.kova.as_mut() {
+            kova.reset_learned(params)?;
+        }
+        Ok(())
     }
     pub fn control(
         &mut self,
         input: &Inputs,
         params: &mut impl Parameters,
     ) -> Result<Command, Error> {
+        self.check_learn_reset(params)?;
         self.update_pose(input);
         let cs = &input.car;
         let lateral_ready = self.lateral_startup.update(input.startup_inputs());

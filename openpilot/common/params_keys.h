@@ -81,6 +81,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LiveParameters", {PERSISTENT, JSON}},
     {"LiveParametersV2", {PERSISTENT, BYTES}},
     {"LiveTorqueParameters", {PERSISTENT | DONT_LOG, BYTES}},
+    // 조향 학습값 초기화 버튼(당근웹 '조향 학습값 초기화'): 누를 때마다 새 토큰(epoch ns)을
+    // 쓴다. torqued·controlsd·paramsd가 이 토큰이 바뀐 것을 보고 재부팅 없이 메모리의
+    // 조향 학습 상태를 기본값으로 되돌린다.
+    {"SteeringLearnReset", {PERSISTENT, STRING, ""}},
     {"LocationFilterInitialState", {PERSISTENT, BYTES}},
     {"LateralManeuverMode", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"LongitudinalManeuverMode", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},

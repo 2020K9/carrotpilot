@@ -12,7 +12,8 @@ type Outcome = {
 
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
 export const countsItems = (action: PowerAction) =>
-  action === 'reset_settings' || action === 'delete_logs' || action === 'delete_videos';
+  action === 'reset_settings' || action === 'delete_logs' || action === 'delete_videos'
+  || action === 'reset_steering_learning';
 
 function failure(error: unknown, submitted: boolean): Failure {
   if (error instanceof HttpError) {

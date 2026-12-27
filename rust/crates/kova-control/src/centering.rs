@@ -982,6 +982,15 @@ impl LaneCentering {
         }
     }
 
+    /// `SteeringLearnReset`: start the low-speed learner from zero again
+    /// (same car and model key), forgetting what the stored text held.
+    pub fn clear_learned(&mut self) {
+        self.learner = LowLearner::new(self.dt);
+        self.low_dk = 0.;
+        self.save_frames = 0;
+        self.saved_text = None;
+    }
+
     /// `LEARNED_PARAM` JSON (None: low-speed learner off or no model key).
     pub fn learned_json(&self) -> Option<String> {
         if !self.low_on {

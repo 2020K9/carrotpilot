@@ -165,7 +165,7 @@ export function StockView(props: {
                 <StockControls group={id} controls={data().controls} t={t()} save={save} />
               }</Show>
               <Show when={group() === 'device'}>
-                <power.Rows actions={['reboot', 'reset_calibration', 'shutdown']} />
+                <power.Rows actions={['reboot', 'reset_calibration', 'reset_steering_learning', 'shutdown']} />
                 <StockDetails data={data()} t={t()} locale={props.locale} features={props.features} />
               </Show>
             </>

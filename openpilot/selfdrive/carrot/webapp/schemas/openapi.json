@@ -9516,6 +9516,7 @@
           "reset_settings",
           "reset_calibration",
           "reset_camera_calibration",
+          "reset_steering_learning",
           "delete_videos",
           "delete_logs",
           "uninstall",

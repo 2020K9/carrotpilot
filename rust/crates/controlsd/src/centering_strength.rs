@@ -93,6 +93,18 @@ pub struct Strength {
 }
 
 impl Strength {
+    /// `SteeringLearnReset`: forget the learned strength and its measurements;
+    /// the next `apply` starts again from the stored value (its default when
+    /// the web removed `LanelessCenteringLearned`).
+    pub fn reset(&mut self) {
+        self.learnt = None;
+        self.read = 0;
+        self.saved = None;
+        self.bands = [Band::default(); 3];
+        self.clear_s = 0.;
+        self.window = Window::default();
+    }
+
     /// The strength to use (1 = 100 %) for the driver's setting in percent.
     /// `stored` is `LanelessCenteringLearned`; a value put there by hand or
     /// restored from a backup replaces the learnt one.
@@ -283,5 +295,18 @@ mod tests {
             step(true, 0.15);
         }
         assert!(s.window.steps > 0. && s.window.correction < 1e-9);
+    }
+
+    #[test]
+    fn reset_forgets_the_learned_strength() {
+        let mut s = Strength::default();
+        assert!((s.apply(100, 70) - 0.7).abs() < 1e-9);
+        s.learnt = Some(55.);
+        s.read = 70;
+        s.saved = Some(55);
+        s.reset();
+        assert!(s.learnt.is_none());
+        // The stored value (its default 80 after the web removes the file) is used again.
+        assert!((s.apply(100, 80) - 0.8).abs() < 1e-9);
     }
 }

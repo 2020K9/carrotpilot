@@ -30,6 +30,18 @@ const LEARNED: [&str; 5] = [
     "LiveParametersV2",
     "LiveDelay",
 ];
+/// Steering-related learned values only: camera calibration and the derived
+/// delay model stay. The running torqued, controlsd and paramsd watch
+/// [`STEERING_RESET`] and drop their in-memory learner state without a reboot.
+const STEERING_LEARNED: [&str; 6] = [
+    "LiveTorqueParameters",
+    "LiveParameters",
+    "LiveParametersV2",
+    "LiveDelay",
+    "LanelessCenteringLearned",
+    "KovaLaneCenteringLearned",
+];
+const STEERING_RESET: &str = "SteeringLearnReset";
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum Kind {
@@ -40,6 +52,9 @@ pub enum Kind {
     Rebuild,
     Calibration,
     CameraCalibration,
+    /// Every steering-related learned value, applied while driving processes
+    /// run: no reboot and no on-road cycle is requested.
+    SteeringLearning,
     /// The launcher asks once more on the device's screen before it erases anything.
     Uninstall,
     /// The driving processes start again and give a failed USB GPU another chance.
@@ -148,6 +163,7 @@ fn snapshot(params: &Params, data: &Path, kind: Kind) -> Result<Snapshot, WriteE
     let scope: &[&str] = match kind {
         Kind::Calibration => &LEARNED,
         Kind::CameraCalibration => &[CAMERA],
+        Kind::SteeringLearning => &STEERING_LEARNED,
         Kind::GpuCycle => &[GPU_FAILED],
         _ => &[],
     };
@@ -235,16 +251,27 @@ impl Plan<'_> {
 }
 
 fn stage_flag<'a>(params: &'a Params, key: &'static str) -> Result<Staged<'a>, ReadError> {
+    stage_bytes(params, key, b"1")
+}
+
+fn stage_bytes<'a>(params: &'a Params, key: &'static str, bytes: &[u8]) -> Result<Staged<'a>, ReadError> {
     let mut staged = Staged::for_batch(&params.1, key)?;
-    staged.file.write_all(b"1")?;
+    staged.file.write_all(bytes)?;
     staged.file.sync_all()?;
     Ok(staged)
+}
+
+/// Unique on every press so each running process sees the change once.
+fn steering_reset_token() -> String {
+    let now = clock_gettime(ClockId::Realtime);
+    format!("{}.{:09}", now.tv_sec, now.tv_nsec)
 }
 
 fn publish_flag(
     params: &Params,
     flag: Staged<'_>,
     last: bool,
+    expected: &[u8],
     outcome: &mut Outcome,
 ) -> Result<(), ReadError> {
     let key = flag.name;
@@ -254,7 +281,7 @@ fn publish_flag(
     outcome.requested = last;
     let Params(namespace, ..) = params;
     namespace.0.sync_all()?;
-    if params.value(key, 1)? != b"1" {
+    if params.value(key, expected.len().max(1) as u64)?.as_slice() != expected {
         return Err(ReadError::Malformed);
     }
     Ok(())
@@ -309,6 +336,9 @@ fn publish_marker(
 
 impl Snapshot {
     fn commit(self, params: &Params, kind: Kind, outcome: &mut Outcome) -> Result<(), WriteError> {
+        if kind == Kind::SteeringLearning {
+            return self.commit_steering_reset(params, outcome);
+        }
         // Prepare all Params writes before touching learned data or the launcher.
         let action = stage_flag(
             params,
@@ -327,13 +357,31 @@ impl Snapshot {
             files.clear(outcome)?;
         }
         if let Some(cycle) = cycle {
-            publish_flag(params, cycle, false, outcome)?;
+            publish_flag(params, cycle, false, b"1", outcome)?;
         }
         if let Some(dir) = self.rebuild_dir {
             publish_marker(&dir, params, kind, outcome)?;
         }
         ensure_allowed(params, kind)?;
-        publish_flag(params, action, true, outcome)?;
+        publish_flag(params, action, true, b"1", outcome)?;
+        Ok(())
+    }
+
+    /// Delete only the steering learned values and publish a fresh reset token
+    /// for the running processes. Nothing reboots; `requested` stays false.
+    fn commit_steering_reset(
+        self,
+        params: &Params,
+        outcome: &mut Outcome,
+    ) -> Result<(), WriteError> {
+        let token = steering_reset_token();
+        let signal = stage_bytes(params, STEERING_RESET, token.as_bytes())?;
+        for files in self.remove {
+            ensure_allowed(params, Kind::SteeringLearning)?;
+            files.clear(outcome)?;
+        }
+        ensure_allowed(params, Kind::SteeringLearning)?;
+        publish_flag(params, signal, false, token.as_bytes(), outcome)?;
         Ok(())
     }
 }
@@ -610,5 +658,53 @@ mod tests {
             }
         );
         assert!(!f.key(CYCLE).exists() && !f.key(REBOOT).exists());
+    }
+
+    #[test]
+    fn steering_learning_reset_clears_only_steering_values_and_signals_without_reboot() {
+        let f = Fixture::new();
+        for key in STEERING_LEARNED {
+            fs::write(f.key(key), b"learned").unwrap();
+        }
+        fs::write(f.key(CAMERA), b"camera").unwrap();
+        fs::write(f.key("LateralPifApply"), b"0").unwrap();
+        let plan = f.plan(Kind::SteeringLearning);
+        // Six learned files plus the reset token write.
+        assert_eq!(plan.count(), 7);
+        let outcome = plan.apply().unwrap();
+        assert_eq!(
+            outcome,
+            Outcome {
+                applied: 7,
+                requested: false
+            }
+        );
+        for key in STEERING_LEARNED {
+            assert!(!f.key(key).exists(), "{key} was not cleared");
+        }
+        assert_eq!(fs::read(f.key(CAMERA)).unwrap(), b"camera");
+        assert_eq!(fs::read(f.key("LateralPifApply")).unwrap(), b"0");
+        assert!(!f.key(REBOOT).exists(), "the steering reset must not reboot");
+        assert!(!f.key(CYCLE).exists());
+        let token = fs::read(f.key(STEERING_RESET)).unwrap();
+        assert!(!token.is_empty());
+
+        // A second press writes a new token so every running process sees it again.
+        let again = f.plan(Kind::SteeringLearning);
+        assert_eq!(again.count(), 1);
+        let outcome = again.apply().unwrap();
+        assert_eq!(
+            outcome,
+            Outcome {
+                applied: 1,
+                requested: false
+            }
+        );
+        assert_ne!(fs::read(f.key(STEERING_RESET)).unwrap(), token);
+
+        // While driving assistance is engaged the reset is refused.
+        fs::write(f.key("IsEngaged"), b"1").unwrap();
+        let engaged = f.plan(Kind::SteeringLearning);
+        assert!(matches!(engaged.apply(), Err(failure) if failure.error == WriteError::Forbidden));
     }
 }

@@ -92,7 +92,7 @@ fn run(args: Arguments) -> Result<(), Error> {
         }
         thread::sleep(Duration::from_millis(100));
     };
-    let mut estimator = Estimator::new(car, (false, false), RandomState::entropy()?);
+    let mut estimator = Estimator::new(car.clone(), (false, false), RandomState::entropy()?);
     if let Some(error) = wire::restore(
         &mut estimator,
         params.get("CarParamsPrevRoute")?.as_deref(),
@@ -107,11 +107,20 @@ fn run(args: Arguments) -> Result<(), Error> {
         }
     }
     let writer = PendingWrites::new(Params::for_runtime()?)?;
+    let mut last_reset = params.get("SteeringLearnReset")?;
     let mut remaining = args.frames.map(NonZeroU64::get);
     while !stop.load(Ordering::Relaxed) {
         subscriber.update(Duration::from_millis(100))?;
         if stop.load(Ordering::Relaxed) {
             break;
+        }
+        // 당근웹 '조향 학습값 초기화': 토큰이 바뀌면 재부팅 없이 학습기를 기본값에서
+        // 다시 시작한다(누적 버킷·추정 필터를 버리고 차량 초기 토크에서 다시 학습).
+        let token = params.get("SteeringLearnReset")?;
+        if token != last_reset {
+            last_reset = token;
+            estimator = Estimator::new(car.clone(), (false, false), RandomState::entropy()?);
+            eprintln!("torqued: steering learning reset; estimator restarted from defaults");
         }
         let actions = loop_state::step(&mut estimator, &subscriber.state)?;
         if actions.publish {

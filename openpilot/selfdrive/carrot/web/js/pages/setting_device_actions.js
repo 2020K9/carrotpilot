@@ -10,6 +10,24 @@ function bindDeviceTabEvents(container) {
   bindDeviceAction(container, "btnDevicePoweroff", "/api/poweroff", getUIText("power_off_confirm", "Power off device?"));
   bindDeviceAction(container, "btnDeviceRecalib", "/api/recalibrate", getUIText("reset_calibration_confirm", "Reset calibration and reboot?"));
 
+  // 조향 학습값만 지우고 재부팅 없이 실행 중인 제어기에 바로 적용한다.
+  const steeringResetButton = container.querySelector("#btnSteeringLearnReset");
+  if (steeringResetButton) {
+    steeringResetButton.addEventListener("click", async () => {
+      const ok = await appConfirm(
+        getUIText("steering_learn_reset_confirm", "Reset every steering-related learned value? It applies at once without a reboot and is unavailable while driving assistance is engaged."),
+        { title: getUIText("steering_learn_reset", "Reset Steering Learning"), confirmLabel: getUIText("ok", "OK"), cancelLabel: getUIText("cancel", "Cancel") },
+      );
+      if (!ok) return;
+      try {
+        await postJson("/api/steering_learn_reset", {});
+        showAppToast(getUIText("steering_learn_reset_done", "Steering learning was reset and applies to the running controllers."), { tone: "info" });
+      } catch (err) {
+        showAppToast(err.message || getUIText("failed", "Failed"), { tone: "error" });
+      }
+    });
+  }
+
   const trainingButton = container.querySelector("#btnDeviceTraining");
   if (trainingButton) {
     trainingButton.addEventListener("click", async () => {

@@ -4,6 +4,9 @@ pub enum Action {
     Reboot,
     Poweroff,
     Recalibrate,
+    /// 조향 관련 학습값만 지우고 `SteeringLearnReset` 토큰을 새로 쓴다 — 재부팅 없이
+    /// 실행 중인 torqued·controlsd·paramsd가 바로 초기화한다.
+    SteeringLearnReset,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -24,7 +27,7 @@ pub fn run(action: Action, params: &mut Backend, engaged: bool) -> Result<Value,
                 spawn_reboot(0.0)?;
                 return Ok(Value::object([("ok", Value::Bool(true))]));
             }
-            Action::Poweroff | Action::Recalibrate => {
+            Action::Poweroff | Action::Recalibrate | Action::SteeringLearnReset => {
                 return Err(Error::Source("params unavailable".into()).into())
             }
         }
@@ -51,6 +54,28 @@ pub fn run(action: Action, params: &mut Backend, engaged: bool) -> Result<Value,
                 match params.put(key, &Value::Bool(true), None) {
                     Ok(()) | Err(_) => {}
                 }
+            }
+        }
+        Action::SteeringLearnReset => {
+            for key in [
+                "LiveTorqueParameters",
+                "LiveParameters",
+                "LiveParametersV2",
+                "LiveDelay",
+                "LanelessCenteringLearned",
+                "KovaLaneCenteringLearned",
+            ] {
+                match params.remove(key) {
+                    Ok(()) | Err(_) => {}
+                }
+            }
+            // Unique token per press; the running processes reset on the change.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            let token = format!("{}.{:09}", now.as_secs(), now.subsec_nanos());
+            match params.put("SteeringLearnReset", &Value::text(token), None) {
+                Ok(()) | Err(_) => {}
             }
         }
     }
