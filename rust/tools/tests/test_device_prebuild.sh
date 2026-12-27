@@ -28,7 +28,7 @@ make_repo() { # dir
   rm -rf "$dir" && mkdir -p "$dir/rust/bin/lib" "$dir/rust/ci/runtime" || return 1
   git -C "$dir" init -q
   mkdir -p "$dir/rust/crates/jetlink/data"
-  for pin in host_release springbok_host_release; do
+  for pin in host_release springbok_host_release noo-release; do
     echo "manifest-$pin-end" > "$dir/rust/crates/jetlink/data/$pin.json"
   done
   : > "$dir/rust/bin/.assets"
@@ -306,7 +306,7 @@ out=$(run "$work/pin" --head "$(git -C "$work/pin" rev-parse HEAD)" --os 19.8-ca
       --bundle "$work/stale.tar.gz" --manifest "$work/stale.json")
 check 'wrong embedded pins' 4 "${out##*exit=}"
 
-for path in rust/crates/jetlink/data/{host_release,springbok_host_release}.json \
+for path in rust/crates/jetlink/data/{host_release,springbok_host_release,noo-release}.json \
             openpilot/cereal/log.capnp rust/vendor/a.rs rust/tools/prebuild_arm64.sh rust/crates/a/build.rs docs/readme.md; do
   repo="$work/test-${path##*/}"
   make_repo "$repo"
@@ -339,7 +339,7 @@ skip_parent=$(git -C "$work/skipci" rev-parse HEAD)
 port=$(free_port)
 serve "$work/skipci-srv" "$port" 0
 sleep 0.3
-for pin in host_release springbok_host_release; do
+for pin in host_release springbok_host_release noo-release; do
   echo "parent-2-$pin" >> "$work/skipci/rust/crates/jetlink/data/$pin.json"
 done
 git -C "$work/skipci" add rust/crates/jetlink/data >/dev/null
@@ -370,7 +370,7 @@ pre_parent=$(git -C "$work/skipci-pre" rev-parse HEAD)
 port=$(free_port)
 serve "$work/skipci-pre-srv" "$port" 0
 sleep 0.3
-for pin in host_release springbok_host_release; do
+for pin in host_release springbok_host_release noo-release; do
   echo "prefetch-2-$pin" >> "$work/skipci-pre/rust/crates/jetlink/data/$pin.json"
 done
 git -C "$work/skipci-pre" add rust/crates/jetlink/data >/dev/null

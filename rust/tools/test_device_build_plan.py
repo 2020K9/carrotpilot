@@ -164,7 +164,7 @@ for name in bins:
   target.write_text("#!/bin/sh\nexit 0\n")
   if name == "jetlinkd-rs":
     with target.open("ab") as out:
-      for pin in Path("rust/crates/jetlink/data").glob("*host_release.json"):
+      for pin in sorted(Path("rust/crates/jetlink/data").glob("*.json")):
         out.write(pin.read_bytes())
   target.chmod(0o755)
 if os.getenv("DROP") and packages == ["openpilot-carrot-server"]:
@@ -199,7 +199,7 @@ class Device(unittest.TestCase):
       tool.write_text(body)
       tool.chmod(0o755)
     self.git("init", "-q")
-    for name in ("host_release", "springbok_host_release"):
+    for name in ("host_release", "springbok_host_release", "noo-release"):
       self.commit(f"rust/crates/jetlink/data/{name}.json")
       (self.root / f"rust/crates/jetlink/data/{name}.json").write_text(name + "\n")
     self.commit("rust/crates/common-test/src/lib.rs")
@@ -308,12 +308,27 @@ class Device(unittest.TestCase):
     self.git("commit", "-qm", "pins")
     self.assertEqual(self.build(), FULL)
     parent_jetlinkd = (self.root / "rust/bin/jetlinkd-rs").read_bytes()
-    for name in ("host_release", "springbok_host_release"):
+    for name in ("host_release", "springbok_host_release", "noo-release"):
       with (self.root / f"rust/crates/jetlink/data/{name}.json").open("a") as out:
         out.write("new pin\n")
     self.git("add", "rust/crates/jetlink/data")
     self.git("commit", "-qm", "auto-pin jetson host [skip ci]")
     # The prebuild install of the parent set recorded the pin commit as built.
+    self.stamp.write_text(self.git("rev-parse", "HEAD") + "\n")
+    self.assertEqual(self.build(), [])
+    self.assertEqual((self.root / "rust/bin/jetlinkd-rs").read_bytes(), parent_jetlinkd)
+
+  def test_noo_release_pin_commit_skip_accepts_parent_pin_set(self):
+    # The S2b manifest (noo-release.json) is embedded in jetlinkd-rs like the
+    # two host pins, so a commit that changes only it reuses the parent's set.
+    self.git("add", "rust/crates/jetlink/data")
+    self.git("commit", "-qm", "pins")
+    self.assertEqual(self.build(), FULL)
+    parent_jetlinkd = (self.root / "rust/bin/jetlinkd-rs").read_bytes()
+    with (self.root / "rust/crates/jetlink/data/noo-release.json").open("a") as out:
+      out.write("new noo pin\n")
+    self.git("add", "rust/crates/jetlink/data")
+    self.git("commit", "-qm", "sync noo-release pin [skip ci]")
     self.stamp.write_text(self.git("rev-parse", "HEAD") + "\n")
     self.assertEqual(self.build(), [])
     self.assertEqual((self.root / "rust/bin/jetlinkd-rs").read_bytes(), parent_jetlinkd)

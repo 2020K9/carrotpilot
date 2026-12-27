@@ -12,7 +12,7 @@ unchanged since then gets an old fixed mtime, and so does every directory
 with no added, changed or removed entry below it. Everything else keeps the
 checkout time, so cargo rebuilds exactly what changed. Content decides, not
 commit order, so a cache from any commit is safe: a changed signed Jetson pin
-(host_release.json, springbok_host_release.json) has a new Git entry and keeps
+(host_release.json, springbok_host_release.json, noo-release.json) has a new Git entry and keeps
 the checkout time, so jetlinkd-rs is compiled again with the new pin. Files
 outside git (the SDK) are not touched.
 

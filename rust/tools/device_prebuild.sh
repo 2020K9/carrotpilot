@@ -30,8 +30,10 @@
 # download path, including --from COMMIT selecting a previous bundle release.
 #
 # A set belongs to one commit, so a commit that has none is looked up among the
-# last few ancestors whose difference to it is only docs, or only the two signed
-# Jetson pin files (written by [skip ci] auto-pin commits, which publish no set
+# last few ancestors whose difference to it is only docs, or only the signed
+# Jetson pin files (host_release.json, springbok_host_release.json,
+# noo-release.json; the first two are written by [skip ci] auto-pin commits,
+# noo-release.json is synced to host_release.json by hand; they publish no set
 # of their own; the older set runs with that commit's pin):
 # those cannot change a binary. --from COMMIT installs the set published for
 # another commit (the "previous prebuild" choice on the device); it still has
@@ -205,14 +207,16 @@ release_cache_lock() { exec 9>&- 2>/dev/null || true; }
 
 # This commit first, then the last few ancestors whose difference to it does
 # not touch any Rust binary build inputs: those cannot change a binary, so
-# their set is this checkout's set. The signed Jetson pins are embedded in
-# jetlinkd-rs, but their [skip ci] commits publish no set of their own, so a
-# set built before the pin change is reused and verified against that commit's
-# pins (see pins_match).
+# their set is this checkout's set. The signed Jetson pins (host_release.json,
+# springbok_host_release.json, noo-release.json) are embedded in jetlinkd-rs,
+# but their [skip ci] commits publish no set of their own, so a set built
+# before the pin change is reused and verified against that commit's pins
+# (see pins_match).
 compatible() {
   git diff --quiet --no-renames "$1" "$head" -- . ':(exclude)docs/**' \
     ':(exclude)rust/crates/jetlink/data/host_release.json' \
-    ':(exclude)rust/crates/jetlink/data/springbok_host_release.json'
+    ':(exclude)rust/crates/jetlink/data/springbok_host_release.json' \
+    ':(exclude)rust/crates/jetlink/data/noo-release.json'
 }
 candidates=("$head")
 if [[ -n $from ]]; then
