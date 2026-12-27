@@ -74,7 +74,7 @@ pub fn run(action: Action, params: &mut Backend, engaged: bool) -> Result<Value,
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default();
             let token = format!("{}.{:09}", now.as_secs(), now.subsec_nanos());
-            match params.put("SteeringLearnReset", &Value::text(token), None) {
+            match params.put("SteeringLearnReset", &Value::text(&token), None) {
                 Ok(()) | Err(_) => {}
             }
         }
