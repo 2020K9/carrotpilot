@@ -7532,16 +7532,13 @@ class ClusterUiRenderer:
     def _k9_turzx_draw_vehicle(self, forward_m: float, lateral_m: float, fill, edge,
                                heading_deg: float = 0.0) -> tuple[float, float, float]:
         # 2026-12-25: plain K9 car box only (Navdy sprite cars removed)
+        # 2026-12-27 (준이님 "원래 빈칸 네모였는데 왜 파란 네모에 빨간 줄이 있냐"): clean hollow box - nearly transparent
+        # fill + crisp outline only; no opaque body fill, windshield box, red tail lights or dark shadow (fill unused)
         x, y, scale = self.k9_turzx_road_project(forward_m, lateral_m)
         w = max(18.0, 1.9 * scale)
         h = w * 0.62
-        rl.draw_ellipse(int(x), int(y), w * 0.72, max(4.0, h * 0.2), rl.Color(0, 0, 0, 60))
-        rl.draw_ellipse(int(x), int(y), w * 0.58, max(3.0, h * 0.12), rl.Color(0, 0, 0, 110))
-        self._rounded_rect(x - w * 0.5, y - h, w, h, w * 0.18, fill, edge, 1.5)
-        self._rounded_rect(x - w * 0.36, y - h * 0.86, w * 0.72, h * 0.32, w * 0.08, (18, 26, 46), None)
-        for side in (-1.0, 1.0):
-            rl.draw_rectangle_rec(rl.Rectangle(x + side * w * 0.40 - w * 0.07, y - h * 0.42, w * 0.14, h * 0.13),
-                                  rl.Color(255, 60, 80, 255))
+        line = tuple(edge) if len(edge) == 4 else (*edge, 235)
+        self._rounded_rect(x - w * 0.5, y - h, w, h, w * 0.18, (22, 28, 44, 18), line, 1.6)
         return x, y - h, w
 
     def _k9_turzx_draw_ego(self) -> None:
@@ -8085,21 +8082,17 @@ class ClusterUiRenderer:
 
     def _k9l_vehicle(self, forward_m: float, lateral_m: float, lead: bool,
                      heading_deg: float = 0.0) -> tuple[float, float, float]:
-        """rear view of a car ahead: dark body, metal rim, a thin glowing light bar, soft floor shadow"""
+        """rear view of a car ahead: clean hollow box - nearly transparent fill, crisp outline only
+        (2026-12-27 준이님 "원래 빈칸 네모였는데 왜 파란 네모에 빨간 줄이 있냐": no dark body fill, windshield box,
+        red tail light bar or floor shadow)"""
         x, y, scale = self.k9_turzx_road_project(forward_m, lateral_m)
         w = max(18.0, 1.9 * scale)
         h = w * 0.58
         if self._k9_car_note((x - w * 0.5, y - h, x + w * 0.5, y)):
             return x, y - h, w
         rim = K9L_CHAMPAGNE if lead else (130, 150, 186)
-        rl.draw_ellipse(int(x), int(y), w * 0.74, max(4.0, h * 0.2), rl.Color(0, 0, 0, 90))
-        self._rounded_rect(x - w * 0.5, y - h, w, h, w * 0.2, (22, 28, 44) if lead else (18, 26, 44), (*rim, 230), 1.4)
-        self._rounded_rect(x - w * 0.34, y - h * 0.92, w * 0.68, h * 0.34, w * 0.1, (40, 56, 84), None)
-        bar_y = y - h * 0.46
-        rl.draw_rectangle_rec(rl.Rectangle(x - w * 0.44, bar_y - h * 0.08, w * 0.88, h * 0.16), rl.Color(255, 40, 60, 60))
-        rl.draw_rectangle_rec(rl.Rectangle(x - w * 0.42, bar_y - 1.0, w * 0.84, max(2.0, h * 0.07)), rl.Color(255, 70, 90, 255))
-        rl.draw_rectangle_gradient_v(int(x - w * 0.4), int(y + 1), int(w * 0.8), int(max(6.0, w * 0.55)),
-                                     rl.Color(255, 60, 80, 40), rl.Color(255, 60, 80, 0))  # light bar on the wet road
+        tint = (22, 28, 44, 18) if lead else (18, 26, 44, 14)   # barely visible tint, the camera picture shows through
+        self._rounded_rect(x - w * 0.5, y - h, w, h, w * 0.16, tint, (*rim, 235), 1.6)
         return x, y - h, w
 
     _k9_cam_proj = None  # camera projection while the camera picture is the road background (None = 3D road)
