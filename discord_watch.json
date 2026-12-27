@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-28T08:04:30+09:00",
+ "updated_at": "2026-12-28T08:16:02+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "d9a3f7ba89e5396fdaec78d72454658c60a5d980",
-   "rust": "2358364a31039e772eef879b745070ba13f4fa62"
+   "rust": "c0cfe152b201e029087f75420646d2783ec99ad9"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -26,7 +26,8 @@
    "jominki354/onroad_ui": "eda80cd87066ea2dab5dfa0cba023f97ca685d85",
    "jominki354/rust-env": "5befe13d88fcb647c0eb1a4d7021ebba3bfda7b5",
    "jominki354/web_token-build": "315940e74bcd251e111a52b6650bdd4d7cbc0dd4",
-   "jominki354/workspace": "f08f208377b778b5bc5ee1460039f667849682d7"
+   "jominki354/workspace": "f08f208377b778b5bc5ee1460039f667849682d7",
+   "codex/onroad-rust-662": "32c5581c112cdaecd5cfa7ee222e0b4ec44178f0"
   },
   "bin9208/openpilot-rust": {
    "claude/atc-gap-seek": "5fab03a9fdefd1d11fa8a011b2a6892bf80dbba9",
@@ -188,8 +189,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-28T08:04:28+09:00",
+  "updated_at": "2026-12-28T08:16:02+09:00",
   "runs": {
+   "52186751435": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "c0cfe152b201e029087f75420646d2783ec99ad9",
+    "updated_at": "2026-12-27T23:15:49Z"
+   },
    "52185386660": {
     "notified": "started",
     "conclusion": "",
@@ -423,12 +430,6 @@
     "conclusion": "success",
     "sha": "036b2e30d2bbfc131f58af8448201102a51aa4a5",
     "updated_at": "2026-12-19T10:13:46Z"
-   },
-   "50470999395": {
-    "notified": "completed",
-    "conclusion": "success",
-    "sha": "55b46b1c212e4ef02f2d0bfea16ba935abb241b9",
-    "updated_at": "2026-12-19T09:54:16Z"
    }
   }
  }
