@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-27T22:24:30+09:00",
+ "updated_at": "2026-12-27T22:46:17+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "75aabe4310c938f0e28d3160dde6515ce50b8708",
@@ -188,13 +188,13 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-27T22:24:30+09:00",
+  "updated_at": "2026-12-27T22:46:17+09:00",
   "runs": {
    "52115142143": {
-    "notified": "started",
-    "conclusion": "",
+    "notified": "completed",
+    "conclusion": "success",
     "sha": "8d9584bfcaf458b49f94d45ed9ba2aead2e945b4",
-    "updated_at": "2026-12-27T13:24:21Z"
+    "updated_at": "2026-12-27T13:46:06Z"
    },
    "52106313465": {
     "notified": "completed",
