@@ -214,6 +214,43 @@ impl Kova {
     }
 }
 
+/// Re-reads `ControlMode` and the two switches while steering is safe to
+/// switch: the cruise is off (`!enabled`) and the car is stopped. Any other
+/// state leaves the running controller in place (the choice applies at the
+/// next stopped, cruise-off frame). Before a switch the running Kova instance
+/// saves what its learner has (KovaPilot's release save). Returns Ok(true)
+/// when the controller was replaced (`Some(Kova)` <-> `None`, or a changed
+/// switch set).
+pub fn sync_mode(
+    current: &mut Option<Kova>,
+    config: &Config,
+    params: &mut impl Parameters,
+    safe: bool,
+) -> Result<bool, Error> {
+    if !safe {
+        return Ok(false);
+    }
+    let desired = if control_mode(params).is_kova() {
+        Some((
+            params.boolean_or(CENTERING_SWITCH, true)?,
+            params.boolean_or(LOW_SPEED_SWITCH, true)?,
+        ))
+    } else {
+        None
+    };
+    let applied = current
+        .as_ref()
+        .map(|kova| (kova.centering_on(), kova.low_on()));
+    if desired == applied {
+        return Ok(false);
+    }
+    if let Some(kova) = current.as_mut() {
+        kova.release(params)?;
+    }
+    *current = Kova::new(config, params)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,5 +547,37 @@ mod tests {
         // And after the release the centring is idle, the values kept.
         assert_eq!(kova.state_name(), "idle");
         assert_ne!(kova.lane.learner().s(), [0.; 3]);
+    }
+
+    #[test]
+    fn the_control_mode_and_switches_switch_only_when_cruise_is_off_and_stopped() {
+        let config = config();
+        let mut params = Fake::new("1");
+        let mut kova = Kova::new(&config, &mut params).unwrap();
+        assert!(kova.is_none());
+        // The web writes Kova while engaged or moving: held, nothing switches.
+        params.values.insert(PARAM_KEY, "2".into());
+        assert!(!sync_mode(&mut kova, &config, &mut params, false).unwrap());
+        assert!(kova.is_none());
+        // Stopped with the cruise off: switches at once and starts fresh.
+        assert!(sync_mode(&mut kova, &config, &mut params, true).unwrap());
+        assert!(kova.is_some());
+        assert!(!sync_mode(&mut kova, &config, &mut params, true).unwrap());
+        // A sub-switch change waits for the safe frame, then reinitialises.
+        params.values.insert(CENTERING_SWITCH, "0".into());
+        assert!(!sync_mode(&mut kova, &config, &mut params, false).unwrap());
+        assert!(kova.as_ref().unwrap().centering_on());
+        assert!(sync_mode(&mut kova, &config, &mut params, true).unwrap());
+        assert!(!kova.as_ref().unwrap().centering_on());
+        // Back to Rust: dropped, only on a safe frame (release ran first).
+        params.values.insert(PARAM_KEY, "1".into());
+        assert!(!sync_mode(&mut kova, &config, &mut params, false).unwrap());
+        assert!(kova.is_some());
+        assert!(sync_mode(&mut kova, &config, &mut params, true).unwrap());
+        assert!(kova.is_none());
+        // A loose text is the Rust default the web page shows.
+        params.values.insert(PARAM_KEY, "2junk".into());
+        assert!(!sync_mode(&mut kova, &config, &mut params, true).unwrap());
+        assert!(kova.is_none());
     }
 }

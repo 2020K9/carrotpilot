@@ -32,6 +32,16 @@ impl LongitudinalPlanner {
         signals: Option<&mut dyn crate::carrot::SignalSource>,
     ) -> Result<Option<i32>, Error> {
         let signal_owner = signals.is_some();
+        // ControlMode / 코바 세부 스위치: 크루즈를 끄고 정차한 프레임에서만 다시
+        // 읽어 재부팅 없이 전환한다 (주행·크루즈 중에는 다음 정차·해제까지 보류).
+        self.kova_sync_frame = self.kova_sync_frame.wrapping_add(1);
+        let kova_car = input.carrot.car;
+        let kova_safe = !input.enabled && (kova_car.standstill || kova_car.v_ego.abs() < 0.1);
+        if kova_safe && self.kova_sync_frame.is_multiple_of(4) {
+            if crate::kova::sync_mode(&mut self.kova, parameters, true)? {
+                self.queue_follow = crate::queue_follow::QueueFollow::default();
+            }
+        }
         self.coasting_param_time += self.dt;
         if self.coasting_param_time >= 1. {
             self.coasting_param_time = 0.;
@@ -230,6 +240,7 @@ impl LongitudinalPlanner {
             enabled: queue_enabled,
             stopping: self.should_stop,
         });
+        self.rolling_relief = rolling_relief;
         let change_cost_starting = carrot.config.change_cost_starting;
         let gap_enabled =
             !reset && !car.gas_pressed && !input.force_deceleration && !carrot.lane_change_active;

@@ -1329,7 +1329,12 @@ impl DesireHelper {
                 && self.tesla.app_direction == 0
                 && side.is_some()
                 && self.lane_change_state == State::PreLaneChange
-                && self.atc_type == if target_left { "turn left" } else { "turn right" }
+                && self.atc_type
+                    == if target_left {
+                        "turn left"
+                    } else {
+                        "turn right"
+                    }
                 && (0. ..=40.).contains(&input.navigation.x_dist_to_turn);
             if pending_turn && new_type == Maneuver::Turn {
                 let clear = vehicle_ready
@@ -1516,6 +1521,14 @@ impl DesireHelper {
                                     && signal_ready
                                     && (!below_speed
                                         || pocket_start_allowed(car.v_ego, side, pocket_blindspot));
+                                // carrot `atc_gap.target_front_clear`: an ATC lane
+                                // change also needs the target side's front gap
+                                // clear, now and 3 s ahead.
+                                if (atc_only || atc_requested)
+                                    && !target_front_clear(&input, target_left)
+                                {
+                                    can_start = false;
+                                }
                                 // NooLaneLineGuard: the NOO model sees a solid or yellow
                                 // line on that side; the change waits for a dashed one.
                                 self.noo_line_blocked = noo_line_guarded(
@@ -2097,7 +2110,8 @@ fn target_front_clear(input: &Input, left: bool) -> bool {
         if !relative_speed.is_finite() {
             return false;
         }
-        if distance < FRONT_GAP_MIN_M || distance + relative_speed * FRONT_PREDICT_SEC < FRONT_GAP_MIN_M
+        if distance < FRONT_GAP_MIN_M
+            || distance + relative_speed * FRONT_PREDICT_SEC < FRONT_GAP_MIN_M
         {
             return false;
         }
@@ -3016,6 +3030,60 @@ mod pocket_tests {
             started |= helper.lane_change_state == State::Starting;
         }
         assert!(started, "AtcLaneChangeNoBsd=1: automatic without BSD");
+    }
+
+    #[test]
+    fn an_atc_lane_change_waits_for_a_clear_front_gap_on_the_target_side() {
+        // carrot atc_gap.target_front_clear through the lane change admission:
+        // a car close on the right (3 m, now < 5 m) holds the change; a car
+        // closing from 7 m at -1 m/s will be within 5 m in 3 s, also held;
+        // once the right side is clear it starts.
+        let mut helper = DesireHelper::new(false, None);
+        let cfg = Config {
+            atc_without_bsd: true,
+            ..Config::default()
+        };
+        let step_with = |helper: &mut DesireHelper, input: &Input| {
+            helper
+                .update(input, || cfg.clone(), |_| None)
+                .expect("valid model");
+        };
+        for _ in 0..10 {
+            step_with(&mut helper, &middle_lane(60., ""));
+        }
+        let car_ahead = |d_rel: f64, v_rel: f64| {
+            let mut input = middle_lane(60., "atc right");
+            input.leads[1] = crate::types::Lead {
+                status: true,
+                d_rel,
+                v_rel: Some(v_rel),
+                v_lead: Some(60. / 3.6 + v_rel),
+                radar_track_id: 7,
+            };
+            input
+        };
+        for _ in 0..60 {
+            step_with(&mut helper, &car_ahead(3., 0.));
+            assert_ne!(
+                helper.lane_change_state,
+                State::Starting,
+                "3 m ahead on the right"
+            );
+        }
+        for _ in 0..60 {
+            step_with(&mut helper, &car_ahead(7., -1.));
+            assert_ne!(
+                helper.lane_change_state,
+                State::Starting,
+                "7 m closing at 1 m/s: under 5 m in 3 s"
+            );
+        }
+        let mut started = false;
+        for _ in 0..150 {
+            step_with(&mut helper, &car_ahead(20., 0.));
+            started |= helper.lane_change_state == State::Starting;
+        }
+        assert!(started, "the right front gap clear: the change starts");
     }
 
     #[test]

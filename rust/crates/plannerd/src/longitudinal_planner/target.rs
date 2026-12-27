@@ -64,11 +64,47 @@ impl LongitudinalPlanner {
         }
         let (previewed, _, _) =
             self.acceleration_from_plan(self.preview_action_time, stopping_speed)?;
-        let acceleration = if preview_enabled {
+        let mut acceleration = if preview_enabled {
             preview::apply_target(base, previewed, carrot.driving_mode)
         } else {
             base
         };
+        // carrot-wip `lead_margin.LeadMargin`: deceleration trim for sustained,
+        // same-lane radar following. Only biases an already-braking lead-MPC
+        // target inside the current acceleration limits; the MPC trajectory,
+        // stop state and FCW are untouched.
+        let margin_enabled = self.rolling_relief <= 0.
+            && preview_enabled
+            && self.vehicle.longitudinal_control
+            && self.mpc.source == MpcSource::Lead0
+            && self.mpc.solution_status == 0
+            && !self.fcw
+            && !should_stop
+            && self.reset_decel_timer == 0
+            && !input.force_deceleration
+            && !carrot.lane_change_active
+            && !self.tesla_blended
+            && !reset;
+        if self.mpc.mode == PlannerMode::Acc {
+            let eligible = crate::lead_margin::eligible(
+                car,
+                margin_enabled,
+                input.long_active_checks,
+                input.carrot.mode_checks,
+            );
+            let now = input.boot_ns as f64 * 1e-9;
+            acceleration = self.lead_margin.apply(
+                now,
+                acceleration,
+                self.mpc.desired_distance,
+                eligible,
+                &input.carrot.radar.lead_one,
+                car.v_ego,
+                self.mpc.cruise_minimum_accel,
+            );
+        } else {
+            self.lead_margin.clear();
+        }
         if self.mpc.mode == PlannerMode::Acc && !self.tesla_blended {
             self.target_acceleration = acceleration;
             self.target_speed = speed;

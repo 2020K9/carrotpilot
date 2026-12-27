@@ -409,11 +409,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // Unreadable / unknown = off.
     {"K9HighTorqueNonlinearLaf", {PERSISTENT, INT, "0"}},
     // Kova controller (당근웹 도구 > 제어 방식): 1 = 러스트 (default), 2 = 코바.
-    // controlsd and plannerd read it once at start, so a change applies from the
-    // next start.
+    // controlsd and plannerd re-read it while the cruise is off and the car is
+    // stopped, so a change applies then without a restart (while engaged or
+    // moving it waits for the next stopped, cruise-off frame).
     {"ControlMode", {PERSISTENT, INT, "1"}},
     // 코바 세부 스위치 (당근웹 도구 > 제어 방식 > 코바): 1 = 켬 (default), 0 = 끔.
-    // controlsd·plannerd가 ControlMode와 같이 시작 시 한 번 읽으므로 다음 시동부터 적용.
+    // ControlMode처럼 크루즈를 끄고 정차한 프레임에서 다시 읽어 바로 적용한다.
     // 1번 = 30km/h 이상 차로 가운데 보정, 2번 = 30km/h 미만 저속 가운데 맞춤(자동 학습).
     {"KovaLaneCentering", {PERSISTENT, BOOL, "1"}},
     {"KovaLowSpeedCentering", {PERSISTENT, BOOL, "1"}},

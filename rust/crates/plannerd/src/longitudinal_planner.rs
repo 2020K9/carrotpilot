@@ -100,6 +100,12 @@ pub struct LongitudinalPlanner {
     tesla_blended: bool,
     /// Kova controller (Param ControlMode 2), None in Rust mode.
     pub kova: Option<crate::kova::Kova>,
+    /// The queue-follow rolling gap relief of this frame (m; 0 none).
+    pub(crate) rolling_relief: f64,
+    /// carrot-wip `lead_margin.LeadMargin`: same-lane radar follow trim.
+    pub(crate) lead_margin: crate::lead_margin::LeadMargin,
+    /// Frame counter for the stopped-cruise-off ControlMode re-read.
+    pub(crate) kova_sync_frame: u64,
     queue_follow: crate::queue_follow::QueueFollow,
 }
 
@@ -154,6 +160,9 @@ impl LongitudinalPlanner {
             model_course: crate::signal::course::Session::for_vehicle(vehicle.model_course),
             model_course_active: false,
             queue_follow: crate::queue_follow::QueueFollow::default(),
+            rolling_relief: 0.,
+            lead_margin: crate::lead_margin::LeadMargin::default(),
+            kova_sync_frame: 0,
         })
     }
 

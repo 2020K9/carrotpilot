@@ -27,6 +27,7 @@ pub mod lateral_planner;
 pub mod lead;
 pub mod lead_close_brake;
 pub mod lead_dynamics;
+pub mod lead_margin;
 pub mod lead_obstacles;
 pub mod lead_response;
 #[cfg(feature = "native-skip-miri")]
@@ -48,9 +49,9 @@ pub mod path_geometry;
 )]
 pub mod platform;
 pub mod preview;
-pub mod queue_follow;
 #[cfg(feature = "native-skip-miri")]
 pub mod publication;
+pub mod queue_follow;
 pub mod radar;
 pub mod radar_decode;
 #[cfg(feature = "native-skip-miri")]

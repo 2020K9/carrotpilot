@@ -101,6 +101,8 @@ pub struct Controls {
     pub lead_entry: Option<openpilot_control_policy::lead_entry::LeadEntryPreview>,
     /// Last `SteeringLearnReset` token seen from carrot web (re-read every frame).
     pub learn_reset_seen: Option<String>,
+    /// Frame counter for the stopped-cruise-off ControlMode re-read.
+    pub kova_sync_frame: u64,
 }
 impl Controls {
     pub fn new(
@@ -176,6 +178,7 @@ impl Controls {
             lead_entry: openpilot_long
                 .then(|| openpilot_control_policy::lead_entry::LeadEntryPreview::new(true)),
             learn_reset_seen: params.string("SteeringLearnReset")?,
+            kova_sync_frame: 0,
         })
     }
     /// 당근웹 '조향 학습값 초기화' (`SteeringLearnReset`): 웹이 조향 학습값 파일을 지우고 토큰을
@@ -206,6 +209,14 @@ impl Controls {
     ) -> Result<Command, Error> {
         self.check_learn_reset(params)?;
         self.update_pose(input);
+        // ControlMode / 코바 세부 스위치: 크루즈를 끄고 정차한 프레임에서만 다시
+        // 읽어 재부팅 없이 전환한다 (주행·크루즈 중에는 다음 정차·해제까지 보류).
+        self.kova_sync_frame = self.kova_sync_frame.wrapping_add(1);
+        let kova_safe =
+            !input.selfdrive.enabled && (input.car.standstill || input.car.speed.abs() < 0.1);
+        if kova_safe && self.kova_sync_frame.is_multiple_of(20) {
+            crate::kova::sync_mode(&mut self.kova, &self.config, params, true)?;
+        }
         let cs = &input.car;
         let lateral_ready = self.lateral_startup.update(input.startup_inputs());
         let live = if lateral_ready {
