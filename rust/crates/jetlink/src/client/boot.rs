@@ -34,6 +34,11 @@ fn same_signed_release(hello: &Value, release: &[u8]) -> bool {
 
 // Only a published K9 release can change the boot pin. The Jetson verifies
 // the Ed25519 signature and both release assets before activation.
+// 2026-12-28 (준이님 "모든 모델이 동일하게 나오게 해야지"): the Springbok model
+// pin now shares the SAME host bundle and source_commit as host_release.json /
+// noo-release.json - the host bundle carries every model spec in its
+// model_catalog (springbock.json) and the manifest model field selects the
+// ONNX. So the Springbok source_commit may equal the default host pin.
 fn boot_release<'a>(pick: &str, candidate: &'a [u8]) -> Result<&'a [u8], Error> {
     if pick != "springbok-v1" {
         return Ok(DEFAULT_HOST);
@@ -54,7 +59,6 @@ fn boot_release<'a>(pick: &str, candidate: &'a [u8]) -> Result<&'a [u8], Error> 
         || release.get("delivery").is_some()
         || commit.len() != 40
         || !commit.bytes().all(|b| b.is_ascii_hexdigit())
-        || release["source_commit"] == base["source_commit"]
         || release["model"]["sha256"] != crate::jetson_pick::SPRINGBOK_SHA
         || release["model"]["size"] != spec["nbytes"]
         || release["model"]["url"] != crate::jetson_pick::SPRINGBOK_K9_URL
@@ -373,5 +377,27 @@ mod tests {
         if !published.is_null() {
             assert_eq!(selected, SPRINGBOK_HOST);
         }
+    }
+
+    #[test]
+    fn springbok_release_shares_the_host_bundle_and_source_commit() {
+        // 2026-12-28: every model pin uses the same signed host bundle / source_commit.
+        let host: Value = serde_json::from_slice(DEFAULT_HOST).unwrap();
+        let spring: Value = serde_json::from_slice(SPRINGBOK_HOST).unwrap();
+        if spring.is_null() {
+            return;
+        }
+        assert_eq!(spring["source_commit"], host["source_commit"]);
+        assert_eq!(spring["bundle"], host["bundle"]);
+        assert_eq!(spring["runtime"], host["runtime"]);
+        assert_eq!(spring["model"]["sha256"], crate::jetson_pick::SPRINGBOK_SHA);
+        assert_eq!(spring["model"]["url"], crate::jetson_pick::SPRINGBOK_K9_URL);
+        assert!(spring["signature"].as_str().is_some_and(|s| !s.is_empty()));
+        assert_ne!(spring["signature"], host["signature"]);
+        assert_eq!(boot_release("springbok-v1", SPRINGBOK_HOST).unwrap(), SPRINGBOK_HOST);
+        // A manifest naming another model identity is still refused.
+        let mut wrong = spring.clone();
+        wrong["model"]["sha256"] = serde_json::json!("0".repeat(64));
+        assert!(boot_release("springbok-v1", serde_json::to_vec(&wrong).unwrap().as_slice()).is_err());
     }
 }

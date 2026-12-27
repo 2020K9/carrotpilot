@@ -66,32 +66,34 @@ boot release and requests the verified Springbok ONNX after reconnecting.
 `springbok_pending_release` is true during that boot gate. The boot model
 hash is not evidence of which engine is running.
 
+2026-12-28 (준이님 "모든 모델이 동일하게 나오게 해야지"): every model pin now
+shares the same signed host bundle and `source_commit`. The host bundle carries
+all committed model specs in `openpilot/selfdrive/modeld/model_catalog`
+(`springbock.json` = `833d8f96...`) and its `update_host.py` selects the model
+from the manifest model field (`MODEL_SELECTION = 1`, `release_spec` checks the
+catalog), so the Springbok pin is the host manifest with only its `model` field
+changed to `k9-springbok-833d8f965c5db6dc/big_driving_supercombo.onnx` and
+re-signed. No separate Springbok bundle/release is created, and the boot gate
+accepts the shared `source_commit`.
+
 On the K9 signing host, use a clean committed checkout with Python 3.11+
 and PyCryptodome. Supply the exact runtime asset named in
-`rust/crates/jetlink/data/host_release.json` and the original Springbok ONNX.
-The Rust branch is not a complete Python Jetson host checkout. The release
-tool reuses the verified K9 archive including the HUD, changes both model
-pins, and uses the current recipe commit as a distinct release revision.
+`rust/crates/jetlink/data/host_release.json` (the shared host bundle).
 
 ```sh
 python3 tools/k9-models/springbok_release.py \
-  --base-bundle "$K9_BASE_BUNDLE" --onnx "$SPRINGBOK_ONNX" \
+  --base-bundle "$K9_BASE_BUNDLE" \
   --key "$K9_SIGNING_KEY" --out "$K9_OUT"
 ```
 
-Omit `--key` only for an offline packaging preview. Keep the key on the
-signing host. Publish the two immutable assets at their signed K9 GitHub
-release URLs and confirm their sizes and SHA-256 before committing the
-generated signed JSON over the null file. Never edit a signed manifest.
-Other selections continue to use the original K9 release. After a parked
-restart verify that the runtime reports the full Springbok hash as loaded
-and the engine is ready. A cached plan alone does not establish this.
+Omit `--key` only for an offline preview. Keep the key on the signing host.
+Never edit a signed manifest. After a parked restart verify that the runtime
+reports the full Springbok hash as loaded and the engine is ready. A cached
+plan alone does not establish this.
 
 The `K9 JetLink host release` workflow (`.github/workflows/k9-jetlink-release.yml`,
 `springbok` job) runs this step for every host pin: it checks out the `rust`
-branch, downloads the host bundle named in `host_release.json` and the
-Springbok ONNX, runs the command above with the `K9_JETLINK_SIGNING_KEY`
-secret, creates the release, and commits the signed
-`springbok_host_release.json` back to `rust`. The `source_commit` of that
-manifest is the `rust` commit the job ran on, which also keeps it distinct
-from the host pin's source commit as the boot gate requires.
+branch, downloads the host bundle named in `host_release.json`, verifies that
+the bundle carries the Springbok catalog spec and shared-model updater, signs
+the unified manifest with the `K9_JETLINK_SIGNING_KEY` secret, and commits
+`springbok_host_release.json` back to `rust`.
