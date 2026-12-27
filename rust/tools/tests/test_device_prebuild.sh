@@ -321,9 +321,72 @@ for path in rust/crates/jetlink/data/{host_release,springbok_host_release}.json 
   out=$(run "$repo" --head "$head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
         --network-wait 2 --network-interval 0.2 --log "$repo.log" 2>/dev/null)
   expected=5
-  [[ $path == docs/* ]] && expected=0
+  # Docs and the [skip ci] signed Jetson pin files cannot change a binary, so
+  # the parent's set is still this checkout's set (the pins are checked against
+  # the commit the set was built for).
+  [[ $path == docs/* || $path == rust/crates/jetlink/data/* ]] && expected=0
   check "$path ancestor" "$expected" "${out##*exit=}"
 done
+
+# 11b. A [skip ci] pin commit has no release of its own: the per-binary set of
+# the parent commit is installed even though the checkout now carries newer
+# pins, because the embedded pins are checked against the parent commit.
+make_repo "$work/skipci"
+for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work/skipci/rust/bin/$name"; done
+chmod 755 "$work/skipci"/rust/bin/*
+publish_bins "$work/skipci" "$work/skipci-srv"
+skip_parent=$(git -C "$work/skipci" rev-parse HEAD)
+port=$(free_port)
+serve "$work/skipci-srv" "$port" 0
+sleep 0.3
+for pin in host_release springbok_host_release; do
+  echo "parent-2-$pin" >> "$work/skipci/rust/crates/jetlink/data/$pin.json"
+done
+git -C "$work/skipci" add rust/crates/jetlink/data >/dev/null
+git -C "$work/skipci" -c user.name=t -c user.email=t@t commit -qm 'auto-pin jetson host [skip ci]'
+skip_head=$(git -C "$work/skipci" rev-parse HEAD)
+out=$(run "$work/skipci" --head "$skip_head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
+      --network-wait 2 --network-interval 0.2 --log "$work/skipci.log" 2>/dev/null)
+check 'skip ci pin commit uses parent set' 0 "${out##*exit=}"
+[[ $("$work/skipci/rust/bin/${names[1]}" 2>/dev/null) == *-v3* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL skip ci pin commit: parent binaries were not installed'; }
+
+# 11c. HEAD's own set still wins when the pin commit has one.
+publish_bins "$work/skipci" "$work/skipci-srv"
+out=$(run "$work/skipci" --head "$skip_head" --os 19.8-carrot-bt1 --base "http://127.0.0.1:$port" \
+      --network-wait 2 --network-interval 0.2 --log "$work/skipci2.log" 2>/dev/null)
+check 'skip ci pin commit prefers its own set' 0 "${out##*exit=}"
+check 'skip ci pin commit own set installed' 1 "$(grep -c "installed ${skip_head:0:12} runtime" <<<"$out")"
+grep -q "parent-2-host_release" "$work/skipci/rust/bin/jetlinkd-rs" && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL skip ci pin commit: HEAD set with its own pins was not installed'; }
+
+# 11d. The git hook prefetches the compatible ancestor's cache for a pin
+# commit, and the boot install then uses it with no network at all.
+make_repo "$work/skipci-pre"
+for name in "${names[@]}"; do printf '#!/bin/sh\necho %s-old\n' "$name" > "$work/skipci-pre/rust/bin/$name"; done
+chmod 755 "$work/skipci-pre"/rust/bin/*
+publish_bins "$work/skipci-pre" "$work/skipci-pre-srv"
+pre_parent=$(git -C "$work/skipci-pre" rev-parse HEAD)
+port=$(free_port)
+serve "$work/skipci-pre-srv" "$port" 0
+sleep 0.3
+for pin in host_release springbok_host_release; do
+  echo "prefetch-2-$pin" >> "$work/skipci-pre/rust/crates/jetlink/data/$pin.json"
+done
+git -C "$work/skipci-pre" add rust/crates/jetlink/data >/dev/null
+git -C "$work/skipci-pre" -c user.name=t -c user.email=t@t commit -qm 'auto-pin jetson host 2 [skip ci]'
+pre_head=$(git -C "$work/skipci-pre" rev-parse HEAD)
+out=$(run "$work/skipci-pre" --prefetch --head "$pre_head" --os 19.8-carrot-bt1 \
+      --base "http://127.0.0.1:$port" --network-wait 2 --network-interval 0.2 \
+      --log "$work/skipci-pre.log" 2>/dev/null)
+check 'skip ci prefetch exits 0' 0 "${out##*exit=}"
+[[ -f $work/skipci-pre/.store/prebuilt/$pre_parent/.complete ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL skip ci prefetch: parent cache is not complete'; }
+out=$(run "$work/skipci-pre" --head "$pre_head" --os 19.8-carrot-bt1 \
+      --base "http://127.0.0.1:9/nowhere" --network-wait 0 --log "$work/skipci-pre2.log" 2>/dev/null)
+check 'skip ci cached install offline' 0 "${out##*exit=}"
+[[ $("$work/skipci-pre/rust/bin/${names[1]}" 2>/dev/null) == *-v3* ]] && pass=$((pass+1)) || {
+  fail=$((fail+1)); echo 'FAIL skip ci cached install: parent binaries were not installed'; }
 
 # 12. --list prints the recent published sets for the device OS only.
 mkdir -p "$work/api"

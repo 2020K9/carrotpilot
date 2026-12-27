@@ -30,7 +30,9 @@
 # download path, including --from COMMIT selecting a previous bundle release.
 #
 # A set belongs to one commit, so a commit that has none is looked up among the
-# last few ancestors whose difference to it is only docs:
+# last few ancestors whose difference to it is only docs, or only the two signed
+# Jetson pin files (written by [skip ci] auto-pin commits, which publish no set
+# of their own; the older set runs with that commit's pin):
 # those cannot change a binary. --from COMMIT installs the set published for
 # another commit (the "previous prebuild" choice on the device); it still has
 # to name exactly this checkout's binaries, match the OS and pass every digest
@@ -203,9 +205,14 @@ release_cache_lock() { exec 9>&- 2>/dev/null || true; }
 
 # This commit first, then the last few ancestors whose difference to it does
 # not touch any Rust binary build inputs: those cannot change a binary, so
-# their set is this checkout's set.
+# their set is this checkout's set. The signed Jetson pins are embedded in
+# jetlinkd-rs, but their [skip ci] commits publish no set of their own, so a
+# set built before the pin change is reused and verified against that commit's
+# pins (see pins_match).
 compatible() {
-  git diff --quiet --no-renames "$1" "$head" -- . ':(exclude)docs/**'
+  git diff --quiet --no-renames "$1" "$head" -- . ':(exclude)docs/**' \
+    ':(exclude)rust/crates/jetlink/data/host_release.json' \
+    ':(exclude)rust/crates/jetlink/data/springbok_host_release.json'
 }
 candidates=("$head")
 if [[ -n $from ]]; then
@@ -230,6 +237,10 @@ fi
 # missing release from a hash mismatch. The first specific reason is kept.
 refuse_code=
 mark() { [[ -n $refuse_code ]] || refuse_code=$1; }
+# Set once a lookup found GitHub unreachable: later candidates (for example a
+# compatible ancestor whose set the git hook already prefetched) must still be
+# tried, but without another network wait.
+network_down=0
 
 # fetch_binaries COMMIT SHORT PLAN MANIFEST
 # Download only the binaries whose manifest hash differs from rust/bin into
@@ -373,7 +384,7 @@ install_binaries() {
   else
     cp -f -- "$bin/jetlinkd-rs" "$work/pincheck/jetlinkd-rs" || { release_cache_lock; return 2; }
   fi
-  if ! python3 -I "$planner" pins "$work/pincheck"; then
+  if ! python3 -I "$planner" pins "$work/pincheck" "$commit"; then
     note 'embedded Jetson host pin mismatch'
     release_cache_lock
     mark 4
@@ -476,7 +487,7 @@ PY
     [[ -x $tree/$path ]] || chmod 755 "$tree/$path"
   done < "$plan/files.tsv"
 
-  if ! python3 -I "$planner" pins "$tree/rust/bin"; then
+  if ! python3 -I "$planner" pins "$tree/rust/bin" "$commit"; then
     note "embedded Jetson host pin mismatch"
     mark 4
     return 1
@@ -519,6 +530,12 @@ try_commit() {
     # let the boot build install without waiting on the network at all.
     cp -- "$cache/manifest.json" "$manifest" || return 2
     note "using the prefetched manifest for $short"
+  elif (( network_down )); then
+    # An earlier candidate already found GitHub unreachable; only cached sets
+    # can still work, and this one has none.
+    note "GitHub is unreachable and $short has no cached set"
+    mark 5
+    return 1
   else
     # Boot starts this script before wifi and DNS have attached: curl then
     # fails at once with "Could not resolve host" (http_code 000). That is not
@@ -527,8 +544,10 @@ try_commit() {
     # up answers the first request and nothing is waited. 404 is the normal
     # answer for a commit that has no prebuild yet.
     local code wait_start deadline waited wait_noted=
+    local wait_seconds=$network_wait
+    (( network_down )) && wait_seconds=0
     wait_start=$(now_cs)
-    deadline=$((wait_start + network_wait * 100))
+    deadline=$((wait_start + wait_seconds * 100))
     while :; do
       code=$(curl -sS -fL --connect-timeout 5 --max-time 30 --speed-limit 200 --speed-time 20 \
                   -o "$manifest" -w '%{http_code}' "$base/$tag/$tag.json" 2>> "$log") ||
@@ -545,7 +564,7 @@ try_commit() {
     case $code in
       200) ;;
       404) note "no set published for $short"; mark 5; return 1 ;;
-      000) note "GitHub is unreachable after ${waited}s wait"; mark 5; return 2 ;;
+      000) note "GitHub is unreachable after ${waited}s wait"; network_down=1; mark 5; return 1 ;;
       *) note "GitHub answered $code for $short"; mark 5; return 1 ;;
     esac
   fi

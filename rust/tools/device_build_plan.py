@@ -169,27 +169,71 @@ def lines(path, items):
   path.write_text("".join(item + "\n" for item in items))
 
 
-def pins_match(folder):
-  # jetlinkd embeds both signed manifests with include_bytes!.
+PIN_FILES = ("host_release.json", "springbok_host_release.json")
+
+
+def pins_match(folder, commit=None):
+  # jetlinkd embeds both signed manifests with include_bytes!. A set taken
+  # from an ancestor commit (a [skip ci] pin commit publishes none of its own)
+  # carries that commit's pins, so compare against the pins of the commit the
+  # set belongs to rather than the checkout's newer ones.
   try:
     binary = (folder / "jetlinkd-rs").read_bytes()
-    for name in ("host_release.json", "springbok_host_release.json"):
-      pin = (Path("rust/crates/jetlink/data") / name).read_bytes()
+    for name in PIN_FILES:
+      rel = f"rust/crates/jetlink/data/{name}"
+      if commit:
+        pin = subprocess.check_output(["git", "show", f"{commit}:{rel}"],
+                                      stderr=subprocess.DEVNULL)
+      else:
+        pin = Path(rel).read_bytes()
       if not pin or pin not in binary:
         return False
     return True
-  except OSError:
+  except (OSError, subprocess.CalledProcessError):
     return False
+
+
+def pins_match_ancestor(folder, head):
+  # A [skip ci] pin commit has no set of its own; its device installs the
+  # latest compatible ancestor's set, whose embedded pins are that ancestor's.
+  # The build stamp then names the pin commit, so skip must accept such a set.
+  try:
+    binary = (folder / "jetlinkd-rs").read_bytes()
+    commits = subprocess.check_output(
+      ["git", "rev-list", "--max-count=30", head], stderr=subprocess.DEVNULL).decode().split()
+  except (OSError, subprocess.CalledProcessError):
+    return False
+  for commit in commits:
+    try:
+      pins = [subprocess.check_output(
+        ["git", "show", f"{commit}:rust/crates/jetlink/data/{name}"],
+        stderr=subprocess.DEVNULL) for name in PIN_FILES]
+    except (OSError, subprocess.CalledProcessError):
+      continue
+    if not all(pins) or any(pin not in binary for pin in pins):
+      continue
+    try:
+      if subprocess.call(["git", "diff", "--quiet", "--no-renames", commit, head, "--", ".",
+                          ":(exclude)docs/**",
+                          ":(exclude)rust/crates/jetlink/data/host_release.json",
+                          ":(exclude)rust/crates/jetlink/data/springbok_host_release.json"],
+                         stderr=subprocess.DEVNULL) == 0:
+        return True
+    except OSError:
+      return False
+  return False
 
 
 def main():
   if sys.argv[1] == "pins":
-    return int(not pins_match(Path(sys.argv[2])))
+    commit = sys.argv[3] if len(sys.argv) > 3 else None
+    return int(not pins_match(Path(sys.argv[2]), commit))
   action, old, head = sys.argv[1:4]
   data = config()
   if action == "skip":
     names = [b for s in data["stages"] for b in values(s["args"], "--bin")]
-    return int(not (ready(BIN, names) and changed(old, head) == [] and pins_match(BIN)))
+    pins = pins_match(BIN) or (old == head and pins_match_ancestor(BIN, head))
+    return int(not (ready(BIN, names) and changed(old, head) == [] and pins))
   directory, output = map(Path, sys.argv[4:6])
   paths = None if action == "full" else changed(old, head)
   if paths is not None and not pins_match(BIN):

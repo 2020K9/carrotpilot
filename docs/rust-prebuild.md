@@ -48,11 +48,12 @@ only the binaries whose hash differs from its `rust/bin` and is done in seconds.
   the cache is filled, `rust/bin` is untouched, and the boot choice window and
   local-build consent rule stay exactly as they are. Choosing Install prebuild
   then installs from the cached manifest and binaries at once (no network).
-- `rust/tools/tests/test_device_prebuild.sh` — device side tests (59 checks):
+- `rust/tools/tests/test_device_prebuild.sh` — device side tests (68 checks):
   whole-bundle fallback, per-binary partial download (only changed binaries),
   prefetch cache without touching `rust/bin`, offline install from the cache,
-  wrong digest, stale embedded Jetson pin, hooks, `--from`, `--list`, network
-  wait.
+  wrong digest, stale embedded Jetson pin, `[skip ci]` pin commits reusing the
+  parent set (including offline from the prefetched cache) while a HEAD set
+  still wins, hooks, `--from`, `--list`, network wait.
 - `rust/tools/tests/test_prebuilt_mtime.py` — server cache mtime tests,
   including changed `host_release.json` / `springbok_host_release.json`.
 
@@ -63,14 +64,21 @@ After `git pull` the comma shows a touch screen before it builds anything
 a mode of the existing `openpilot-text-window` binary, so the runtime stays at
 88 binaries):
 
-1. **Update install method** — `Install prebuild` or `Local build`. After 30 s without a
-   touch, or on a runtime built before this mode existed, the automatic order
-   runs: prebuilt first, local compile when it cannot be used.
+1. **Update install method** — `Install prebuild` or `Local build` on an OS with a
+   compiler (`Install prebuild` or `Previous prebuild` on AGNOS 20.8, which has
+   none). After 30 s without a touch, or on a runtime built before this mode
+   existed, the automatic order runs: prebuilt first, local compile when it
+   cannot be used.
 2. **Prebuild install failed** (shown only after a touch chose prebuilt) —
    `Retry`, `Previous prebuild` (recent `rust-prebuilt-*` releases for this
    AGNOS from the GitHub releases API, installed with `--from`), `Choose again`
-   (back to the first screen) or `Local build`. After 60 s it continues with the
-   local compile, so an unattended comma never waits on the screen.
+   (back to the first screen) or `Local build`. On an OS with a compiler, a
+   60 s timeout stops because a local compile needs an explicit tap. On an OS
+   without a compiler (AGNOS 20.8) a failed prebuild (offline, not published
+   yet, digest error) goes straight to this screen instead of retrying in a
+   silent loop, and a 60 s timeout returns to the first screen; neither Retry
+   failing again nor choosing Local build exits the build script, so the comma
+   stays on the choice screens instead of rebooting into the same failure.
 
 The choice window and the build spinner show ASCII English text only: the spinner
 loads Inter and Pretendard without the Korean display font, so Korean status
@@ -89,9 +97,15 @@ never decides anything.
 Signed Jetson host pins (`rust/crates/jetlink/data/host_release.json` and
 `springbok_host_release.json`) are written by auto-pin commits with `[skip ci]`
 and touch nothing else. `device_prebuild.sh` therefore skips over such commits
-when it looks for an ancestor's set. Those pins are compiled into `jetlinkd-rs`
-with `include_bytes!`, so a set from an older commit runs with that commit's
-pin until a set built for the newer commit is installed.
+when it looks for an ancestor's set (its `compatible` check ignores only
+`docs/**` and those two pin files; a HEAD release is still tried first). Those
+pins are compiled into `jetlinkd-rs` with `include_bytes!`, so the embedded pin
+check uses the pins of the commit the set belongs to: a set from an older
+commit runs with that commit's pin until a set built for the newer commit is
+installed, and a prebuild with pins from any other commit is still refused.
+The install records the pin commit as built, and the next boot skips the build
+while `jetlinkd-rs` still carries that compatible ancestor's pins (so an
+offline boot on a pin commit does not fall back to the failure screen).
 
 ## What the device checks before it trusts a download
 
@@ -107,9 +121,9 @@ non-zero code and the normal cargo build runs exactly as before.
 | whole-bundle release (old layout): archive size and sha256, then every file's size and sha256 | older releases keep working |
 | `glibc`/`libstdc++` of the set ≤ the rootfs | a newer library requirement would fail at start |
 | `ldd` finds no missing library on the device | the only place where every library exists |
-| `jetlinkd-rs` embeds the checkout's both signed Jetson host pins | a stale pin is refused (exit 4) |
+| `jetlinkd-rs` embeds both signed Jetson host pins of the commit its set is for | a stale pin is refused (exit 4) |
 | the `rust/` tree has no local changes, HEAD still matches | a dirty checkout is not this commit |
-| if this commit has no set, the last 30 ancestors whose difference to it is only `docs/` | a docs-only commit cannot change a binary |
+| if this commit has no set, the last 30 ancestors whose difference to it is only `docs/` or the two signed Jetson pin files | a docs-only or `[skip ci]` pin commit cannot change a binary |
 | free space for the unpacked binaries | never fill `/data` |
 
 Offline, a missing release or a hash mismatch cost a few seconds. When the

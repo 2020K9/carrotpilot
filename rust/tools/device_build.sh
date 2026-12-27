@@ -414,9 +414,16 @@ print(json.dumps(items, ensure_ascii=False))
 }
 
 # AGNOS 20.8 ships neither GCC nor CMake, so there the prebuilt runtime is the
-# only one that can be installed.
+# only one that can be installed. Tests (and unusual toolchains) can override
+# the detection with CARROT_DEVICE_BUILD_CAN_COMPILE=0 or 1.
 can_compile=0
-[[ -x /usr/bin/gcc ]] && can_compile=1
+if [[ -x /usr/bin/gcc ]] || command -v gcc > /dev/null 2>&1; then
+  can_compile=1
+fi
+case ${CARROT_DEVICE_BUILD_CAN_COMPILE:-} in
+  0) can_compile=0 ;;
+  1) can_compile=1 ;;
+esac
 
 # A Python carrot branch builds with SCons, which writes these tracked files
 # again. They counted as local source changes: the prebuilt was refused and a
@@ -450,47 +457,77 @@ Choose how to install it.
 (No touch: try prebuild only)"
 if (( can_compile )); then
   main_options='[{"key":"prebuild","label":"Install prebuild","hint":"Download prebuilt files - about 30s"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
-  fail_options='[{"key":"retry","label":"Retry","hint":"Retry the prebuild for this commit"},{"key":"previous","label":"Previous prebuild","hint":"Pick a recently published build"},{"key":"reselect","label":"Choose again","hint":"Back to the prebuild/local choice"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
 else
   main_options='[{"key":"prebuild","label":"Install prebuild","hint":"Download prebuilt files - about 30s"},{"key":"previous","label":"Previous prebuild","hint":"Pick a recently published build"}]'
-  fail_options='[{"key":"retry","label":"Retry","hint":"Retry the prebuild for this commit"},{"key":"previous","label":"Previous prebuild","hint":"Pick a recently published build"},{"key":"reselect","label":"Choose again","hint":"Back to the install choice"}]'
 fi
+fail_options='[{"key":"retry","label":"Retry","hint":"Retry the prebuild for this commit"},{"key":"previous","label":"Previous prebuild","hint":"Pick a recently published build"},{"key":"reselect","label":"Choose again","hint":"Back to the install choice"},{"key":"local","label":"Local build","hint":"Compile here - 5-15 min"}]'
 
-mode=prebuild
-if ask_choice 'Update install method' "$main_detail" "$main_options" 30 auto; then
-  mode=$choice_reply
-fi
-
-while [[ $mode != local ]]; do
-  if [[ $mode == prebuild ]]; then
-    prebuild_once; rc=$?
-    (( rc == 0 )) && finish_prebuild
-    if (( ! can_compile )) && (( rc == 5 || rc == 6 )); then
-      # Compiling cannot work here, so wait: a phone's hotspot or the home
-      # Wi-Fi may come up minutes after the start. Port 6999 stays open.
-      status "Waiting for the prebuilt runtime for ${head:0:9} (no compiler on this OS)"
-      sleep 5
-      continue
-    fi
-    status "Prebuild not usable (exit $rc)"
-    failure_text "$rc"
+# The first screen. A timeout, or a choice window that cannot run, falls back
+# to trying the prebuilt install first.
+choose_method() {
+  if ask_choice 'Update install method' "$main_detail" "$main_options" 30 auto; then
+    mode=$choice_reply
+  else
+    mode=prebuild
   fi
-  ask_choice 'Prebuild install failed' "$failure_detail" "$fail_options" 60 cancel ||
-    fail 'Local build requires explicit approval.'
-  case $choice_reply in
-    retry) mode=prebuild ;;
-    local) mode=local ;;
-    reselect)
-      ask_choice 'Update install method' "$main_detail" "$main_options" 30 auto ||
-        fail 'No install method selected.'
-      mode=$choice_reply ;;
+  case $mode in
+    prebuild | local | previous) ;;
+    *) mode=prebuild ;;
+  esac
+}
+
+choose_method
+while :; do
+  case $mode in
+    local)
+      # Only a compiler can do a local build. On AGNOS 20.8 there is none, and
+      # leaving the loop would exit the script (the boot loop reboots into the
+      # same failure), so explain and stay on the choice screens instead.
+      if (( can_compile )); then
+        break
+      fi
+      status 'Local build is not available on this OS'
+      failure_detail='This OS has no compiler.\nChoose Retry or Previous prebuild.'
+      mode=failed ;;
+    prebuild)
+      prebuild_once; rc=$?
+      (( rc == 0 )) && finish_prebuild
+      status "Prebuild not usable (exit $rc)"
+      failure_text "$rc"
+      mode=failed ;;
     previous)
       pick_previous; prc=$?
       (( prc == 0 )) && finish_prebuild
-      mode=menu
+      [[ -n $failure_detail ]] || failure_detail='No previous prebuild was installed.'
+      mode=failed
       (( prc == 2 )) && mode=local ;;
-    *) fail 'No install method selected.' ;;
+    *) mode=failed ;;
   esac
+  # A previous build that offered a local build starts the compile on the next
+  # pass; every other path above is a failure and shows the failure screen.
+  [[ $mode == local ]] && continue
+
+  # Show why the install did not finish and let the user pick again. A timeout
+  # or unusable choice window returns 1.
+  if ask_choice 'Prebuild install failed' "$failure_detail" "$fail_options" 60 cancel; then
+    case $choice_reply in
+      retry) mode=prebuild ;;
+      previous) mode=previous ;;
+      reselect) choose_method ;;
+      local) mode=local ;;
+      *) if (( can_compile )); then fail 'No install method selected.'; else sleep 5; choose_method; fi ;;
+    esac
+  else
+    if (( can_compile )); then
+      fail 'Local build requires explicit approval.'
+    fi
+    # No compiler: a failed prebuild (offline, lagging release, Retry failing
+    # again) or a 60 s timeout must not exit into a reboot loop. Wait briefly
+    # and go back to the first screen so the user can tap Install prebuild or
+    # Previous prebuild again.
+    sleep 5
+    choose_method
+  fi
 done
 
 if (( ! can_compile )); then
