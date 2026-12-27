@@ -111,10 +111,17 @@ def test_extension_not_asked_stays_at_data_end(monkeypatch):
   assert not any(abs(b - top) < 1e-6 for _, _, b, _, _, _ in rl.lines)
 
 
-def test_k9_road_draw_asks_for_top_extension_everywhere():
-  # the K9 3D road band / kerbs / adjacent lanes / ego lane lines all pass extend_top=True, with no cam gate
+def test_k9_road_draw_extends_to_top_only_on_the_3d_road():
+  # 2026-12-28 (준이님 "또 3d안겼치게해라"): the 3D road (not on_cam) still fills the scene top - the asphalt band
+  # asks extend_top=True (already under `if not on_cam:`), and the kerbs / adjacent lanes / ego lane lines ask
+  # extend_top=extend_top where extend_top = not on_cam, so the camera picture stops at the model / vanishing point
+  # (no X over the video).
   assert "extend_top=cam is not None" not in RENDERER_SRC
   assert RENDERER_SRC.count("extend_top and getattr(self, \"_k9_exp1_cam\", None) is not None") == 0
-  assert RENDERER_SRC.count("extend_top=True") == 5   # 12/25: navdy ego-lane line call removed with the navdy look
+  assert "extend_top = not on_cam" in RENDERER_SRC
+  assert RENDERER_SRC.count("extend_top=True") == 1        # the asphalt band (camera picture skips it)
+  assert RENDERER_SRC.count("extend_top=extend_top") == 4  # 2 kerbs + adjacent lanes + ego lane lines
+  # _k9_turzx_line itself refuses to extend to the scene top while on the camera picture (on_cam)
+  assert "extend_top and getattr(self, \"_k9_cam_proj\", None) is None" in RENDERER_SRC
   # res scene scissor is not gated on _k9_exp1_cam either (top rows must not be clipped at the scaled box top)
   assert RENDERER_SRC.count("if getattr(self, \"_k9_exp1_cam\", None) is not None:\n                    rl.begin_scissor_mode") == 0

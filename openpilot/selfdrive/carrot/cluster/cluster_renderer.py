@@ -7446,7 +7446,9 @@ class ClusterUiRenderer:
             f += 3.0 if f < 0.0 else (1.5 if f < 20.0 else 2.5)
         # 2026-12-19: continue road / lane lines to the scene top (see _k9_turzx_band).
         # 2026-12-20: unconditional - no _k9_exp1_cam / camera-mode condition.
-        top_y = self._k9_scene_top_y() if extend_top else None
+        # 2026-12-28 (준이님 "또 3d안겹치게해라" + 카메라 위쪽 X자 줄 제거): the camera picture (on_cam) never extends
+        # to the scene top - the lines stop at the model / vanishing point instead of crossing into an X over the video.
+        top_y = self._k9_scene_top_y() if (extend_top and getattr(self, "_k9_cam_proj", None) is None) else None
         if top_y is not None and prev is not None and len(track) >= 2 and prev[0].y > top_y:
             anchor = next((p for p in reversed(track[:-1]) if p[0].y - prev[0].y >= 6.0), prev2)
             if anchor is not None:
@@ -7534,11 +7536,22 @@ class ClusterUiRenderer:
         # 2026-12-25: plain K9 car box only (Navdy sprite cars removed)
         # 2026-12-27 (준이님 "원래 빈칸 네모였는데 왜 파란 네모에 빨간 줄이 있냐"): clean hollow box - nearly transparent
         # fill + crisp outline only; no opaque body fill, windshield box, red tail lights or dark shadow (fill unused)
+        # 2026-12-28: that clean hollow box is for the camera picture only (on_cam); the 3D road (not on_cam) keeps the
+        # 6a8ad2c15 body shape (shadow, rounded body, windshield, red tail lamps) so the two modes stay separate.
         x, y, scale = self.k9_turzx_road_project(forward_m, lateral_m)
         w = max(18.0, 1.9 * scale)
         h = w * 0.62
-        line = tuple(edge) if len(edge) == 4 else (*edge, 235)
-        self._rounded_rect(x - w * 0.5, y - h, w, h, w * 0.18, (22, 28, 44, 18), line, 1.6)
+        if getattr(self, "_k9_cam_proj", None) is not None:
+            line = tuple(edge) if len(edge) == 4 else (*edge, 235)
+            self._rounded_rect(x - w * 0.5, y - h, w, h, w * 0.18, (22, 28, 44, 18), line, 1.6)
+            return x, y - h, w
+        rl.draw_ellipse(int(x), int(y), w * 0.72, max(4.0, h * 0.2), rl.Color(0, 0, 0, 60))
+        rl.draw_ellipse(int(x), int(y), w * 0.58, max(3.0, h * 0.12), rl.Color(0, 0, 0, 110))
+        self._rounded_rect(x - w * 0.5, y - h, w, h, w * 0.18, fill, edge, 1.5)
+        self._rounded_rect(x - w * 0.36, y - h * 0.86, w * 0.72, h * 0.32, w * 0.08, (18, 26, 46), None)
+        for side in (-1.0, 1.0):
+            rl.draw_rectangle_rec(rl.Rectangle(x + side * w * 0.40 - w * 0.07, y - h * 0.42, w * 0.14, h * 0.13),
+                                  rl.Color(255, 60, 80, 255))
         return x, y - h, w
 
     def _k9_turzx_draw_ego(self) -> None:
@@ -8082,17 +8095,29 @@ class ClusterUiRenderer:
 
     def _k9l_vehicle(self, forward_m: float, lateral_m: float, lead: bool,
                      heading_deg: float = 0.0) -> tuple[float, float, float]:
-        """rear view of a car ahead: clean hollow box - nearly transparent fill, crisp outline only
-        (2026-12-27 준이님 "원래 빈칸 네모였는데 왜 파란 네모에 빨간 줄이 있냐": no dark body fill, windshield box,
-        red tail light bar or floor shadow)"""
+        """rear view of a car ahead: camera picture (on_cam) = clean hollow box - nearly transparent fill, crisp outline
+        only (2026-12-27 준이님 "원래 빈칸 네모였는데 왜 파란 네모에 빨간 줄이 있냐": no dark body fill, windshield box,
+        red tail light bar or floor shadow); 3D road (not on_cam) = the 6a8ad2c15 body shape: floor shadow, dark rounded
+        body with champagne / steel rim, windshield, red tail light bar and its wet-road glow."""
         x, y, scale = self.k9_turzx_road_project(forward_m, lateral_m)
         w = max(18.0, 1.9 * scale)
         h = w * 0.58
         if self._k9_car_note((x - w * 0.5, y - h, x + w * 0.5, y)):
             return x, y - h, w
         rim = K9L_CHAMPAGNE if lead else (130, 150, 186)
-        tint = (22, 28, 44, 18) if lead else (18, 26, 44, 14)   # barely visible tint, the camera picture shows through
-        self._rounded_rect(x - w * 0.5, y - h, w, h, w * 0.16, tint, (*rim, 235), 1.6)
+        if getattr(self, "_k9_cam_proj", None) is not None:  # camera picture: clean hollow outline box
+            tint = (22, 28, 44, 18) if lead else (18, 26, 44, 14)   # barely visible tint, the camera picture shows through
+            self._rounded_rect(x - w * 0.5, y - h, w, h, w * 0.16, tint, (*rim, 235), 1.6)
+            return x, y - h, w
+        # 3D road (6a8ad2c15): floor shadow, dark body + rim, windshield, red tail light bar, wet-road glow
+        rl.draw_ellipse(int(x), int(y), w * 0.74, max(4.0, h * 0.2), rl.Color(0, 0, 0, 90))
+        self._rounded_rect(x - w * 0.5, y - h, w, h, w * 0.2, (22, 28, 44) if lead else (18, 26, 44), (*rim, 230), 1.4)
+        self._rounded_rect(x - w * 0.34, y - h * 0.92, w * 0.68, h * 0.34, w * 0.1, (40, 56, 84), None)
+        bar_y = y - h * 0.46
+        rl.draw_rectangle_rec(rl.Rectangle(x - w * 0.44, bar_y - h * 0.08, w * 0.88, h * 0.16), rl.Color(255, 40, 60, 60))
+        rl.draw_rectangle_rec(rl.Rectangle(x - w * 0.42, bar_y - 1.0, w * 0.84, max(2.0, h * 0.07)), rl.Color(255, 70, 90, 255))
+        rl.draw_rectangle_gradient_v(int(x - w * 0.4), int(y + 1), int(w * 0.8), int(max(6.0, w * 0.55)),
+                                     rl.Color(255, 60, 80, 40), rl.Color(255, 60, 80, 0))  # light bar on the wet road
         return x, y - h, w
 
     _k9_cam_proj = None  # camera projection while the camera picture is the road background (None = 3D road)
@@ -8158,6 +8183,7 @@ class ClusterUiRenderer:
     def _k9l_draw_road_inner(self, state: ClusterUiState) -> None:
         sx0, sx1 = K9L_SCENE_X0, K9L_SCENE_X1
         on_cam = self._k9_cam_proj is not None
+        extend_top = not on_cam  # 2026-12-28: camera picture lines stop at the model end (no X to the scene top)
         cam = getattr(self, "_k9_exp1_cam", None)
         hy = K9_TURZX_ROAD_HORIZON_Y if cam is None else k9_exp1_horizon_y(cam)  # menu 1: fog at the debug 1 horizon
         lanes = list(getattr(state, "lanes", ()) or ())
@@ -8181,13 +8207,13 @@ class ClusterUiRenderer:
             lk = K9_LOOK
             if not on_cam:  # camera picture: the real road shows, no painted asphalt
                 self._k9_turzx_band(le, re_, lk.l_road, extend_top=True)
-            self._k9_turzx_line(le, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=True)  # kerbs
-            self._k9_turzx_line(re_, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=True)
+            self._k9_turzx_line(le, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=extend_top)  # kerbs
+            self._k9_turzx_line(re_, lk.l_kerb, 0.06, False, False, lk.l_kerb_a, extend_top=extend_top)
         for group in (lefts[:-1], rights[1:]):
             for _, lane, pts in group:
                 if getattr(lane, "visible", True):
                     self._k9_turzx_line(pts, K9_LOOK.l_adj, 0.11, False, True, K9_LOOK.l_adj_a * self._k9_fade(lane),
-                                        extend_top=True)
+                                        extend_top=extend_top)
         lead = self.k9_turzx_lead(state)
         path = self._k9_lanesm("path", self._k9_turzx_points(getattr(state, "model_path", ()), 90.0))
         end_m = None if lead is None else max(7.0, lead[0])
@@ -8230,7 +8256,7 @@ class ClusterUiRenderer:
                 continue
             a = 1.0 if conf is None or not math.isfinite(conf) else clamp(0.35 + conf * 0.65, 0.35, 1.0)
             self._k9_turzx_line(item[2], K9L_LANE, 0.10, True, False, a * self._k9_fade(item[1]),
-                                extend_top=True)
+                                extend_top=extend_top)
         # perspective fog: the far road dissolves into the horizon light
         if not on_cam:
             rl.draw_rectangle_gradient_v(int(sx0), int(hy + 1), int(sx1 - sx0), 90, rl.Color(*K9L_FOG, K9_LOOK.l_fog_a),
