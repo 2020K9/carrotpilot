@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-27T07:47:04+09:00",
+ "updated_at": "2026-12-27T11:06:35+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "6a8ad2c15d7c8d8b40143a780285e2b2946f8f3f",
@@ -12,8 +12,8 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "7c927b5a0cd1a2c9610b44a88f0428f02ebcc4a5",
-   "happymaj11r/carrot-wip-model_selector": "e5f87986ef8efeab2a03f1721f8f26e7db54c73e",
+   "carrot-wip": "568de5b44a9d72ecb373fabf8723503a7a4870ce",
+   "happymaj11r/carrot-wip-model_selector": "fd685ca4d8d3321c4e9a44773fce029efaa7680d",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
@@ -186,7 +186,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-27T07:47:04+09:00",
+  "updated_at": "2026-12-27T11:06:35+09:00",
   "runs": {
    "52019828081": {
     "notified": "completed",
