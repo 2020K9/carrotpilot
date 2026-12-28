@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-28T21:00:11+09:00",
+ "updated_at": "2026-12-29T07:04:06+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "aa4a1779b59d2e5b9e05b39efd1a0ef7bf0a42ac",
@@ -12,8 +12,8 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "959242876443d7e0735e1733aee24261cb94c2a1",
-   "happymaj11r/carrot-wip-model_selector": "e75c3dc36a7f83211eb681ce133c6413bc9d9d66",
+   "carrot-wip": "4b736d3d9b250f27b66f9008befa96fcea33f660",
+   "happymaj11r/carrot-wip-model_selector": "7c4328734f56c45a51987e265ba69cf1db87add2",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
@@ -22,7 +22,8 @@
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
    "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45",
-   "jominki354/workspace": "5a8a83e1c53d7c931d6c7104f3749ef9f7190c9f"
+   "jominki354/workspace": "5a8a83e1c53d7c931d6c7104f3749ef9f7190c9f",
+   "codex/carrot-assist-native-1228": "dfbe9b514d2cfb5958af264dd1b1563bd0b50bfd"
   },
   "bin9208/openpilot-rust": {
    "claude/atc-gap-seek": "5fab03a9fdefd1d11fa8a011b2a6892bf80dbba9",
@@ -146,16 +147,16 @@
    "feature/longitudinal-stock-acceleration": "fe925ca205bf11a56d3f269653b67765d440d8e0",
    "feature/trailer-mode": "ff8fa126ccf0110546de6f52c980aceac2b07e00",
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
-   "master": "c2c0371fd47748405fad65a16ec8682e0a5d2b60",
+   "master": "15c5b07e8f78baa6b1730638a3aef4ffa4f5297b",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "56574a5acb830e53eedb7b6498136f954d6d21e5",
+   "master-jh": "8d598ced1c766e9fabbcba1072e5b6040a114a79",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
-   "release": "a7704a824b4a49fcf3fd7fd84b10d30c812f2c93",
+   "release": "884f6ff4fb407616192d2ee51de5f880471999ef",
    "senior/device-restart": "fe277e40be4c536735fcdcb6516b552625484f3a",
    "senior/dm-persistent-disable": "788f35be4c67551f68aa18becf3a14be103b246d",
    "senior/lab-stock-info": "bb2a427e176e75124dbedbd5189007f8a6e31243",
-   "automation/discord-last-published": "a7704a824b4a49fcf3fd7fd84b10d30c812f2c93"
+   "automation/discord-last-published": "884f6ff4fb407616192d2ee51de5f880471999ef"
   },
   "2020K9/kovapilot": {
    "master-jh": "34905cc37c31f30bff1b5885f6171c3d1c9aa8ee",
@@ -184,7 +185,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-28T21:00:11+09:00",
+  "updated_at": "2026-12-29T07:04:06+09:00",
   "runs": {
    "52186751435": {
     "notified": "completed",
