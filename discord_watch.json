@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-29T16:21:34+09:00",
+ "updated_at": "2026-12-29T21:35:58+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "ef55ed6f3192bc1c622cbcb4a17498dc80759572",
@@ -12,13 +12,13 @@
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "4a2f07c34578d98600cdc4b15f5fade61e7cc1fb",
-   "happymaj11r/carrot-wip-model_selector": "8ca6aa74f207ce5a4dc2a8d3a21781bb60e811e1",
+   "carrot-wip": "79418272e5c123a003aee240585ad8db44823765",
+   "happymaj11r/carrot-wip-model_selector": "7b31f128342235ee0b0ff85faf969bd22094560b",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "joongyu01/carrot-wip-dev": "04b7189f8f9c15aaad465b39b777bd5fd6d0a699",
-   "joongyu01/carrot-wip-optimized": "5c805115b78b36e58f66d6b59bf22dee8d9e1259",
+   "joongyu01/carrot-wip-dev": "4585d2c864f9bdd25b25e891481f4f33bf9f6635",
+   "joongyu01/carrot-wip-optimized": "227e8e2437b6fcc442ba5d91e06b916f2a851742",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
    "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45",
@@ -149,7 +149,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "b455d767272809aa0bd8130125cc6b11dde758cf",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "63f05ff53567ca19a55ab86816d3413a208aa2c1",
+   "master-jh": "78c4c508d26f3bf99c9df90284b73e00d1029008",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "61001fc8453672fcce3237257f5b8bf1199a619b",
@@ -185,7 +185,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-29T16:21:33+09:00",
+  "updated_at": "2026-12-29T21:35:58+09:00",
   "runs": {
    "52467738723": {
     "notified": "completed",
