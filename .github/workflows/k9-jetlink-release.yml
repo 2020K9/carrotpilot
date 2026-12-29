@@ -196,6 +196,55 @@ jobs:
               "$RUNNER_TEMP/rel/precompiled-runtime.tar.gz.json" \
               "$RUNNER_TEMP/rel/host_release.json"
           fi
+      - name: Use the release's canonical signed manifest
+        # 같은 커밋을 다시 실행하면 번들(SOURCE_ORIGIN)이 달라질 수 있고, 릴리스 자산은 불변이다.
+        # 핀은 항상 그 릴리스에 실제로 올라가 있는 서명된 host_release.json 자산을 따라가야 한다.
+        if: inputs.publish != 'no'
+        env:
+          REL: ${{ runner.temp }}/rel
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess, sys
+          rel = os.environ['REL']
+          repo = '2020K9/carrotpilot'
+          fresh = json.load(open(rel + '/host_release.json'))
+          tag = 'k9-jetlink-host-' + fresh['source_commit']
+          release = json.loads(subprocess.check_output(['gh', 'api', 'repos/%s/releases/tags/%s' % (repo, tag)]))
+          assets = {a['name']: a for a in release.get('assets', [])}
+          if 'host_release.json' not in assets or 'precompiled-runtime.tar.gz' not in assets:
+            sys.exit('::error::릴리스 %s 에 host_release.json 또는 precompiled-runtime.tar.gz 자산이 없습니다.' % tag)
+          canon = rel + '/canonical'
+          os.makedirs(canon, exist_ok=True)
+          subprocess.run(['gh', 'release', 'download', tag, '-R', repo, '--pattern', 'host_release.json', '--dir', canon, '--clobber'], check=True)
+          out = canon + '/host_release.json'
+          canonical = json.load(open(out))
+          if canonical.get('source_commit') != fresh.get('source_commit'):
+            raise SystemExit('::error::canonical host_release.json source_commit mismatch')
+          sys.path.insert(0, os.path.join(os.getcwd(), 'tools/jetlink'))
+          import update_host
+          update_host.verify_signature(canonical)
+          update_host.validate_manifest(canonical)
+          digest = (assets['precompiled-runtime.tar.gz'].get('digest') or '').lower()
+          expected = 'sha256:' + canonical['bundle']['sha256'].lower()
+          if digest:
+            if digest != expected:
+              raise SystemExit('::error::release asset digest %s != canonical manifest bundle %s' % (digest, expected))
+          else:
+            subprocess.run(['gh', 'release', 'download', tag, '-R', repo, '--pattern', 'precompiled-runtime.tar.gz', '--dir', canon, '--clobber'], check=True)
+            with open(canon + '/precompiled-runtime.tar.gz', 'rb') as stream:
+              actual = hashlib.file_digest(stream, 'sha256').hexdigest()
+            if actual != canonical['bundle']['sha256']:
+              raise SystemExit('::error::release bundle sha256 does not match canonical manifest')
+          spec = json.loads(subprocess.check_output(['git', 'show', 'origin/rust:rust/crates/jetlink/data/s2b.json']))
+          expected_url = ('https://github.com/2020K9/carrotpilot/releases/download/k9-springbock-s2b-'
+                          + spec['sha256'][:16] + '/springbock_noo_v8_S2b.onnx')
+          if canonical['model'] != {'url': expected_url, 'sha256': spec['sha256'], 'size': spec['nbytes']}:
+            raise SystemExit('::error::canonical manifest model is not the NOO S2b model')
+          with open(rel + '/host_release.json', 'wb') as target:
+            target.write(open(out, 'rb').read())
+          print('canonical release manifest ok', canonical['source_commit'][:12],
+                canonical['bundle']['sha256'][:12], canonical['signature'][:12])
+          PY
       - name: Point the comma host and NOO pins at the new release
         # git push 대신 Git Data API로 커밋을 만들어 rust 참조를 옮긴다(체크아웃 자격증명 문제 회피).
         # host_release.json과 noo-release.json은 같은 서명 매니페스트를 바이트 동일하게 한 커밋으로 갱신한다.
@@ -438,7 +487,6 @@ jobs:
             if manifest.get('format') != 1 or manifest.get('storage_format') != 1:
               raise SystemExit('::error::%s has an unsupported format' % name)
           host = pins['host_release.json']
-          noo = pins['noo-release.json']
           spring = pins['springbok_host_release.json']
           if raw['host_release.json'] != raw['noo-release.json']:
             raise SystemExit('::error::noo-release.json must be byte-identical to host_release.json')
