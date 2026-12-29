@@ -139,24 +139,60 @@ def test_laf_invalid_data_blinks_the_laf_row_only(laf):
   assert torque_row.valid and torque_row.level == "green" and torque_row.blink is False   # independent
 
 
-# ---- live value: effective latAccelFactor primary, applied LAF fallback while the rust stack does not publish it --
+# ---- live value: full-range display curve primary, applied LAF fallback while the rust stack does not publish it --
 
-def test_live_value_uses_effective_lat_accel_factor_when_published():
-  # rust controlsd torqueState.effectiveLatAccelFactor (after the K9HighTorqueNonlinearLaf ramp): primary wins
-  assert torque_gain_lat_accel_value(2.835, 2.10) == pytest.approx(2.835)
-  assert torque_gain_lat_accel_value(2.10, 2.50) == pytest.approx(2.10)
-  assert torque_gain_lat_accel_value(2.10, None) == pytest.approx(2.10)
+def test_live_value_uses_display_lat_accel_factor_when_published():
+  # rust controlsd torqueState.displayLatAccelFactor @15 (full-range display curve, 2026-12-30 '전구간'): wins
+  assert torque_gain_lat_accel_value(2.56, 2.10, 1.9, 2.50) == pytest.approx(2.56)
+  assert torque_gain_lat_accel_value(2.10, 1.0, 0.0, 2.50) == pytest.approx(2.10)
+  assert torque_gain_lat_accel_value(2.10, None, None, None) == pytest.approx(2.10)
 
 
-def test_live_value_falls_back_to_applied_laf_when_effective_is_absent_or_not_published_yet():
+def test_live_value_extends_the_effective_factor_over_the_whole_range_when_display_field_is_absent():
+  # older rust build (no @15): effectiveLatAccelFactor + desiredLateralAccel run through the same full-range curve
+  # straight -> the base factor; gentle curve -> above the base although the applied effective factor is the base
+  assert lv.torque_gain_lat_accel_value(None, 2.10, 0.0, 2.50) == pytest.approx(2.10)
+  gentle = lv.torque_gain_lat_accel_value(None, 2.10, 1.0, 2.50)
+  assert gentle == pytest.approx(2.10 * (1.0 + 0.35 * 1.0 / 3.2))
+  assert gentle > 2.10
+  # at the ramp cap (desired 3.2) the control factor is 1.35x base, the HUD computes exactly that factor back
+  assert lv.torque_gain_lat_accel_value(None, 2.10 * 1.35, 3.2, 2.50) == pytest.approx(2.10 * 1.35)
+  # negative desired accel (left curve) uses the magnitude
+  assert lv.torque_gain_lat_accel_value(None, 2.10, -1.0, None) == pytest.approx(gentle)
+  # middle of the control ramp: undo 1.175x -> base 2.10, then the linear 1.284375x display curve
+  mid = lv.torque_gain_lat_accel_value(None, 2.10 * 1.175, 2.6, None)
+  assert mid == pytest.approx(2.10 * (1.0 + 0.35 * 2.6 / 3.2))
+  # effective without desired accel: the applied factor as is
+  assert lv.torque_gain_lat_accel_value(None, 2.835, None, 2.10) == pytest.approx(2.835)
+
+
+def test_live_value_falls_back_to_applied_laf_when_the_comma_publishes_neither_field():
   # older rust stack sends no field (0.0) or NaN -> the applied LAF (left panel '적용 횡가속')
   for missing in (None, 0.0, -1.0, float("nan"), float("inf"), 10.0, 100.0):
-    assert torque_gain_lat_accel_value(missing, 2.10) == pytest.approx(2.10), missing
-  assert torque_gain_lat_accel_value(None, 2.50) == pytest.approx(2.50)
-  # nothing usable from either source -> None (the row blinks)
+    assert torque_gain_lat_accel_value(missing, missing, None, 2.10) == pytest.approx(2.10), missing
+    assert torque_gain_lat_accel_value(None, missing, missing, 2.50) == pytest.approx(2.50), missing
+  # nothing usable from any source -> None (the row blinks)
   for bad in (None, 0.0, -1.0, float("nan"), float("inf"), 10.0):
-    assert torque_gain_lat_accel_value(bad, bad if bad != 10.0 else None) is None, bad
-  assert torque_gain_lat_accel_value(float("nan"), None) is None
+    assert torque_gain_lat_accel_value(bad, bad, None, bad if bad != 10.0 else None) is None, bad
+  assert torque_gain_lat_accel_value(float("nan"), None, None, None) is None
+
+
+def test_full_range_display_curve_matches_the_rust_high_torque_laf_curve():
+  # the HUD-side fallback curve uses the same constants as rust controlsd high_torque_laf.rs
+  assert (lv.K9_LAF_RAMP_START, lv.K9_LAF_RAMP_FULL, lv.K9_LAF_RAMP_MAX) == (2.0, 3.2, 1.35)
+  # input = the applied effectiveLatAccelFactor at that desired accel: base below 2.0, the 1.35x ramp at 3.2+
+  assert lv.k9_full_range_torque_gain_laf(2.1, 0.0) == pytest.approx(2.1)
+  assert lv.k9_full_range_torque_gain_laf(2.1, 0.8) == pytest.approx(2.1 * 1.0875)
+  assert lv.k9_full_range_torque_gain_laf(2.1 * 1.35, 3.2) == pytest.approx(2.1 * 1.35)
+  assert lv.k9_full_range_torque_gain_laf(2.1 * 1.35, 4.5) == pytest.approx(2.1 * 1.35)   # clamped at the cap
+  assert lv.k9_full_range_torque_gain_laf(2.1, float("nan")) == pytest.approx(2.1)        # no desired accel -> applied
+  assert lv.k9_full_range_torque_gain_laf(None, 1.0) is None
+  # monotonic over the whole range (straight -> gentle -> corner) with the applied factor the control gives
+  def applied(d):
+    t = min(1.0, max(0.0, (abs(d) - 2.0) / 1.2))
+    return 2.1 * (1.0 + 0.35 * (t * t * (3.0 - 2.0 * t)))
+  vals = [lv.k9_full_range_torque_gain_laf(applied(d), d) for d in (0.0, 0.3, 0.8, 1.5, 2.0, 2.6, 3.2, 4.0)]
+  assert vals == sorted(vals) and vals[0] < vals[2] < vals[-1]
 
 
 class _FakeLateralState:
@@ -185,17 +221,21 @@ def _live_source(controls_state, car_state=None, alive=None):
 
 
 def test_live_source_reads_torque_state_effective_lat_accel_factor():
-  cs = NS(lateralControlState=_FakeLateralState("torqueState", NS(active=True, effectiveLatAccelFactor=2.835)))
+  cs = NS(lateralControlState=_FakeLateralState("torqueState", NS(active=True, effectiveLatAccelFactor=2.835,
+                                                             desiredLateralAccel=2.6, displayLatAccelFactor=2.697)))
   src = _live_source(cs, NS(vEgo=20.0), {"controlsState": True, "carState": True})
   assert src._live_effective_lat_accel_factor() == pytest.approx(2.835)      # after the nonlinear ramp
+  assert src._live_torque_gain_laf_fields() == pytest.approx((2.697, 2.835, 2.6))   # display @15, effective, desired
 
   cs = NS(lateralControlState=_FakeLateralState("torqueState", NS(active=False, effectiveLatAccelFactor=2.10)))
   src = _live_source(cs, NS(vEgo=0.0), {"controlsState": True, "carState": True})
   assert src._live_effective_lat_accel_factor() == pytest.approx(2.10)       # inactive frame = applied factor
+  assert src._live_torque_gain_laf_fields() == (None, pytest.approx(2.10), None)    # older build: no @15 / desired
 
   cs = NS(lateralControlState=_FakeLateralState("torqueState", NS(active=True)))  # older rust: field absent
   src = _live_source(cs, NS(vEgo=20.0), {"controlsState": True, "carState": True})
   assert src._live_effective_lat_accel_factor() is None                      # caller falls back to applied LAF
+  assert src._live_torque_gain_laf_fields() == (None, None, None)
   cs = NS(lateralControlState=_FakeLateralState("torqueState", NS(active=True, effectiveLatAccelFactor=0.0)))
   src = _live_source(cs, NS(vEgo=20.0), {"controlsState": True, "carState": True})
   assert src._live_effective_lat_accel_factor() == pytest.approx(0.0)        # capnp default 0.0 -> fallback too
@@ -203,6 +243,7 @@ def test_live_source_reads_torque_state_effective_lat_accel_factor():
   cs = NS(lateralControlState=_FakeLateralState("pidState"), curvature=-0.002)
   src = _live_source(cs, NS(vEgo=30.0), {"controlsState": True, "carState": True})
   assert src._live_effective_lat_accel_factor() is None                      # not torqueState -> applied fallback
+  assert src._live_torque_gain_laf_fields() == (None, None, None)
 
   cs = NS(lateralControlState=_FakeLateralState("torqueState", NS(active=True, effectiveLatAccelFactor=2.835)))
   src = _live_source(cs, NS(vEgo=30.0), {"controlsState": False, "carState": True})
@@ -639,10 +680,12 @@ def test_snapshot_copy_keeps_torque_state_effective_lat_accel_factor():
   ts.active = True
   ts.actualLateralAccel = 1.2
   ts.effectiveLatAccelFactor = 2.835
+  ts.displayLatAccelFactor = 2.697
   raw = P.display_event("controlsState", ev.controlsState, ev.logMonoTime, ev.valid)
   with log.Event.from_bytes(raw) as dec:
     assert dec.controlsState.lateralControlState.which() == "torqueState"
     assert dec.controlsState.lateralControlState.torqueState.effectiveLatAccelFactor == pytest.approx(2.835)
+    assert dec.controlsState.lateralControlState.torqueState.displayLatAccelFactor == pytest.approx(2.697)
     assert dec.controlsState.lateralControlState.torqueState.active is True
 
 
@@ -671,9 +714,12 @@ def test_renderer_hud_wiring_state_field_and_snapshot_param():
   assert "torque_gain_lat_accel_factor=torque_gain_laf" in live_src
   assert "steer_fault_temporary=steer_fault_temporary" in live_src
   assert "steer_fault_permanent=steer_fault_permanent" in live_src
-  assert "torque_gain_lat_accel_value(effective_laf, t_af)" in live_src
+  assert "torque_gain_lat_accel_value(display_laf, effective_laf, desired_laf, t_af)" in live_src
+  assert "displayLatAccelFactor" in live_src
+  assert "desiredLateralAccel" in live_src
   assert "effectiveLatAccelFactor" in live_src
   assert callable(cluster_live.OpenpilotLiveSource._live_steer_torque_max)
+  assert callable(cluster_live.OpenpilotLiveSource._live_torque_gain_laf_fields)
   assert callable(cluster_live.OpenpilotLiveSource._live_effective_lat_accel_factor)
   assert callable(cluster_live.OpenpilotLiveSource._live_steer_faults)
   # the snapshot carState carry the EPS fault flags the steerFault blink reads
@@ -686,6 +732,7 @@ def test_renderer_hud_wiring_state_field_and_snapshot_param():
   block = schema[schema.index("  struct LateralTorqueState {"):]
   block = block[:block.index("}")]
   assert "effectiveLatAccelFactor @14 :Float32;" in block
+  assert "displayLatAccelFactor @15 :Float32;" in block
   # Jetson external HUD snapshot carries the CustomSteerMax Param (0 / unset = 409 default in the renderer)
   assert "CustomSteerMax" in P.PARAMS
   import base64

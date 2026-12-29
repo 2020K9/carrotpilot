@@ -740,9 +740,9 @@ class OpenpilotLiveSource:
         except Exception:
             steer_torque_max = None
         try:
-            effective_laf = self._live_effective_lat_accel_factor()
+            display_laf, effective_laf, desired_laf = self._live_torque_gain_laf_fields()
         except Exception:
-            effective_laf = None
+            display_laf = effective_laf = desired_laf = None
         try:
             steer_fault_temporary, steer_fault_permanent = self._live_steer_faults()
         except Exception:
@@ -751,9 +751,10 @@ class OpenpilotLiveSource:
             (d_perc, d_s), (t_perc, t_af, t_fr) = self._live_learn_values(now)
         except Exception:
             (d_perc, d_s), (t_perc, t_af, t_fr) = (None, None), (None, None, None)
-        # 2026-12-29 row 2: real-time torque-gain lateral acceleration (effective latAccelFactor after the
-        # K9HighTorqueNonlinearLaf ramp; applied LAF fallback while the rust stack does not publish it yet)
-        torque_gain_laf = torque_gain_lat_accel_value(effective_laf, t_af)
+        # 2026-12-30 (준이님 '전구간') row 2: real-time torque-gain lateral acceleration over the whole range
+        # (displayLatAccelFactor @15 full-range curve; else effectiveLatAccelFactor + desiredLateralAccel run
+        # through the same curve on the HUD; applied LAF fallback while the rust stack does not publish it yet)
+        torque_gain_laf = torque_gain_lat_accel_value(display_laf, effective_laf, desired_laf, t_af)
         try:
             t_af_learned, t_fr_learned = self._live_torque_learned()
         except Exception:
@@ -926,24 +927,39 @@ class OpenpilotLiveSource:
             self._next_steer_torque_max_read_t = now + 1.0
         return getattr(self, "_steer_torque_max", None)
 
-    def _live_effective_lat_accel_factor(self) -> float | None:
-        """K9 torque bar row 2: the acceleration factor the torque model actually divided by this frame (display only).
-        ControlsState.lateralControlState.torqueState.effectiveLatAccelFactor (rust controlsd: the applied
-        latAccelFactor after the K9HighTorqueNonlinearLaf ramp; the applied factor while lateral is inactive).
-        None = controlsState absent / not torqueState / field not published yet (older rust stack reads 0 or NaN);
-        the caller then falls back to applied_torque's applied LAF (cluster_lat_values.torque_gain_lat_accel_value)."""
+    def _live_torque_gain_laf_fields(self) -> tuple[float | None, float | None, float | None]:
+        """K9 torque bar row 2 fields from ControlsState.lateralControlState.torqueState (display only):
+        (displayLatAccelFactor, effectiveLatAccelFactor, desiredLateralAccel).
+        displayLatAccelFactor @15 = rust controlsd full-range display curve (2026-12-30 '전구간');
+        effectiveLatAccelFactor = the applied latAccelFactor after the K9HighTorqueNonlinearLaf ramp (the applied
+        factor while lateral is inactive); desiredLateralAccel = the desired lateral acceleration [m/s²] that the
+        HUD-side full-range curve needs when an older comma build does not publish @15 yet.
+        (None, None, None) = controlsState absent / not torqueState / field not published (older rust reads 0 or
+        NaN); the caller then falls back to applied_torque's applied LAF."""
         controls_state = self._service_data("controlsState") if self._service_alive("controlsState") else None
         if controls_state is None:
-            return None
+            return None, None, None
         lateral_state = safe_get(controls_state, "lateralControlState")
         try:
             lateral_kind = str(lateral_state.which()) if lateral_state is not None else ""
         except Exception:
             lateral_kind = ""
         if lateral_kind != "torqueState":
-            return None
+            return None, None, None
         torque_state = safe_get(lateral_state, "torqueState")
-        return safe_optional_float(torque_state, "effectiveLatAccelFactor") if torque_state is not None else None
+        if torque_state is None:
+            return None, None, None
+        return (safe_optional_float(torque_state, "displayLatAccelFactor"),
+                safe_optional_float(torque_state, "effectiveLatAccelFactor"),
+                safe_optional_float(torque_state, "desiredLateralAccel"))
+
+    def _live_effective_lat_accel_factor(self) -> float | None:
+        """K9 torque bar row 2: the acceleration factor the torque model actually divided by this frame (display only).
+        ControlsState.lateralControlState.torqueState.effectiveLatAccelFactor (rust controlsd: the applied
+        latAccelFactor after the K9HighTorqueNonlinearLaf ramp; the applied factor while lateral is inactive).
+        None = controlsState absent / not torqueState / field not published yet (older rust stack reads 0 or NaN);
+        the caller then falls back to applied_torque's applied LAF (cluster_lat_values.torque_gain_lat_accel_value)."""
+        return self._live_torque_gain_laf_fields()[1]
 
     def _live_steer_faults(self) -> tuple[bool, bool]:
         """K9 torque bar row 1 fault blink: carState.steerFaultTemporary / steerFaultPermanent (EPS fault flags).

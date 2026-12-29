@@ -589,6 +589,12 @@ class LaneTextHold:
 #         the value just before / at the pull-out (its own timer/phase anchor), same as row 1 - a wheel that snapped
 #         free under load shows on both rows; a bigger release / new fault inside the 4 s refreshes the held value;
 #         invalid data still blinks this row only (with '횡가속 --')
+#         2026-12-30 (준이님 '전구간'): the applied effectiveLatAccelFactor stays at the base factor below 2.0 m/s², so
+#         the number sat still on straights and gentle curves. Row 2 now reads the display-only full-range curve
+#         first: torqueState.displayLatAccelFactor (@15, rust controlsd high_torque_laf::display_factor: base x
+#         linear 1.0 -> 1.35 over 0..3.2 m/s², equal to the applied factor at 3.2 and above); an older comma build
+#         without @15 gets the same curve computed here from effectiveLatAccelFactor + desiredLateralAccel
+#         (k9_full_range_torque_gain_laf). The applied LAF from applied_torque stays the last fallback.
 #   row 1 also blinks red for 4.0 s when carState.steerFaultTemporary / steerFaultPermanent is True (EPS fault flag;
 #         route 00000331 seg 21 released/re-engaged 415 -> 0 -> 40 -> 415 within 0.05 s, too fast for a 10 Hz drop edge)
 K9_STEER_TORQUE_MAX = 409.0        # K9 LKAS CAN torque full scale (torqueOutputCan 0..409); CustomSteerMax 0 = this
@@ -603,6 +609,11 @@ K9_LAF_SCALE = 1000.0              # shown as a rounded integer x1000 (same web 
 K9_LAF_ORANGE_INT = 2000           # >= 2000 green (recommended 2100, default 2500)
 K9_LAF_RED_INT = 1700              # <= 1700 fixed red; 1701 .. 1999 orange
 K9_LAF_ERROR_HOLD_S = 4.0          # 4 s blink + frozen value (error/release); invalid data blinks this row too
+# 2026-12-30 '전구간' full-range display curve: the same constants as rust controlsd high_torque_laf.rs
+# (START_ACCEL, FULL_ACCEL, MAX_SCALE) so the HUD-side fallback curve matches the rust displayLatAccelFactor.
+K9_LAF_RAMP_START = 2.0            # m/s²: where the control K9HighTorqueNonlinearLaf ramp starts
+K9_LAF_RAMP_FULL = 3.2             # m/s²: control ramp cap and full-range display curve cap
+K9_LAF_RAMP_MAX = 1.35             # multiplier at FULL_ACCEL (web 2100 -> ~2835)
 K9_BAR_BLINK_PERIOD_S = 0.4        # red on 0.2 s / off 0.2 s
 K9_BAR_BLINK_ON_SECONDS = 0.2
 K9_BAR_STALE_S = 1.0               # frame gap longer than this forgets the previous torque (no release over a gap)
@@ -626,17 +637,45 @@ def k9_torque_limit(custom_steer_max: Any = None) -> float:
     return v if v is not None and v > 0.0 else K9_STEER_TORQUE_MAX
 
 
-def torque_gain_lat_accel_value(effective_laf: Any = None, applied_laf: Any = None) -> float | None:
+def k9_full_range_torque_gain_laf(effective_laf: Any = None, desired_lat_accel: Any = None) -> float | None:
+    """Row 2 full-range display value [m/s²] computed on the HUD when the comma does not publish
+    torqueState.displayLatAccelFactor yet (older rust build): undo the K9HighTorqueNonlinearLaf control ramp from
+    effective_laf with desired_lat_accel to recover the base factor, then apply the full-range display curve.
+    Display only; same formula as rust controlsd high_torque_laf::display_scale / display_factor."""
+    eff = _finite(effective_laf)
+    if eff is None or not (0.0 < eff < 10.0):
+        return None
+    d = _finite(desired_lat_accel)
+    if d is None:
+        return eff          # no desired accel published: keep the applied factor as is
+    a = abs(d)
+    t = min(1.0, max(0.0, (a - K9_LAF_RAMP_START) / (K9_LAF_RAMP_FULL - K9_LAF_RAMP_START)))
+    base = eff / (1.0 + (K9_LAF_RAMP_MAX - 1.0) * (t * t * (3.0 - 2.0 * t)))
+    return base * (1.0 + (K9_LAF_RAMP_MAX - 1.0) * min(1.0, a / K9_LAF_RAMP_FULL))
+
+
+def torque_gain_lat_accel_value(display_laf: Any = None, effective_laf: Any = None, desired_laf: Any = None,
+                                applied_laf: Any = None) -> float | None:
     """Row 2 value [m/s²]: the real-time torque-gain lateral acceleration factor (latAccelFactor) the torque
-    controller is using. Primary effective_laf = controlsState.lateralControlState.torqueState.
-    effectiveLatAccelFactor (the applied LAF after the K9HighTorqueNonlinearLaf ramp, rust controlsd); when that field
-    is absent or not yet published (0 / NaN on an older comma build) fall back to the applied tuning factor
-    applied_laf = applied_torque's latAccelFactor (menu LateralTorqueAccelFactor under LateralTorqueCustom, else
-    liveTorqueParameters.latAccelFactorFiltered). None = no usable factor (the row blinks). Display only."""
-    for value in (effective_laf, applied_laf):
+    controller is using, moving over the whole range (2026-12-30 '전구간').
+    1) display_laf = controlsState.lateralControlState.torqueState.displayLatAccelFactor (rust controlsd full-range
+       display curve, @15) wins when published;
+    2) else effective_laf = torqueState.effectiveLatAccelFactor (the applied LAF after the K9HighTorqueNonlinearLaf
+       ramp) with desired_laf = torqueState.desiredLateralAccel gives the same full-range curve on the HUD
+       (k9_full_range_torque_gain_laf; the plain effective factor when desired is absent);
+    3) else the applied LAF from applied_torque (menu LateralTorqueAccelFactor under LateralTorqueCustom, else
+       liveTorqueParameters.latAccelFactorFiltered).
+    None = no usable factor (the row blinks). Display only."""
+    for value in (display_laf,):
         v = _finite(value)
         if v is not None and 0.0 < v < 10.0:   # a factor of 0 / negative / absurd is no data (K9 runs ~1.5..3.5)
             return v
+    full = k9_full_range_torque_gain_laf(effective_laf, desired_laf)
+    if full is not None:
+        return full
+    v = _finite(applied_laf)
+    if v is not None and 0.0 < v < 10.0:
+        return v
     return None
 
 
