@@ -85,6 +85,8 @@ pub fn desire_input(
             auto_turn_signal_ready_request_id: car.get_auto_turn_signal_ready_request_id(),
             vehicle_sensors_invalid: car.get_vehicle_sensors_invalid(),
             standstill: car.get_standstill(),
+            kick_lane_request: car.get_kick_lane_request(),
+            kick_lane_request_mono_time: car.get_kick_lane_request_mono_time(),
         },
         model: Model {
             lane_lines: lanes

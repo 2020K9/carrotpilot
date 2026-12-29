@@ -106,6 +106,13 @@ fn config(params: &Params, support: Support) -> Result<IndicatorConfig, Error> {
         } else {
             0.
         },
+        // Only a verified Kick lever with the Kick on exposes lane permissions
+        // (upstream `kick_mode`; mode 2 admits a right TBT request).
+        kick_mode: if support.kick && kick {
+            i64::from(mode)
+        } else {
+            0
+        },
         boundary: lamp && flag(params, "ManualLaneChangeIndicator")?,
         manual_turn: lamp && flag(params, "ManualTurnIndicator")?,
         model_desire: lamp && flag(params, "ModelDesireIndicator")?,
@@ -198,6 +205,7 @@ pub fn inputs(
     params: &Params,
     helper: &DesireHelper,
     kick_no_lever: bool,
+    carstate_updated: bool,
     now: f64,
 ) -> Result<Indicator, Error> {
     let valid = fresh(state, "carState", now, 0.35)? && fresh(state, "carControl", now, 0.35)?;
@@ -258,6 +266,7 @@ pub fn inputs(
         turn_hold_allowed,
         turn_pose,
         boot: boot as f64 / 1e9,
+        carstate_updated,
     })
 }
 

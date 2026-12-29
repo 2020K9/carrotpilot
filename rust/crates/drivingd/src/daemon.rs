@@ -216,6 +216,8 @@ pub fn run(
         openpilot_jetlink::status::MODEL_STATUS,
     ));
     let mut frame_count = 0u64;
+    // `sm.updated['carState']`: a cached carState cannot renew Kick lane permission.
+    let mut last_car_state_ns = 0u64;
     let mut noo_aux_filter = noo_aux::Filter::default();
     // Set while frames are answered by the peer model only.
     let mut internal_stale = false;
@@ -612,6 +614,9 @@ pub fn run(
             };
             let now = process::timestamp()?;
             let desire_now = now as f64 * 1e-9;
+            let car_state_ns = subscribers.state.topic("carState")?.event()?.get_log_mono_time();
+            let carstate_updated = car_state_ns != 0 && car_state_ns != last_car_state_ns;
+            last_car_state_ns = car_state_ns;
             let navigation = if subscribers.state.topic("carrotMan")?.fresh(desire_now, 1.) {
                 sources.navigation
             } else {
@@ -664,6 +669,7 @@ pub fn run(
                         &params,
                         &publication.desire,
                         support.kick_no_lever,
+                        carstate_updated,
                         process::monotonic(),
                     )?,
                 },

@@ -2,6 +2,7 @@
   "AChangeCostStarting",
   "AdjustLaneOffset",
   "AlwaysLateral",
+  "AlwaysLateralMinSpeed",
   "ApplyModelSpeed",
   "AutoBlinkerControl",
   "AutoCruiseControl",

@@ -20,6 +20,7 @@
               "zh": "起步动作",
               "params": [
                 "AlwaysLateral",
+                "AlwaysLateralMinSpeed",
                 "AutoEngage",
                 "DisableMinSteerSpeed"
               ]
@@ -2270,6 +2271,23 @@
       "max": 1,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "시작",
+      "name": "AlwaysLateralMinSpeed",
+      "title": "항시 조향 최저 속도(0)",
+      "descr": "크루즈가 꺼진 채 항시 조향만 켜져 있을 때, 이 속도 밑에서는 콤마가 조향을 조용히 쉬고(경고·끔 없음) 이 속도보다 시속 3 km 넘게 빨라지면 다시 잡습니다. 브레이크 등으로 크루즈를 꺼진 순간 이미 이 속도 밑이었다면 정차할 때까지(또는 설정+3 km/h에 닿을 때까지) 조향을 이어 갑니다. 크루즈가 켜져 있는 동안의 조향은 이 설정과 상관없이 그대로입니다. 0이면 지금처럼 속도와 상관없이 조향합니다. 주행 중에도 바꿀 수 있고 바로 적용됩니다.",
+      "egroup": "START",
+      "etitle": "Always-on Steering Min Speed(0)",
+      "edescr": "With cruise off and only always-on steering on, below this speed comma quietly pauses steering (no warning, it does not turn off) and steers again from this setting + 3 km/h. If cruise is switched off (brake, CANCEL...) while already below it, steering carries on until the car stops or reaches the setting + 3 km/h. Steering with cruise engaged stays as it is. 0: steer at any speed, as before. Applied immediately, also while driving.",
+      "cgroup": "启动设置",
+      "ctitle": "全时转向最低速度(0)",
+      "cdescr": "巡航关闭、仅全时转向开启时，低于此速度会安静地暂停转向（不警告、不关闭），达到该速度+3 km/h后恢复；若巡航在低于此速度时关闭（刹车等），转向会持续到停车或达到该速度+3 km/h。巡航开启时的转向不受影响。0 表示和之前一样不限速度。可在行驶中更改并立即生效。",
+      "min": 0,
+      "max": 60,
+      "default": 0,
+      "unit": 10,
+      "display_unit": "speedKph"
     },
     {
       "group": "시작",

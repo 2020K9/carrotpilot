@@ -25,6 +25,60 @@ use openpilot_control_policy::{
 /// `openpilot_torqued::CONTROLS_LATERAL_SMOOTH_S`.
 pub const LANELESS_SMOOTH_S: f64 = 0.1;
 
+/// Always-on steering minimum speed (`AlwaysLateralMinSpeed`, km/h).
+/// Upstream kovapilot `kova_minspeed_1227`/`kova_minspeed2_1227`: with cruise
+/// off below the setting, always-on steering pauses quietly like the gear
+/// pause and resumes from the setting + 3 km/h; when cruise ends below the
+/// setting, steering carries on until the car stops or reaches it.
+#[derive(Default)]
+pub struct AlwaysMinSpeed {
+    /// Paused below the limit; latched until the setting + 3 km/h.
+    pub low: bool,
+    /// Cruise ended below the limit: no speed pause until stopped or fast again.
+    pub carry: bool,
+}
+
+impl AlwaysMinSpeed {
+    /// Seconds of hysteresis: resume once this far above the setting (km/h).
+    pub const RESUME_KPH: f64 = 3.;
+
+    /// Whether always-on steering pauses for this speed.
+    pub fn pause(
+        &mut self,
+        speed: f64,
+        standstill: bool,
+        limit: f64,
+        cruise: bool,
+        always: bool,
+        was_enabled: bool,
+    ) -> bool {
+        if limit <= 0. || cruise || !always {
+            self.low = false;
+            self.carry = false;
+            return false;
+        }
+        let kph = speed * 3.6;
+        if was_enabled && kph < limit {
+            self.carry = true;
+        }
+        if self.carry {
+            if standstill || kph >= limit + Self::RESUME_KPH {
+                self.carry = false;
+            } else {
+                self.low = false;
+                return false;
+            }
+        }
+        let threshold = if self.low {
+            limit + Self::RESUME_KPH
+        } else {
+            limit
+        };
+        self.low = kph < threshold;
+        self.low
+    }
+}
+
 pub struct Command {
     pub enabled: bool,
     pub lateral: bool,
@@ -103,6 +157,10 @@ pub struct Controls {
     pub learn_reset_seen: Option<String>,
     /// Frame counter for the stopped-cruise-off ControlMode re-read.
     pub kova_sync_frame: u64,
+    /// Always-on steering minimum speed pause state (`AlwaysLateralMinSpeed`).
+    pub always_min_speed: AlwaysMinSpeed,
+    /// Cruise was engaged on the previous frame (the cruise-end edge).
+    pub cruise_was_enabled: bool,
 }
 impl Controls {
     pub fn new(
@@ -179,6 +237,8 @@ impl Controls {
                 .then(|| openpilot_control_policy::lead_entry::LeadEntryPreview::new(true)),
             learn_reset_seen: params.string("SteeringLearnReset")?,
             kova_sync_frame: 0,
+            always_min_speed: AlwaysMinSpeed::default(),
+            cruise_was_enabled: false,
         })
     }
     /// 당근웹 '조향 학습값 초기화' (`SteeringLearnReset`): 웹이 조향 학습값 파일을 지우고 토큰을
@@ -247,10 +307,27 @@ impl Controls {
             input.model.jetlink_latched || (input.model.jetlink && !input.model_checks);
         let always_param = params.boolean("AlwaysLateral")?;
         let always = cs.driving_gear && always_param && !jetlink_lost;
+        let min_speed_setting = params.integer("AlwaysLateralMinSpeed")?;
+        let min_speed_kph = if (0..=60).contains(&min_speed_setting) {
+            f64::from(min_speed_setting)
+        } else {
+            0.
+        };
+        let cruise = input.selfdrive.active;
+        let was_enabled = self.cruise_was_enabled;
+        self.cruise_was_enabled = cruise;
+        let always_min_paused = self.always_min_speed.pause(
+            cs.speed,
+            cs.standstill,
+            min_speed_kph,
+            cruise,
+            always,
+            was_enabled,
+        );
         let below = cs.speed.abs() <= maximum(self.config.min_steer_speed, 0.3);
         let standstill = self.config.brand == "tesla" && self.config.standstill_steering;
         let engaged = input.selfdrive.active || always;
-        let steerable = (cs.standstill && standstill) || (!cs.standstill && !below);
+        let steerable = (cs.standstill && standstill) || (!cs.standstill && !below && !always_min_paused);
         let lateral = input.selfdrive.current
             && engaged
             && cs.lat_enabled
@@ -311,6 +388,9 @@ impl Controls {
             gate_flags |= F::BRAKE;
         }
         if below {
+            gate_flags |= F::BELOW_MIN_SPEED;
+        }
+        if always_min_paused {
             gate_flags |= F::BELOW_MIN_SPEED;
         }
         if cs.standstill {
@@ -802,5 +882,49 @@ impl Controls {
         };
         crate::sanitize::apply(&mut command, self.longitudinal.state)?;
         Ok(command)
+    }
+}
+
+#[cfg(test)]
+mod always_min_speed_tests {
+    use super::AlwaysMinSpeed;
+
+    #[test]
+    fn pauses_below_the_setting_and_resumes_with_hysteresis() {
+        let mut state = AlwaysMinSpeed::default();
+        // Limit 30 km/h, cruise off, always-on steering on.
+        assert!(state.pause(8.0, false, 30., false, true, false)); // 28.8 km/h
+        assert!(state.pause(8.9, false, 30., false, true, false)); // 32.0: still latched (< 33)
+        assert!(!state.pause(9.2, false, 30., false, true, false)); // 33.1: resumes
+        assert!(!state.pause(8.5, false, 30., false, true, false)); // 30.6: above the setting
+        assert!(state.pause(8.2, false, 30., false, true, false)); // 29.5: pauses again
+    }
+
+    #[test]
+    fn cruise_or_zero_setting_never_pauses_and_resets_the_latch() {
+        let mut state = AlwaysMinSpeed::default();
+        assert!(state.pause(5.0, false, 30., false, true, false));
+        // Cruise engaged: not looked at, latch cleared.
+        assert!(!state.pause(5.0, false, 30., true, true, false));
+        assert!(state.pause(5.0, false, 30., false, true, false)); // 18 km/h below 30: pauses fresh
+        assert!(!state.pause(5.0, false, 0., false, true, false)); // setting 0: as before
+        assert!(!state.pause(5.0, false, 30., false, false, false)); // always-lateral off
+        assert!(!state.pause(5.0, false, 30., true, true, true));
+    }
+
+    #[test]
+    fn cruise_ending_below_the_setting_carries_until_stopped_or_fast_enough() {
+        let mut state = AlwaysMinSpeed::default();
+        // Cruise was on at 20 km/h and ends below the 30 km/h setting.
+        assert!(!state.pause(5.5, false, 30., false, true, true));
+        assert!(!state.pause(2.0, false, 30., false, true, false));
+        // Stopped ends the carry; the rule below then pauses.
+        assert!(state.pause(2.0, true, 30., false, true, false));
+
+        let mut state = AlwaysMinSpeed::default();
+        assert!(!state.pause(5.0, false, 30., false, true, true));
+        assert!(!state.pause(9.2, false, 30., false, true, false)); // 33.1: carry over
+        assert!(!state.pause(9.1, false, 30., false, true, false)); // 32.8 above the setting
+        assert!(state.pause(8.2, false, 30., false, true, false)); // 29.5 below it
     }
 }

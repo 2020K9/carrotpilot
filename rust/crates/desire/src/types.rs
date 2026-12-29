@@ -50,6 +50,10 @@ pub struct IndicatorConfig {
     pub model_path: bool,
     /// carrot `manual_indicator_minimum`: 2 s with the Kick on, else 0.
     pub manual_minimum: f64,
+    /// carrot `kick_mode`: `AutoBlinkerControl` while the car has a verified
+    /// Kick lever and `CanfdBlinkerKick` is on, else 0 (upstream `85a194c1a`).
+    #[serde(default)]
+    pub kick_mode: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -84,6 +88,12 @@ pub struct Car {
     pub auto_turn_signal_ready_request_id: u64,
     pub vehicle_sensors_invalid: bool,
     pub standstill: bool,
+    /// `carState.kickLaneRequest`: 0 none, 1/2 explicit remote tap left/right,
+    /// 3 admitted right TBT (upstream `85a194c1a`: carried on fresh carState).
+    pub kick_lane_request: u8,
+    /// `carState.kickLaneRequestMonoTime`: monotonic ns of the last matching
+    /// submitted Kick output, 0 absent.
+    pub kick_lane_request_mono_time: u64,
 }
 
 impl Default for Car {
@@ -115,6 +125,8 @@ impl Default for Car {
             auto_turn_signal_ready_request_id: 0,
             vehicle_sensors_invalid: false,
             standstill: false,
+            kick_lane_request: 0,
+            kick_lane_request_mono_time: 0,
         }
     }
 }
@@ -275,9 +287,7 @@ pub struct Input {
     pub indicator: Indicator,
 }
 
-/// Inputs of the physical-indicator observers (carrot's `indicator_*`
-/// arguments of `DesireHelper.update`).
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Indicator {
     /// `time.monotonic()` seconds.
@@ -306,6 +316,30 @@ pub struct Indicator {
     pub turn_pose: Option<(u64, f64)>,
     /// `CLOCK_BOOTTIME` seconds for App request deadlines.
     pub boot: f64,
+    /// A new carState arrived since the last model frame (upstream
+    /// `modeld.py` `sm.updated['carState']`). A cached carState cannot renew
+    /// Kick lane permission.
+    pub carstate_updated: bool,
+}
+
+impl Default for Indicator {
+    fn default() -> Self {
+        Self {
+            now: 0.0,
+            valid: false,
+            curvature: None,
+            yaw_rate: None,
+            feedback: None,
+            journal: None,
+            journal_solo: false,
+            config: None,
+            assistant_valid: false,
+            turn_hold_allowed: false,
+            turn_pose: None,
+            boot: 0.0,
+            carstate_updated: true,
+        }
+    }
 }
 
 impl Default for Input {

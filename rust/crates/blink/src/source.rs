@@ -47,6 +47,10 @@ pub struct Record {
     pub tbt_phase: &'static str,
     pub observation_phase: String,
     pub indicator_origin: Option<String>,
+    /// Only this admitted high-speed TBT request may use its native lamp as
+    /// ordinary lane-change input. Voice and observation holds remain isolated
+    /// even with source=lane (`blink_source.py` `tbt_lane_request`).
+    pub tbt_lane_request: Option<String>,
 }
 
 /// What the transport reports back (`worker.send(...)`).
@@ -793,6 +797,17 @@ impl Worker {
         }
         // wire_hold: observation and low-speed TBT holds travel as "lane".
         let origin = hold.as_ref().map(|h| h.source.clone());
+        let tbt_lane_request = if kick
+            && hold.as_ref().is_some_and(|h| {
+                h.source == "lane" && h.direction == Side::Right
+            })
+            && voice_hold.is_none()
+            && tbt_auto == Some(("lane", Side::Right))
+        {
+            hold.as_ref().map(|h| h.id.clone())
+        } else {
+            None
+        };
         let wire = hold.clone().map(|mut h| {
             if matches!(h.source.as_str(), "observation" | "tbt_display") {
                 h.source = "lane".into();
@@ -813,6 +828,7 @@ impl Worker {
             tbt_phase: self.tbt.reason,
             observation_phase: observed_source,
             indicator_origin: origin,
+            tbt_lane_request,
         });
         if let (Some(vh), Some(h)) = (&voice_hold, &hold) {
             if vh.id == h.id {

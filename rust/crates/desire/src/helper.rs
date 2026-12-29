@@ -16,6 +16,25 @@ use crate::{
 };
 use serde::Serialize;
 
+/// `tbt_signal`: an explicit remote tap left/right, or an admitted right TBT.
+const BT_LEFT: u8 = 1;
+const BT_RIGHT: u8 = 2;
+const TBT_RIGHT: u8 = 3;
+
+/// `tbt_signal.lane_input`: Kick lane permission travels on fresh carState
+/// (`kickLaneRequest`, `kickLaneRequestMonoTime`), valid for 0.2 s.
+fn lane_input(car: &crate::types::Car, now: f64) -> u8 {
+    let source = car.kick_lane_request;
+    let sent = car.kick_lane_request_mono_time;
+    if matches!(source, BT_LEFT | BT_RIGHT | TBT_RIGHT) && sent > 0 {
+        let age = now - sent as f64 * 1e-9;
+        if (0. ..0.2).contains(&age) {
+            return source;
+        }
+    }
+    0
+}
+
 #[derive(Serialize)]
 pub struct DesireHelper {
     pub frame: u64,
@@ -129,6 +148,20 @@ pub struct DesireHelper {
     /// the verified lever while it is masked.
     #[serde(skip)]
     pub kick_supported: bool,
+    /// carrot `kick_mode`: `AutoBlinkerControl` while the Kick is on for a
+    /// verified lever, else 0. Only mode 2 admits a right TBT lane request.
+    #[serde(skip)]
+    pub kick_mode: i64,
+    /// An admitted right TBT lane signal travels on fresh carState
+    /// (`tbt_signal.lane_input`, upstream `85a194c1a`).
+    #[serde(skip)]
+    pub tbt_lane_signal: bool,
+    /// An explicit remote tap permission from carState: 0 none, 1 left, 2 right.
+    #[serde(skip)]
+    pub bluetooth_lane_signal: u8,
+    /// The driver answer this frame came from the admitted TBT signal.
+    #[serde(skip)]
+    pub tbt_lane_input: bool,
     #[serde(skip)]
     pub indicator_config: IndicatorConfig,
     #[serde(skip)]
@@ -242,6 +275,10 @@ impl Default for DesireHelper {
             nav_tells_lane: false,
             indicator_supported: false,
             kick_supported: false,
+            kick_mode: 0,
+            tbt_lane_signal: false,
+            bluetooth_lane_signal: 0,
+            tbt_lane_input: false,
             indicator_config: IndicatorConfig::default(),
             boundary_indicator: BoundaryIndicator::new(
                 None,
@@ -589,6 +626,13 @@ impl DesireHelper {
                 self.indicator_config = config;
             }
         }
+        // carrot `kick_mode`: the Kick may advertise lane permissions only
+        // for a verified lever with the Kick on.
+        self.kick_mode = if self.kick_supported {
+            self.indicator_config.kick_mode
+        } else {
+            0
+        };
         if self.indicator_supported {
             // Restores masks after a restart and acknowledges low-speed TBT
             // ownership. Read every frame: a lamp the comma lights itself shows
@@ -928,6 +972,22 @@ impl DesireHelper {
         self.carrot_lane_change_count = self.carrot_lane_change_count.saturating_sub(1);
         self.lane_change_delay = maximum(0.0, self.lane_change_delay - DT);
         let car = &input.car;
+        // A cached carState cannot renew permission if card stopped publishing
+        // after PRE (upstream `85a194c1a`).
+        let source = if self.kick_mode != 0
+            && input.indicator.valid
+            && input.indicator.carstate_updated
+        {
+            lane_input(car, input.indicator.now)
+        } else {
+            0
+        };
+        self.tbt_lane_signal = self.kick_mode == 2 && source == TBT_RIGHT;
+        self.bluetooth_lane_signal = if source == BT_LEFT || source == BT_RIGHT {
+            source
+        } else {
+            0
+        };
         let below_speed = car.v_ego < MIN_SPEED;
         let trailer = car.trailer_connected;
         self.sides(input);
@@ -985,6 +1045,32 @@ impl DesireHelper {
             }
             lamp
         };
+        self.tbt_lane_input = false;
+        // An admitted native TBT signal or explicit remote tap is intentional
+        // input, unlike manual/model/low-speed indication. Require the real
+        // lamp and a neutral, valid driver lever; ordinary lane/BSD/torque/FSM
+        // admission still follows (`_update_driver_blinker`).
+        let requested = if self.bluetooth_lane_signal != 0 {
+            self.bluetooth_lane_signal
+        } else if self.tbt_lane_signal {
+            BT_RIGHT
+        } else {
+            0
+        };
+        if requested != 0
+            && input.indicator.valid
+            && raw_lamps == requested
+            && driver == 0
+            && self.tesla.manual_direction == 0
+            && car.v_ego >= MIN_SPEED
+            && (self.bluetooth_lane_signal != 0 || !car.steering_pressed)
+            && car.blinker_lever == 0
+            && car.turn_signal_driver_valid
+            && car.turn_signal_driver_direction == 0
+        {
+            driver = requested;
+            self.tbt_lane_input = self.tbt_lane_signal && self.bluetooth_lane_signal == 0;
+        }
         let mut driver_changed = driver != self.driver_blinker_state;
         self.driver_blinker_state = driver;
         let mut driver_enabled = matches!(driver, 1 | 2) && self.config.need_torque >= 0;
@@ -1122,7 +1208,8 @@ impl DesireHelper {
         if previous_state != State::PreLaneChange {
             self.waiting_driver_request = false;
         }
-        if driver_enabled && (confirmed_driver || remote.is_some()) {
+        if driver_enabled && (confirmed_driver || self.bluetooth_lane_signal != 0 || remote.is_some())
+        {
             self.waiting_driver_request = true;
         }
         if assistant_direction.is_some() {
@@ -1566,7 +1653,12 @@ impl DesireHelper {
                                     self.lane_change_state = State::Off;
                                     self.lane_change_direction = 0;
                                 }
-                                if can_start {
+                                // Upstream `85a194c1a`: a voice/assistant start needs
+                                // a still-current request and no revocation at the transition.
+                                if can_start
+                                    && (assistant_direction.is_none()
+                                        || self.assistant.start_allowed())
+                                {
                                     self.lane_change_state = State::Starting;
                                     if pocket_request {
                                         self.pocket_done = true;

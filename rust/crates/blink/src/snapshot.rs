@@ -43,6 +43,8 @@ pub fn car(cs: car_state::Reader<'_>) -> (Car, TbtCar) {
             auto_turn_signal_ready_request_id: cs.get_auto_turn_signal_ready_request_id(),
             vehicle_sensors_invalid: cs.get_vehicle_sensors_invalid(),
             standstill: cs.get_standstill(),
+            kick_lane_request: cs.get_kick_lane_request(),
+            kick_lane_request_mono_time: cs.get_kick_lane_request_mono_time(),
         },
         TbtCar {
             rear_inputs_available: cs.get_tbt_rear_inputs_available(),

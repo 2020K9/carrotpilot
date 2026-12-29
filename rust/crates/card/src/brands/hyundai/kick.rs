@@ -52,6 +52,10 @@ const APRK_COM_DISABLE: [u8; 8] = [0x03, 0x28, 0x83, 0x01, 0, 0, 0, 0];
 const APRK_REPLY_FRAMES: u32 = 40;
 /// The stock SPAS stream must stay off ECAN this long before we send.
 const APRK_QUIET: f64 = 0.1;
+/// `tbt_signal.BT_LEFT`, `BT_RIGHT`, `TBT_RIGHT` (upstream `85a194c1a`).
+const BT_LEFT: u8 = 1;
+const BT_RIGHT: u8 = 2;
+const TBT_RIGHT: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aprk {
@@ -100,6 +104,14 @@ pub struct Kick {
     tap_until: f64,
     tapping: bool,
     ready: bool,
+    /// Only an accepted right TBT lane request that modeld acknowledged
+    /// without a lamp mask may promote its native lamp as lane input.
+    tbt_admitted: bool,
+    tbt_lane_id: Option<String>,
+    bluetooth_lane_id: Option<String>,
+    bluetooth_lane_device: Option<String>,
+    /// Last journalled lamp isolation modeld acknowledged: (direction, stamp).
+    mask_ack: Option<(u8, f64)>,
     feedback: Feedback,
     feedback_at: f64,
     // Settings, refreshed every 0.5 s.
@@ -177,6 +189,11 @@ impl Kick {
             tap_until: 0.,
             tapping: false,
             ready: false,
+            tbt_admitted: false,
+            tbt_lane_id: None,
+            bluetooth_lane_id: None,
+            bluetooth_lane_device: None,
+            mask_ack: None,
             feedback: Feedback::default(),
             feedback_at: 0.,
             settings_at: f64::NEG_INFINITY,
@@ -370,6 +387,89 @@ impl Kick {
         });
         cs.set_left_blinker_stalk_count(self.driver_counts[0]);
         cs.set_right_blinker_stalk_count(self.driver_counts[1]);
+        // Permission belongs to this accepted transmission and travels on the
+        // fresh carState, never the persisted lamp mask (`tbt_signal.lane_input`).
+        let permission = if valid && self.driver_direction == Some(0) {
+            self.lane_permission(now)
+        } else {
+            0
+        };
+        cs.set_kick_lane_request(permission);
+        cs.set_kick_lane_request_mono_time(if permission != 0 {
+            (self.last_sent.max(0.) * 1e9) as u64
+        } else {
+            0
+        });
+        // The acknowledged mask is lamp isolation only, never steering permission.
+        if let Some((direction, stamp)) = self.mask_ack.filter(|_| self.owner.held) {
+            if fresh(stamp, now, 0.2) {
+                cs.set_kick_indicator_mask(direction);
+                cs.set_kick_indicator_mask_mono_time((stamp * 1e9) as u64);
+            }
+        }
+    }
+
+    /// Permission belongs to this accepted transmission. Neither the lamp
+    /// mask nor a queued/stalled write can extend it into another request
+    /// (upstream `KickOutput.lane_permission`).
+    fn lane_permission(&mut self, now: f64) -> u8 {
+        let record = self.record.as_ref();
+        let accepted = self.owner.held
+            && self.ready
+            && self.request_id.is_some()
+            && self.accepted_id == self.request_id
+            && fresh(self.last_sent, now, 0.2)
+            && record.is_some_and(|r| fresh(r.stamp, now, 0.2) && r.ok);
+        if !accepted {
+            return 0;
+        }
+        if self.bluetooth_lane_live(now) {
+            return if self.request_side == 3 {
+                BT_LEFT
+            } else {
+                BT_RIGHT
+            };
+        }
+        let tbt = record.is_some_and(|r| {
+            self.tbt_admitted
+                && self.tbt_lane_id.is_some()
+                && self.tbt_lane_id == self.request_id
+                && r.tbt_lane_request.is_some()
+                && r.tbt_lane_request == self.request_id
+                && r.hold.as_ref().is_some_and(|h| {
+                    Some(h.id.as_str()) == self.request_id.as_deref()
+                        && h.source == "lane"
+                        && h.direction == Side::Right
+                })
+        });
+        if tbt {
+            TBT_RIGHT
+        } else {
+            0
+        }
+    }
+
+    /// An explicit remote tap still inside its short steering permission
+    /// window (`BluetoothTap.permission` before the lane change starts).
+    fn bluetooth_lane_live(&self, now: f64) -> bool {
+        let Some(record) = self.record.as_ref() else {
+            return false;
+        };
+        let (Some(id), Some(device)) = (&self.bluetooth_lane_id, &self.bluetooth_lane_device)
+        else {
+            return false;
+        };
+        self.ready
+            && self.tapping
+            && self.request_id.as_ref() == Some(id)
+            && record.devices.iter().any(|d| d == device)
+            && record.hold.is_none()
+            && record.ok
+            && fresh(record.stamp, now, 0.2)
+            && match self.first_sent {
+                Some(first) => fresh(first, now, 1.0),
+                None => fresh(self.request_started, now, 1.6),
+            }
     }
 
     /// carrot `update`: the shared lease and a fresh stock contract.
@@ -490,6 +590,16 @@ impl Kick {
                 self.request_id = None;
                 self.request_side = 0;
                 self.accepted_id = None;
+                self.tbt_admitted = false;
+                self.tbt_lane_id = None;
+                self.bluetooth_lane_id = None;
+                self.bluetooth_lane_device = None;
+            } else {
+                let tbt_request = record.and_then(|r| r.tbt_lane_request.as_deref());
+                if self.tbt_lane_id.is_some() && tbt_request != self.tbt_lane_id.as_deref() {
+                    self.tbt_admitted = false;
+                    self.tbt_lane_id = None;
+                }
             }
         }
         if let Some((id, side, time)) = valid_request {
@@ -511,6 +621,32 @@ impl Kick {
                     self.tap_until = now + 1.6;
                     self.first_sent = None;
                     self.tapping = hold.is_none();
+                    self.tbt_admitted = false;
+                    self.tbt_lane_id = if side_code(*side) == 4
+                        && record.and_then(|r| r.tbt_lane_request.as_deref())
+                            == Some(id.as_str())
+                    {
+                        Some(id.clone())
+                    } else {
+                        None
+                    };
+                    self.bluetooth_lane_id = None;
+                    self.bluetooth_lane_device = None;
+                    if self.tapping {
+                        let device = record.and_then(|r| {
+                            r.events
+                                .iter()
+                                .rev()
+                                .find(|e| e.id == *id)
+                                .and_then(|e| e.device.clone())
+                        });
+                        if let Some(device) = device {
+                            if record.is_some_and(|r| r.devices.iter().any(|d| *d == device)) {
+                                self.bluetooth_lane_id = Some(id.clone());
+                                self.bluetooth_lane_device = Some(device);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -771,11 +907,17 @@ impl Kick {
             return frames;
         }
         if self.owner.held {
+            // A right TBT lane request modeld acknowledged without a lamp mask
+            // may later promote its own lamp; the mask itself never carries it.
+            if direction == 2 && self.tbt_lane_id.is_some() && isolation_mask == Some(0) {
+                self.tbt_admitted = true;
+            }
             if (direction != self.journal_direction || now - self.last_journal >= 0.1)
                 && record_ownership(now, &json!({"time": now, "direction": direction})).is_ok()
             {
                 self.journal_direction = direction;
                 self.last_journal = now;
+                self.mask_ack = Some((direction, now));
             }
             if isolation_mask.is_some_and(|mask| mask & direction != 0) {
                 return frames;
@@ -1221,5 +1363,81 @@ mod tests {
             .iter()
             .all(|f| f.address == spas::APRK && f.data[..2] == [0x02, 0x10]));
         assert_eq!(kick.aprk, Aprk::Idle);
+    }
+
+    fn tbt_record(now: f64, id: &str) -> Record {
+        Record {
+            stamp: now,
+            ok: true,
+            hold: Some(crate::blink::policy::Hold {
+                id: id.into(),
+                direction: Side::Right,
+                source: "lane".into(),
+                time: now,
+                device: None,
+            }),
+            tbt_lane_request: Some(id.into()),
+            ..Record::default()
+        }
+    }
+
+    #[test]
+    fn lane_permission_needs_an_accepted_fresh_transmission_and_tbt_admission() {
+        let now = 10.;
+        let mut kick = Kick::new(true, bus());
+        kick.owner.held = true;
+        kick.ready = true;
+        kick.request_id = Some("tbt-1".into());
+        kick.accepted_id = Some("tbt-1".into());
+        kick.request_side = 4;
+        kick.tapping = false;
+        kick.last_sent = now;
+        kick.record = Some(tbt_record(now, "tbt-1"));
+        kick.tbt_lane_id = Some("tbt-1".into());
+        // No model acknowledgement yet: nothing is promoted.
+        assert_eq!(kick.lane_permission(now + 0.05), 0);
+        kick.tbt_admitted = true;
+        assert_eq!(kick.lane_permission(now + 0.05), TBT_RIGHT);
+        // Stale submitted output or record cannot extend the permission.
+        assert_eq!(kick.lane_permission(now + 0.25), 0);
+        kick.record.as_mut().unwrap().stamp = now + 0.25;
+        kick.last_sent = now + 0.25;
+        assert_eq!(kick.lane_permission(now + 0.3), TBT_RIGHT);
+        // A different hold or a lost lease revokes it.
+        kick.record = Some(tbt_record(now + 0.25, "other"));
+        assert_eq!(kick.lane_permission(now + 0.3), 0);
+        kick.record = Some(tbt_record(now + 0.25, "tbt-1"));
+        kick.owner.held = false;
+        assert_eq!(kick.lane_permission(now + 0.3), 0);
+    }
+
+    #[test]
+    fn lane_permission_carries_a_remote_tap_only_inside_its_short_window() {
+        let now = 20.;
+        let mut kick = Kick::new(true, bus());
+        kick.owner.held = true;
+        kick.ready = true;
+        kick.request_id = Some("bt-1".into());
+        kick.accepted_id = Some("bt-1".into());
+        kick.request_side = 3;
+        kick.tapping = true;
+        kick.request_started = now;
+        kick.last_sent = now + 0.1;
+        kick.bluetooth_lane_id = Some("bt-1".into());
+        kick.bluetooth_lane_device = Some("S3".into());
+        kick.record = Some(Record {
+            stamp: now + 0.1,
+            ok: true,
+            devices: vec!["S3".into()],
+            ..Record::default()
+        });
+        assert_eq!(kick.lane_permission(now + 0.2), BT_LEFT);
+        // One second after the first SPAS frame the tap permission is over.
+        assert_eq!(kick.lane_permission(now + 1.15), 0);
+        // The device must still be connected.
+        kick.record.as_mut().unwrap().stamp = now + 0.2;
+        kick.last_sent = now + 0.2;
+        kick.record.as_mut().unwrap().devices.clear();
+        assert_eq!(kick.lane_permission(now + 0.3), 0);
     }
 }

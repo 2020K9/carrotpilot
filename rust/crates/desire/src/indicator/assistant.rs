@@ -170,6 +170,19 @@ impl AssistantLane {
         ""
     }
 
+    /// Upstream `85a194c1a` `AssistantLane.start_allowed`: at the
+    /// laneChangeStarting transition the request must still be the one
+    /// active request and not revoked.
+    pub fn start_allowed(&self) -> bool {
+        let Some(active) = &self.active else {
+            return false;
+        };
+        let command = read_json(&self.root.join("request.json"));
+        let cancelled = read_json(&self.root.join("cancel.json"));
+        command.get("id").and_then(Value::as_str) == Some(active.id.as_str())
+            && cancelled.get("id").and_then(Value::as_str) != Some(active.id.as_str())
+    }
+
     /// `(direction to request, cancel our not-yet-started preparation)`.
     pub fn before(&mut self, now: f64, state: &State) -> (Option<String>, bool) {
         let started = *self.started.get_or_insert(now);
