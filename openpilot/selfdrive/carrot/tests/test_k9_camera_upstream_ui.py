@@ -9,8 +9,9 @@ approved preview downloads/cam_upstream_torque_preview.jpg): KIA_K9 camera view 
 - 3D modes 0 / 1 (not on_cam) keep the K9 3-panel scene and the 4a3e2b6 body / windshield / red tail light
   restoration untouched; the shared 3D-mode drawing (_draw_vehicle etc.) is not touched at all.
 - The upstream camera HUD's upper-right accel / steer gauges (_draw_accel_block / _draw_steering_output_block) are
-  not drawn in K9 camera mode; the same K9 torque + real-time lateral acceleration 2-row bar (TorqueBarWatch,
-  x1000 integer lat accel, steerFaultTemporary red blink) is drawn in their upper-right place.
+  not drawn in K9 camera mode; the same K9 torque + real-time torque-gain lateral acceleration (latAccelFactor)
+  2-row bar (TorqueBarWatch, x1000 integer, inverted bar 1500 -> 100 % .. 3500 -> 0 %, 4.0 s red blink + frozen
+  values on EPS fault / high-torque release) is drawn in their upper-right place.
 """
 import sys
 import time as real_time
@@ -171,16 +172,16 @@ def test_camera_torque_panel_draws_the_same_rows_in_its_box(monkeypatch):
   r._k9l_width = lambda text, size, **k: 0.0
   r._k9l_text = lambda text, x, y, size, color, **k: texts.append((text, x, k.get("base"), size, color))
   r._k9l_torque_bar = lambda *a: bars.append(a)
-  state = lambda torque, lat, fault_t=False: NS(
-      steering_output=torque, steering_output_kind="torque", steer_torque_max=None, lateral_accel_mps2=lat,
-      steer_fault_temporary=fault_t, steer_fault_permanent=False)
+  state = lambda torque, laf, fault_t=False: NS(
+      steering_output=torque, steering_output_kind="torque", steer_torque_max=None,
+      torque_gain_lat_accel_factor=laf, steer_fault_temporary=fault_t, steer_fault_permanent=False)
   x0, y0, x1, y1 = r._k9l_camera_torque_panel_rect()
-  r._k9l_draw_torque_bars(state(-312.0, 1.17), camera=True)       # 76 % orange, 횡가속 1170 green
+  r._k9l_draw_torque_bars(state(-312.0, 2.10), camera=True)       # 76 % orange, 횡가속 2100 green (bar 70 %)
   assert rects[0] == (x0, y0, x1 - x0, y1 - y0, cr.K9_CAM_TORQUE_PANEL_RADIUS, cr.K9_CAM_TORQUE_PANEL_FILL,
                       cr.K9_CAM_TORQUE_PANEL_EDGE, cr.K9_CAM_TORQUE_PANEL_EDGE_W)
   assert texts == [("토크 312/409 · 76%", x0 + cr.K9_CAM_TORQUE_PANEL_PAD, cr.K9_CAM_TORQUE_ROW_BASE0,
                     cr.K9_CAM_TORQUE_TEXT_SIZE, cr.K9_TORQUE_COLOR_ORANGE),
-                   ("횡가속 1170", x0 + cr.K9_CAM_TORQUE_PANEL_PAD, cr.K9_CAM_TORQUE_ROW_BASE0 + cr.K9_CAM_TORQUE_ROW_STEP,
+                   ("횡가속 2100", x0 + cr.K9_CAM_TORQUE_PANEL_PAD, cr.K9_CAM_TORQUE_ROW_BASE0 + cr.K9_CAM_TORQUE_ROW_STEP,
                     cr.K9_CAM_TORQUE_TEXT_SIZE, cr.K9_TORQUE_COLOR_GREEN)]
   assert len(bars) == 2
   for i, (bx, by, bw, bh, fraction, color) in enumerate(bars):
@@ -188,29 +189,55 @@ def test_camera_torque_panel_draws_the_same_rows_in_its_box(monkeypatch):
     assert by == cr.K9_CAM_TORQUE_ROW_BASE0 + i * cr.K9_CAM_TORQUE_ROW_STEP + cr.K9_CAM_TORQUE_BAR_DY
     assert bh == cr.K9_CAM_TORQUE_BAR_H and by + bh < y1 and 0.0 <= fraction <= 1.0
   assert bars[0][4] == pytest.approx(312.0 / 409.0) and bars[0][5] == cr.K9_TORQUE_COLOR_ORANGE
-  assert bars[1][4] == pytest.approx(1.17 / 3.0) and bars[1][5] == cr.K9_TORQUE_COLOR_GREEN
+  assert bars[1][4] == pytest.approx(0.70) and bars[1][5] == cr.K9_TORQUE_COLOR_GREEN
 
-  # steerFaultTemporary: row 1 blinks red for 2.8 s although torque stays 100 (24 %); lat row keeps green
+  # steerFaultTemporary: BOTH rows blink red for 4.0 s and hold 100 (24 %) / 2100 (12-29 '에러풀림.순간풀림시 깜빡임' ·
+  # '4초간 수치고정 깜빡이')
   clock["t"] = 510.0
-  r._k9l_draw_torque_bars(state(100.0, 1.17, fault_t=True), camera=True)
+  r._k9l_draw_torque_bars(state(100.0, 2.10, fault_t=True), camera=True)
   assert texts[-2][4] == cr.K9_TORQUE_COLOR_RED and bars[-2][5] == cr.K9_TORQUE_COLOR_RED
-  assert texts[-1][0] == "횡가속 1170" and texts[-1][4] == cr.K9_TORQUE_COLOR_GREEN
+  assert texts[-2][0] == "토크 100/409 · 24%"
+  assert texts[-1][0] == "횡가속 2100" and texts[-1][4] == cr.K9_TORQUE_COLOR_RED
+  assert bars[-1][5] == cr.K9_TORQUE_COLOR_RED
   clock["t"] = 511.1
-  r._k9l_draw_torque_bars(state(100.0, 1.17), camera=True)          # off-phase of the blink
-  assert texts[-2][4] == cr.K9_TORQUE_COLOR_GREEN
+  r._k9l_draw_torque_bars(state(100.0, 2.10), camera=True)          # off-phase of the blink -> held colours (green)
+  assert texts[-2][4] == cr.K9_TORQUE_COLOR_GREEN and texts[-1][4] == cr.K9_TORQUE_COLOR_GREEN
+  clock["t"] = 513.5
+  r._k9l_draw_torque_bars(state(0.0, 2.50), camera=True)            # torque fell to 0 / LAF changed: values stay frozen
+  assert texts[-2][0] == "토크 100/409 · 24%" and texts[-1][0] == "횡가속 2100"
+  clock["t"] = 514.05
+  r._k9l_draw_torque_bars(state(0.0, 2.50), camera=True)            # 4.05 s after the fault: blink over, live values
+  assert texts[-2][0] == "토크 0/409 · 0%" and texts[-1][0] == "횡가속 2500"
 
-  # missing lateral acceleration: the lat row blinks red with '횡가속 --', torque row keeps its colour
+  # missing lateral acceleration: the LAF row blinks red with '횡가속 --', torque row keeps its colour
   clock["t"] = 520.0
   r._k9l_draw_torque_bars(state(20.0, None), camera=True)
   assert texts[-2][4] == cr.K9_TORQUE_COLOR_GREEN
   assert texts[-1][0] == "횡가속 --" and texts[-1][4] == cr.K9_TORQUE_COLOR_RED
 
+  # high-torque release edge in camera mode: both rows red, frozen at 409 / 100 % and 2100 for 4 s, then live again
+  clock["t"] = 525.0
+  r._k9l_draw_torque_bars(state(409.0, 2.10), camera=True)
+  clock["t"] = 525.1
+  r._k9l_draw_torque_bars(state(0.0, 2.10), camera=True)
+  assert texts[-2][0] == "토크 409/409 · 100%" and texts[-2][4] == cr.K9_TORQUE_COLOR_RED
+  assert bars[-2][4] == pytest.approx(1.0) and bars[-2][5] == cr.K9_TORQUE_COLOR_RED
+  assert texts[-1][0] == "횡가속 2100" and texts[-1][4] == cr.K9_TORQUE_COLOR_RED
+  assert bars[-1][4] == pytest.approx(0.70) and bars[-1][5] == cr.K9_TORQUE_COLOR_RED
+  clock["t"] = 529.09
+  r._k9l_draw_torque_bars(state(0.0, 2.10), camera=True)            # 3.99 s after: still frozen + blinking
+  assert texts[-2][0] == "토크 409/409 · 100%" and texts[-1][0] == "횡가속 2100"
+  clock["t"] = 529.11
+  r._k9l_draw_torque_bars(state(0.0, 2.10), camera=True)            # 4.01 s after: blink over, live 0 % / 2100
+  assert texts[-2][0] == "토크 0/409 · 0%" and texts[-1][0] == "횡가속 2100"
+  assert texts[-2][4] == cr.K9_TORQUE_COLOR_GREEN and texts[-1][4] == cr.K9_TORQUE_COLOR_GREEN
+
   # the row strings fit inside the camera panel width (same font / metrics as the K9 3-panel panel); the widest
   # '토크 409/409 · 100%' line is shrunk to the bar width by the existing panel rule (size *= bar_w / tw)
   inner_w = (x1 - x0) - 2.0 * cr.K9_CAM_TORQUE_PANEL_PAD
   kr = ImageFont.truetype(str(cr.K9L_KR_FONT_PATH), round(cr.K9_CAM_TORQUE_TEXT_SIZE * cr.K9L_KR_INK))
-  for text in ("토크 0/409 · 0%", "토크 26/409 · 6%", "토크 312/409 · 76%", "횡가속 0", "횡가속 1170",
-               "횡가속 3000", "횡가속 4200", "횡가속 --", "토크 --"):
+  for text in ("토크 0/409 · 0%", "토크 26/409 · 6%", "토크 312/409 · 76%", "횡가속 1500", "횡가속 2100",
+               "횡가속 2835", "횡가속 3500", "횡가속 --", "토크 --"):
     assert kr.getlength(text) <= inner_w, (text, kr.getlength(text), inner_w)
   widest = "토크 409/409 · 100%"
   shrunk = round(cr.K9_CAM_TORQUE_TEXT_SIZE * inner_w / kr.getlength(widest) * cr.K9L_KR_INK)

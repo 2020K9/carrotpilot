@@ -471,7 +471,7 @@ K9L_ROAD_GEO = (K9_TURZX_ROAD_HORIZON_Y, K9_TURZX_ROAD_EGO_Y, K9_TURZX_ROAD_KX *
 K9_TORQUE_PANEL_X0, K9_TORQUE_PANEL_Y0 = 392.0, 378.0
 K9_TORQUE_PANEL_X1, K9_TORQUE_PANEL_Y1 = 744.0, 468.0
 K9_TORQUE_PANEL_PAD = 12.0
-K9_TORQUE_ROW_BASE0, K9_TORQUE_ROW_STEP = 405.0, 43.0   # text baselines: torque row, lateral accel row
+K9_TORQUE_ROW_BASE0, K9_TORQUE_ROW_STEP = 405.0, 43.0   # text baselines: torque row, torque-gain LAF row
 K9_TORQUE_BAR_DY, K9_TORQUE_BAR_H = 5.0, 9.0            # bar top below the text baseline, bar height
 K9_TORQUE_TEXT_SIZE = 24.0
 K9_TORQUE_COLOR_GREEN = (90, 220, 110)
@@ -488,7 +488,7 @@ K9_TORQUE_BAR_TRACK = (45, 52, 65)
 K9_CAM_TORQUE_PANEL_X0, K9_CAM_TORQUE_PANEL_Y0 = 850.0, 22.0
 K9_CAM_TORQUE_PANEL_X1, K9_CAM_TORQUE_PANEL_Y1 = 1112.0, 172.0
 K9_CAM_TORQUE_PANEL_PAD = 14.0
-K9_CAM_TORQUE_ROW_BASE0, K9_CAM_TORQUE_ROW_STEP = 65.0, 65.0   # text baselines: torque row, lateral accel row
+K9_CAM_TORQUE_ROW_BASE0, K9_CAM_TORQUE_ROW_STEP = 65.0, 65.0   # text baselines: torque row, torque-gain LAF row
 K9_CAM_TORQUE_BAR_DY, K9_CAM_TORQUE_BAR_H = 8.0, 12.0       # bar top below the text baseline, bar height
 K9_CAM_TORQUE_TEXT_SIZE = 20.0                               # fits the 234 px inner width (the widest line shrinks)
 K9_CAM_TORQUE_PANEL_RADIUS = 10.0
@@ -8809,14 +8809,14 @@ class ClusterUiRenderer:
             rl.draw_text_ex(font, text, rl.Vector2(float(round(x)), dy), fs, 0.0, rl_color(color))
 
     def _k9l_torque_panel_rect(self) -> tuple[float, float, float, float]:
-        """2026-12-26: screen box (design px) of the K9 torque / lateral acceleration 2-row bar panel. Inside the middle scene
+        """2026-12-26: screen box (design px) of the K9 torque / torque-gain lateral acceleration (LAF) 2-row bar panel. Inside the middle scene
         (x >= 392), clear of the left list (32..376), the ego lane line (>= 753 at the panel bottom), my K9
         sprite (827..957) and the right block (1408..1888)."""
         return K9_TORQUE_PANEL_X0, K9_TORQUE_PANEL_Y0, K9_TORQUE_PANEL_X1, K9_TORQUE_PANEL_Y1
 
     def _k9l_camera_torque_panel_rect(self) -> tuple[float, float, float, float]:
-        """2026-12-28: camera UI (upstream camera picture) upper-right box of the K9 torque / lateral acceleration
-        2-row bar, where the accel / steer gauges sat - inside the 1124 px camera area, above the TPMS car."""
+        """2026-12-28: camera UI (upstream camera picture) upper-right box of the K9 torque / torque-gain lateral
+        acceleration (LAF) 2-row bar, where the accel / steer gauges sat - inside the 1124 px camera area, above the TPMS car."""
         return K9_CAM_TORQUE_PANEL_X0, K9_CAM_TORQUE_PANEL_Y0, K9_CAM_TORQUE_PANEL_X1, K9_CAM_TORQUE_PANEL_Y1
 
     @staticmethod
@@ -8840,21 +8840,23 @@ class ClusterUiRenderer:
 
     def _k9l_draw_torque_bars(self, state: ClusterUiState, *, camera: bool = False) -> None:
         """2026-12-26 (준이님): K9 3-panel HUD middle scene bottom-left (below km/h, left of my car) - steering torque
-        bar + real-time lateral acceleration bar, 2 rows with their numbers (number colour = bar colour). 2026-12-28:
-        camera=True draws the same rows in the camera UI upper-right box where accel / steer used to be. Display only:
+        bar + real-time torque-gain lateral acceleration (LAF) bar, 2 rows with their numbers (number colour = bar
+        colour). 2026-12-28: camera=True draws the same rows in the camera UI upper-right box where accel / steer used
+        to be. 2026-12-29: row 2 is the latAccelFactor x1000 the torque model divides by this frame (lower = stronger
+        torque), bar inverted 1.50 -> 100 % .. 3.50 -> 0 %. Display only:
           row 1 |torqueOutputCan| / CustomSteerMax (0 = 409): 0..74 % green, 75..97 % orange, 98..100 % red;
-                a release from >= 75 % to < 5 % blinks THIS row red for 2.8 s (row 2 keeps its colour);
-                carState.steerFaultTemporary / steerFaultPermanent (EPS fault) also blinks THIS row red for 2.8 s
-          row 2 real-time lateral acceleration |a_lat| as a rounded integer x1000 (0 .. 3000, e.g. '횡가속 1420'):
-                0..1999 green, 2000..2799 orange, >= 2800 fixed red (bar 0 .. 3.00 m/s²); missing / invalid data
-                blinks THIS row only (cluster_lat_values.TorqueBarWatch)."""
+                a release from >= 75 % to < 5 % or carState.steerFaultTemporary / steerFaultPermanent (EPS fault)
+                blinks BOTH rows red for 4.0 s and holds each row's text/bar at the value before / at the pull-out
+          row 2 real-time torque-gain lateral acceleration (latAccelFactor) as a rounded integer x1000 (e.g.
+                '횡가속 2100'): >= 2000 green, 1701..1999 orange, <= 1700 fixed red, bar inverted (1500 -> 100 %,
+                3500 -> 0 %); missing / invalid data blinks THIS row only (cluster_lat_values.TorqueBarWatch)."""
         watch = getattr(self, "_k9_torque_bar_watch", None)
         if watch is None:
             watch = self._k9_torque_bar_watch = TorqueBarWatch()
         steer_fault = bool(getattr(state, "steer_fault_temporary", False) or getattr(state, "steer_fault_permanent", False))
         rows = watch.update(time.monotonic(), getattr(state, "steering_output", None),
                             getattr(state, "steering_output_kind", None), getattr(state, "steer_torque_max", None),
-                            getattr(state, "lateral_accel_mps2", None), steer_fault)
+                            getattr(state, "torque_gain_lat_accel_factor", None), steer_fault)
         if camera:
             x0, y0, x1, y1 = self._k9l_camera_torque_panel_rect()
             self._rounded_rect(x0, y0, x1 - x0, y1 - y0, K9_CAM_TORQUE_PANEL_RADIUS, K9_CAM_TORQUE_PANEL_FILL,
@@ -8912,7 +8914,7 @@ class ClusterUiRenderer:
             self._k9l_draw_left(state)
         with self._k9_shift(K9L_SWAP_RIGHT_DX):
             self._k9l_draw_right(state)
-        self._k9l_draw_torque_bars(state)   # 2026-12-26: torque + lateral accel 2-row bar, middle scene bottom-left
+        self._k9l_draw_torque_bars(state)   # 2026-12-26: torque + torque-gain lateral acceleration (LAF) 2-row bar
         self._k9l_draw_drive_badges(state)
 
     def _k9l_draw_drive_badges(self, state: ClusterUiState) -> None:

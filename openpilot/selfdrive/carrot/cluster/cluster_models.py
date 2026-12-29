@@ -521,11 +521,12 @@ class ClusterUiState:
     steering_output_kind: Literal["angle", "torque"] | None = None
     # 2026-12-26: K9 torque bar full scale [CAN torque units] = Params CustomSteerMax when set (> 0), else 409
     steer_torque_max: float | None = None
-    # 2026-12-26: real-time |lateral acceleration| [m/s²] for row 2 of the K9 torque bar panel
-    # (cluster_lat_values.lateral_accel_value; shown x1000 integer; None = no data -> the row blinks)
-    lateral_accel_mps2: float | None = None
-    # 2026-12-26: carState.steerFaultTemporary / steerFaultPermanent (EPS fault flags) -> K9 torque bar row 1
-    # red blink for 2.8 s even when the torqueOutputCan release edge falls between two HUD frames
+    # 2026-12-29: real-time torque-gain lateral acceleration factor (latAccelFactor, m/s²) for row 2 of the K9
+    # torque bar panel - torqueState.effectiveLatAccelFactor after the K9HighTorqueNonlinearLaf ramp, else the applied
+    # LAF fallback (cluster_lat_values.torque_gain_lat_accel_value); shown x1000 integer; None = no data -> row blinks
+    torque_gain_lat_accel_factor: float | None = None
+    # 2026-12-26: carState.steerFaultTemporary / steerFaultPermanent (EPS fault flags) -> K9 torque bar rows
+    # red blink + frozen values for 4.0 s even when the torqueOutputCan release edge falls between two HUD frames
     steer_fault_temporary: bool = False
     steer_fault_permanent: bool = False
     fuel_gauge: float | None = None

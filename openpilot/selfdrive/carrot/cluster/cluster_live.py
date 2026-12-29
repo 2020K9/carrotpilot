@@ -25,7 +25,7 @@ from cluster_navi_source import NaviIpcMediaSource
 from cluster_route_replay import RouteLogParser, finite_float, frame_to_state, safe_get, safe_optional_float
 from cluster_utils import clamp
 from cluster_lat_values import LaneTextHold, applied_steer_delay_s, applied_steer_ratio, live_parameters_usable
-from cluster_lat_values import applied_torque, lateral_accel_value, learned_delay, learned_torque_filtered, parse_kova_learned
+from cluster_lat_values import applied_torque, learned_delay, learned_torque_filtered, parse_kova_learned, torque_gain_lat_accel_value
 
 
 def find_openpilot_root(start: Path) -> Path | None:
@@ -740,9 +740,9 @@ class OpenpilotLiveSource:
         except Exception:
             steer_torque_max = None
         try:
-            lateral_accel_mps2 = self._live_lateral_accel()
+            effective_laf = self._live_effective_lat_accel_factor()
         except Exception:
-            lateral_accel_mps2 = None
+            effective_laf = None
         try:
             steer_fault_temporary, steer_fault_permanent = self._live_steer_faults()
         except Exception:
@@ -751,6 +751,9 @@ class OpenpilotLiveSource:
             (d_perc, d_s), (t_perc, t_af, t_fr) = self._live_learn_values(now)
         except Exception:
             (d_perc, d_s), (t_perc, t_af, t_fr) = (None, None), (None, None, None)
+        # 2026-12-29 row 2: real-time torque-gain lateral acceleration (effective latAccelFactor after the
+        # K9HighTorqueNonlinearLaf ramp; applied LAF fallback while the rust stack does not publish it yet)
+        torque_gain_laf = torque_gain_lat_accel_value(effective_laf, t_af)
         try:
             t_af_learned, t_fr_learned = self._live_torque_learned()
         except Exception:
@@ -795,7 +798,7 @@ class OpenpilotLiveSource:
             steering_output_normalized=steering_output_normalized,
             steering_output_kind=steering_output_kind,
             steer_torque_max=steer_torque_max,
-            lateral_accel_mps2=lateral_accel_mps2,
+            torque_gain_lat_accel_factor=torque_gain_laf,
             steer_fault_temporary=steer_fault_temporary,
             steer_fault_permanent=steer_fault_permanent,
             fuel_gauge=fuel_gauge,
@@ -923,11 +926,12 @@ class OpenpilotLiveSource:
             self._next_steer_torque_max_read_t = now + 1.0
         return getattr(self, "_steer_torque_max", None)
 
-    def _live_lateral_accel(self) -> float | None:
-        """K9 torque / lateral-accel bar row 2: real-time |lateral acceleration| [m/s²] (display only).
-        Primary abs(lateralControlState.torqueState.actualLateralAccel) while torque control is active (torqueState);
-        otherwise the fallback abs(controlsState.curvature * vEgo^2) (0.00 at standstill) - cluster_lat_values.
-        lateral_accel_value. None = controlsState absent / no finite data (the row blinks)."""
+    def _live_effective_lat_accel_factor(self) -> float | None:
+        """K9 torque bar row 2: the acceleration factor the torque model actually divided by this frame (display only).
+        ControlsState.lateralControlState.torqueState.effectiveLatAccelFactor (rust controlsd: the applied
+        latAccelFactor after the K9HighTorqueNonlinearLaf ramp; the applied factor while lateral is inactive).
+        None = controlsState absent / not torqueState / field not published yet (older rust stack reads 0 or NaN);
+        the caller then falls back to applied_torque's applied LAF (cluster_lat_values.torque_gain_lat_accel_value)."""
         controls_state = self._service_data("controlsState") if self._service_alive("controlsState") else None
         if controls_state is None:
             return None
@@ -936,13 +940,10 @@ class OpenpilotLiveSource:
             lateral_kind = str(lateral_state.which()) if lateral_state is not None else ""
         except Exception:
             lateral_kind = ""
-        torque_state = safe_get(lateral_state, "torqueState") if lateral_kind == "torqueState" else None
-        torque_active = bool(safe_get(torque_state, "active", False)) if torque_state is not None else False
-        actual = safe_optional_float(torque_state, "actualLateralAccel") if torque_active else None
-        car_state = self._service_data("carState") if self._service_alive("carState") else None
-        curvature = safe_optional_float(controls_state, "curvature")
-        v_ego = safe_optional_float(car_state, "vEgo") if car_state is not None else None
-        return lateral_accel_value(actual, torque_active, curvature, v_ego)
+        if lateral_kind != "torqueState":
+            return None
+        torque_state = safe_get(lateral_state, "torqueState")
+        return safe_optional_float(torque_state, "effectiveLatAccelFactor") if torque_state is not None else None
 
     def _live_steer_faults(self) -> tuple[bool, bool]:
         """K9 torque bar row 1 fault blink: carState.steerFaultTemporary / steerFaultPermanent (EPS fault flags).

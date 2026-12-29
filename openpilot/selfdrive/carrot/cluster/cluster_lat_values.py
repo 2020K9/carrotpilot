@@ -569,31 +569,40 @@ class LaneTextHold:
         return self.side * max(a, CENTER_BAND_M), gl, gr
 
 
-# ---- K9 3-panel HUD: steering torque bar + real-time lateral acceleration bar (준이님 2026-12-26) ----------------
-# Display only: nothing here is read back by controls. Two rows (renderer _k9l_draw_torque_bars) at the middle scene
-# bottom-left (below km/h, left of my K9):
+# ---- K9 3-panel HUD: steering torque bar + real-time torque-gain lateral acceleration (LAF) bar ---------------
+# (준이님 2026-12-26 '토크·LAF 2줄 바' / 2026-12-29 '그래프가 반대잔아... 숫자가내려가야 토크가쌔지는건데' ·
+#  '실시간 토크게인 횡가속으로 바꿔라') Display only: nothing here is read back by controls. Two rows (renderer
+# _k9l_draw_torque_bars) at the middle scene bottom-left (below km/h, left of my K9):
 #   row 1 steering torque: |actuatorsOutput.torqueOutputCan| / CustomSteerMax (0 = K9 default 409 CAN torque units)
 #         0..74 % green, 75..97 % orange, 98..100 % fixed red (no blink)
-#         a release from >= 75 % to < 5 % (even 1-2 frames) blinks THIS row red for 2.8 s, also when it re-engages
-#   row 2 real-time lateral acceleration (magnitude): abs(lateralControlState.torqueState.actualLateralAccel)
-#         while torque control is active, else the fallback abs(controlsState.curvature * vEgo^2) (0 at standstill)
-#         - lateral_accel_value(); shown as a rounded integer x1000 (0 .. 3000, e.g. '횡가속 1420'): 준이님 2026-12-26
-#         '2500처럼 × 1000 정수로 표기'; bar 0.00 (0 %) .. 3.00 (100 %) m/s²
-#         0..1999 green, 2000..2799 orange, >= 2800 fixed red; missing / invalid data blinks THIS row only
-#   row 1 also blinks red for 2.8 s when carState.steerFaultTemporary / steerFaultPermanent is True (EPS fault flag;
+#         a release from >= 75 % to < 5 % (even 1-2 frames) or an EPS steer fault blinks THIS row red for 4.0 s and
+#         holds its text/bar at the value just before / at the pull-out for those 4 s (12-29 '4초간 수치고정 깜빡이')
+#   row 2 real-time torque-gain lateral acceleration = the latAccelFactor the torque model divides by this frame
+#         (ControlsState.lateralControlState.torqueState.effectiveLatAccelFactor: the applied LAF after the
+#         K9HighTorqueNonlinearLaf ramp, or the applied LAF from applied_torque while the rust stack does not publish
+#         it) - torque_gain_lat_accel_value(); shown as a rounded integer x1000 (e.g. '횡가속 2100'): 준이님 2026-12-26
+#         '2500처럼 × 1000 정수로 표기'. Lower factor = stronger torque, so the bar is INVERTED: 1.50 (100 %) ..
+#         3.50 (0 %) (준이님 12-29 '숫자가 내려갈수록 바가 커져야'). >= 2000 green, 1701..1999 orange, <= 1700 fixed
+#         red (the 12-26 LAF thresholds); missing / invalid data blinks THIS row. 2026-12-29 ('에러풀림.순간풀림시
+#         깜빡임넣어야지' · '4초간 수치고정 깜빡이'): an EPS steer fault (carState.steerFaultTemporary/Permanent) or a
+#         high-torque sudden release (>= 75 % -> < 5 %) also blinks THIS row red for 4.0 s and holds its text/bar at
+#         the value just before / at the pull-out (its own timer/phase anchor), same as row 1 - a wheel that snapped
+#         free under load shows on both rows; a bigger release / new fault inside the 4 s refreshes the held value;
+#         invalid data still blinks this row only (with '횡가속 --')
+#   row 1 also blinks red for 4.0 s when carState.steerFaultTemporary / steerFaultPermanent is True (EPS fault flag;
 #         route 00000331 seg 21 released/re-engaged 415 -> 0 -> 40 -> 415 within 0.05 s, too fast for a 10 Hz drop edge)
 K9_STEER_TORQUE_MAX = 409.0        # K9 LKAS CAN torque full scale (torqueOutputCan 0..409); CustomSteerMax 0 = this
 K9_TORQUE_ORANGE_PCT = 75.0        # 0 .. 74 green
 K9_TORQUE_RED_PCT = 98.0           # 75 .. 97 orange, 98 .. 100 red
 K9_TORQUE_RELEASE_PREV_PCT = 75.0  # high torque (>= 75 %) ...
 K9_TORQUE_RELEASE_DROP_PCT = 5.0   # ... suddenly released (torque < 5 %) -> error blink
-K9_TORQUE_ERROR_HOLD_S = 2.8       # 2.5 .. 3 s blink, even when the torque re-engages right away
-K9_LATACCEL_BAR_MIN = 0.0          # bar bottom 0 %
-K9_LATACCEL_BAR_MAX = 3.0          # bar full 100 % [m/s²]
-K9_LATACCEL_SCALE = 1000.0         # shown as a rounded integer x1000: 0 .. 3000
-K9_LATACCEL_ORANGE_INT = 2000      # >= 2000 orange
-K9_LATACCEL_RED_INT = 2800         # >= 2800 red (0 .. 1999 green, 2000 .. 2799 orange, 2800 .. fixed red)
-K9_LATACCEL_ERROR_HOLD_S = 2.8     # a brief invalid sample keeps this row's blink this long
+K9_TORQUE_ERROR_HOLD_S = 4.0       # 2026-12-29 준이님 '4초간 수치고정 깜빡이': red blink + frozen value 4 s
+K9_LAF_BAR_MIN = 1500              # x1000 integer, bar FULL 100 % (lowest factor = strongest torque, 1.50)
+K9_LAF_BAR_MAX = 3500              # x1000 integer, bar EMPTY 0 % (3.50; K9 real range ~1500..3500, default 2500)
+K9_LAF_SCALE = 1000.0              # shown as a rounded integer x1000 (same web units as '적용 횡가속')
+K9_LAF_ORANGE_INT = 2000           # >= 2000 green (recommended 2100, default 2500)
+K9_LAF_RED_INT = 1700              # <= 1700 fixed red; 1701 .. 1999 orange
+K9_LAF_ERROR_HOLD_S = 4.0          # 4 s blink + frozen value (error/release); invalid data blinks this row too
 K9_BAR_BLINK_PERIOD_S = 0.4        # red on 0.2 s / off 0.2 s
 K9_BAR_BLINK_ON_SECONDS = 0.2
 K9_BAR_STALE_S = 1.0               # frame gap longer than this forgets the previous torque (no release over a gap)
@@ -601,7 +610,8 @@ K9_BAR_STALE_S = 1.0               # frame gap longer than this forgets the prev
 
 @dataclass(frozen=True, slots=True)
 class K9BarRow:
-    """One row of the K9 torque / lateral acceleration bar: number text, bar fill, colour level and its own blink."""
+    """One row of the K9 torque / torque-gain lateral acceleration bar: number text, bar fill, colour level and its
+    own blink."""
     valid: bool
     text: str
     fraction: float      # bar fill 0..1
@@ -616,27 +626,41 @@ def k9_torque_limit(custom_steer_max: Any = None) -> float:
     return v if v is not None and v > 0.0 else K9_STEER_TORQUE_MAX
 
 
-def lateral_accel_value(actual_lat_accel: Any = None, torque_active: Any = False,
-                        curvature: Any = None, v_ego: Any = None) -> float | None:
-    """Row 2 value [m/s²] (magnitude): abs(torqueState.actualLateralAccel) while torque control is active
-    (lateralControlState.which() == torqueState and torqueState.active); when torqueState is absent or inactive the
-    real-time fallback abs(controlsState.curvature * vEgo^2), 0.00 at standstill (vEgo 0). None = no finite data
-    (the row blinks). Display only."""
-    if bool(torque_active):
-        actual = _finite(actual_lat_accel)
-        return abs(actual) if actual is not None else None
-    c, v = _finite(curvature), _finite(v_ego)
-    if c is None or v is None:
-        return None
-    accel = abs(c * max(0.0, v) ** 2)
-    return accel if math.isfinite(accel) else None
+def torque_gain_lat_accel_value(effective_laf: Any = None, applied_laf: Any = None) -> float | None:
+    """Row 2 value [m/s²]: the real-time torque-gain lateral acceleration factor (latAccelFactor) the torque
+    controller is using. Primary effective_laf = controlsState.lateralControlState.torqueState.
+    effectiveLatAccelFactor (the applied LAF after the K9HighTorqueNonlinearLaf ramp, rust controlsd); when that field
+    is absent or not yet published (0 / NaN on an older comma build) fall back to the applied tuning factor
+    applied_laf = applied_torque's latAccelFactor (menu LateralTorqueAccelFactor under LateralTorqueCustom, else
+    liveTorqueParameters.latAccelFactorFiltered). None = no usable factor (the row blinks). Display only."""
+    for value in (effective_laf, applied_laf):
+        v = _finite(value)
+        if v is not None and 0.0 < v < 10.0:   # a factor of 0 / negative / absurd is no data (K9 runs ~1.5..3.5)
+            return v
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class _HeldRow:
+    """Row value held on screen while an error blink runs: text / bar / colour of the value just before (or at) the
+    pull-out, plus its magnitude for the 'a bigger release refreshes the held value' rule."""
+    text: str
+    fraction: float
+    level: str
+    magnitude: float
 
 
 class TorqueBarWatch:
-    """K9 torque / lateral acceleration bar rows and their independent error blink timers (display only, one per
-    renderer)."""
+    """K9 torque / torque-gain lateral acceleration (LAF) bar rows and their error blink timers (display only, one
+    per renderer).
 
-    def __init__(self, hold_s: float = K9_TORQUE_ERROR_HOLD_S, lat_hold_s: float = K9_LATACCEL_ERROR_HOLD_S,
+    2026-12-29 (준이님 '에러풀림.순간풀림시 깜빡임넣어야지' · '4초간 수치고정 깜빡이'): an EPS steer fault
+    (carState.steerFaultTemporary / steerFaultPermanent) or a high-torque release (>= 75 % -> < 5 %) blinks BOTH rows
+    red for 4.0 s and HOLDS each row's text and bar at the value just before / at the pull-out for those 4 s (never
+    flipping to 0 or '--' meanwhile); a bigger release or a new fault inside the 4 s refreshes the held value and
+    restarts the 4 s. Invalid LAF data still blinks that row with '횡가속 --' (and never the torque row)."""
+
+    def __init__(self, hold_s: float = K9_TORQUE_ERROR_HOLD_S, lat_hold_s: float = K9_LAF_ERROR_HOLD_S,
                  period_s: float = K9_BAR_BLINK_PERIOD_S, on_s: float = K9_BAR_BLINK_ON_SECONDS,
                  stale_s: float = K9_BAR_STALE_S) -> None:
         self.hold_s, self.lat_hold_s = hold_s, lat_hold_s
@@ -649,8 +673,12 @@ class TorqueBarWatch:
         self.last_t: float | None = None
         self.torque_err_started: float | None = None
         self.torque_err_until: float = float("-inf")
-        self.lat_err_started: float | None = None
-        self.lat_err_until: float = float("-inf")
+        self.laf_err_started: float | None = None
+        self.laf_err_until: float = float("-inf")
+        self.torque_hold: _HeldRow | None = None     # row 1 value frozen while its error blink runs
+        self.laf_hold: _HeldRow | None = None        # row 2 value frozen while its error blink runs
+        self.last_torque_row: _HeldRow | None = None  # last valid live row 1 (the pre-drop value on a release edge)
+        self.last_laf_row: _HeldRow | None = None     # last valid live row 2
 
     def _phase_on(self, now: float, started: float | None) -> bool:
         if started is None:
@@ -658,55 +686,106 @@ class TorqueBarWatch:
         return max(0.0, now - started) % self.period_s < self.on_s
 
     def update(self, now: float, torque: Any = None, torque_kind: Any = None, torque_limit: Any = None,
-               lat_accel: Any = None, steer_fault: Any = False) -> tuple[K9BarRow, K9BarRow]:
-        """(torque row, lateral acceleration row) for one rendered frame at `now` (monotonic seconds).
-        steer_fault: carState.steerFaultTemporary / steerFaultPermanent (EPS fault) - True starts the same 2.8 s
-        red blink of row 1 even when the torqueOutputCan release edge falls between two HUD frames."""
+               lat_accel_factor: Any = None, steer_fault: Any = False) -> tuple[K9BarRow, K9BarRow]:
+        """(torque row, torque-gain lateral acceleration (LAF) row) for one rendered frame at `now` (monotonic seconds).
+        lat_accel_factor: the real-time torque-gain latAccelFactor [m/s²] (cluster_lat_values.torque_gain_lat_accel_value).
+        steer_fault: carState.steerFaultTemporary / steerFaultPermanent (EPS fault) - True (rising edge, and kept alive
+        while held) starts the 4.0 s red blink + frozen value of BOTH rows, even when the torqueOutputCan release edge
+        falls between two HUD frames; a release edge (>= 75 % -> < 5 %) does the same."""
         if self.last_t is not None and (now < self.last_t or now - self.last_t > self.stale_s):
             self.prev_torque_pct = None   # not a consecutive frame: never a release edge across the gap
         self.last_t = now
-        return self._torque_row(now, torque, torque_kind, torque_limit, steer_fault), self._lat_accel_row(now, lat_accel)
+        torque_row, error_trigger = self._torque_row(now, torque, torque_kind, torque_limit, steer_fault)
+        return torque_row, self._laf_row(now, lat_accel_factor, error_trigger)
 
-    def _torque_row(self, now: float, torque: Any, kind: Any, limit: Any, steer_fault: Any = False) -> K9BarRow:
+    def _torque_row(self, now: float, torque: Any, kind: Any, limit: Any,
+                    steer_fault: Any = False) -> tuple[K9BarRow, bool]:
+        """(torque row, True when an EPS fault or a high-torque release edge fired this frame = blink + freeze both
+        rows). While the 4 s blink runs the row shows the held snapshot (the value before / at the pull-out), never
+        the dropped 0 / '--' value."""
         lim = k9_torque_limit(limit)
         raw = _finite(torque)
-        # carState.steerFaultTemporary / steerFaultPermanent: the EPS fault flag itself triggers the error blink
-        # (rising edge, and kept alive while the flag stays True), independent of the torque value seen this frame.
-        fault = bool(steer_fault)
-        if fault and (not self.prev_steer_fault or now >= self.torque_err_until):
-            self.torque_err_started = now
-            self.torque_err_until = now + self.hold_s
-        self.prev_steer_fault = fault
         # only the torque-control CAN torque (torqueOutputCan; 999 is the sentinel cluster_live rejects)
-        if str(kind or "") != "torque" or raw is None or abs(raw) > 999.0:
-            self.prev_torque_pct = None
-            blink = now < self.torque_err_until
-            return K9BarRow(False, "토크 --", 0.0, "dim", blink, blink and self._phase_on(now, self.torque_err_started))
-        mag = abs(raw)
-        pct = min(100.0, max(0.0, mag / lim * 100.0))
-        pct_int = int(math.floor(pct + 0.5))
-        prev = self.prev_torque_pct
-        if prev is not None and prev >= K9_TORQUE_RELEASE_PREV_PCT and pct < K9_TORQUE_RELEASE_DROP_PCT:
+        live_ok = str(kind or "") == "torque" and raw is not None and abs(raw) <= 999.0
+        live_row: _HeldRow | None = None
+        pct: float | None = None
+        if live_ok:
+            mag = abs(raw)
+            pct = min(100.0, max(0.0, mag / lim * 100.0))
+            pct_int = int(math.floor(pct + 0.5))
+            level = "red" if pct_int >= K9_TORQUE_RED_PCT else "orange" if pct_int >= K9_TORQUE_ORANGE_PCT else "green"
+            text = f"토크 {int(math.floor(mag + 0.5))}/{int(math.floor(lim + 0.5))} · {pct_int}%"
+            live_row = _HeldRow(text, pct / 100.0, level, mag)
+        prev_pct = self.prev_torque_pct
+        release_edge = (live_ok and prev_pct is not None and prev_pct >= K9_TORQUE_RELEASE_PREV_PCT
+                        and pct < K9_TORQUE_RELEASE_DROP_PCT)
+        fault = bool(steer_fault)
+        fault_trigger = fault and (not self.prev_steer_fault or now >= self.torque_err_until)
+        self.prev_steer_fault = fault
+        self.prev_torque_pct = pct if live_ok else None
+        trigger = release_edge or fault_trigger
+        if trigger:
+            # value frozen for the 4 s: the high-torque value right before the drop; on a fault with a usable current
+            # torque, the value at the fault; never the dropped 0 / '--' itself.
+            if release_edge:
+                snap = self.last_torque_row
+            else:
+                snap = live_row if live_ok and pct >= K9_TORQUE_RELEASE_DROP_PCT else (self.last_torque_row or live_row)
+            active = now < self.torque_err_until
+            if snap is not None and (not active or self.torque_hold is None or fault_trigger
+                                     or snap.magnitude >= self.torque_hold.magnitude):
+                self.torque_hold = snap   # bigger release / new fault inside the 4 s refreshes the held value
             self.torque_err_started = now
             self.torque_err_until = now + self.hold_s
-        self.prev_torque_pct = pct
+        if live_row is not None and pct >= K9_TORQUE_RELEASE_DROP_PCT:
+            self.last_torque_row = live_row   # the last normal/high torque, never a dropped 0 % frame
+        if now < self.torque_err_until and self.torque_hold is not None:
+            f = self.torque_hold
+            return (K9BarRow(True, f.text, f.fraction, f.level, True, self._phase_on(now, self.torque_err_started)),
+                    trigger)
+        if live_row is None:
+            blink = now < self.torque_err_until
+            return (K9BarRow(False, "토크 --", 0.0, "dim", blink, blink and self._phase_on(now, self.torque_err_started)),
+                    trigger)
         blink = now < self.torque_err_until
-        level = "red" if pct_int >= K9_TORQUE_RED_PCT else "orange" if pct_int >= K9_TORQUE_ORANGE_PCT else "green"
-        text = f"토크 {int(math.floor(mag + 0.5))}/{int(math.floor(lim + 0.5))} · {pct_int}%"
-        return K9BarRow(True, text, pct / 100.0, level, blink, blink and self._phase_on(now, self.torque_err_started))
+        return (K9BarRow(True, live_row.text, live_row.fraction, live_row.level, blink,
+                         blink and self._phase_on(now, self.torque_err_started)), trigger)
 
-    def _lat_accel_row(self, now: float, lat_accel: Any) -> K9BarRow:
-        v = _finite(lat_accel)
-        if v is None:
-            if now >= self.lat_err_until:
-                self.lat_err_started = now
-            self.lat_err_until = now + self.lat_hold_s
-            return K9BarRow(False, "횡가속 --", 0.0, "dim", True, self._phase_on(now, self.lat_err_started))
-        mag = abs(v)
-        blink = now < self.lat_err_until
-        scaled = int(math.floor(mag * K9_LATACCEL_SCALE + 0.5 + 1e-9))   # the shown x1000 integer drives the colour too
-        level = ("red" if scaled >= K9_LATACCEL_RED_INT
-                 else "orange" if scaled >= K9_LATACCEL_ORANGE_INT else "green")
-        fraction = min(1.0, max(0.0, (mag - K9_LATACCEL_BAR_MIN) / (K9_LATACCEL_BAR_MAX - K9_LATACCEL_BAR_MIN)))
-        text = f"횡가속 {scaled}"
-        return K9BarRow(True, text, fraction, level, blink, blink and self._phase_on(now, self.lat_err_started))
+    @staticmethod
+    def _laf_snapshot(lat_accel_factor: Any) -> _HeldRow | None:
+        """Row 2 snapshot: latAccelFactor x1000 integer; the bar is inverted (lower factor = stronger torque =
+        fuller bar); the shown integer drives both the colour and the bar."""
+        v = _finite(lat_accel_factor)
+        if v is None or not (0.0 < v < 10.0):
+            return None
+        scaled = int(math.floor(v * K9_LAF_SCALE + 0.5 + 1e-9))
+        level = "red" if scaled <= K9_LAF_RED_INT else "orange" if scaled < K9_LAF_ORANGE_INT else "green"
+        span = float(K9_LAF_BAR_MAX - K9_LAF_BAR_MIN)
+        fraction = min(1.0, max(0.0, (K9_LAF_BAR_MAX - scaled) / span))   # inverted: 1500 -> 1.0, 3500 -> 0.0
+        return _HeldRow(f"횡가속 {scaled}", fraction, level, v)
+
+    def _laf_row(self, now: float, lat_accel_factor: Any, error_trigger: bool = False) -> K9BarRow:
+        """K9 torque-gain lateral acceleration row. error_trigger (EPS steer fault / high-torque release edge from
+        row 1) starts this row's own 4.0 s red blink and holds its text/bar at the value before / at the pull-out; a
+        new trigger inside the 4 s refreshes it. Invalid data blinks this row too (and never the torque row)."""
+        live = self._laf_snapshot(lat_accel_factor)
+        if error_trigger:
+            snap = live if live is not None else (self.last_laf_row or self.laf_hold)
+            if snap is not None:
+                self.laf_hold = snap
+            self.laf_err_started = now
+            self.laf_err_until = now + self.lat_hold_s
+        if live is not None:
+            self.last_laf_row = live
+        if now < self.laf_err_until and self.laf_hold is not None:
+            f = self.laf_hold
+            return K9BarRow(True, f.text, f.fraction, f.level, True, self._phase_on(now, self.laf_err_started))
+        if live is None:
+            if now >= self.laf_err_until:
+                self.laf_err_started = now
+            self.laf_err_until = now + self.lat_hold_s
+            self.laf_hold = None
+            return K9BarRow(False, "횡가속 --", 0.0, "dim", True, self._phase_on(now, self.laf_err_started))
+        blink = now < self.laf_err_until
+        return K9BarRow(True, live.text, live.fraction, live.level, blink,
+                        blink and self._phase_on(now, self.laf_err_started))
