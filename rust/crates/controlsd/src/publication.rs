@@ -354,6 +354,7 @@ fn lateral(
         out.set_actual_lateral_accel(log.actual_accel as f32);
         out.set_desired_lateral_accel(log.desired_accel as f32);
         out.set_effective_lat_accel_factor(log.effective_lat_accel_factor as f32);
+        out.set_display_lat_accel_factor(log.display_lat_accel_factor as f32);
         out.set_saturated(log.saturated);
     } else {
         let mut out = builder.init_pid_state();

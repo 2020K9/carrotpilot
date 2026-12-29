@@ -113,6 +113,32 @@ pub fn effective_factor(factor: f64, desired_lateral_accel: f64, mode: Mode) -> 
     }
 }
 
+/// Full-range display multiplier for the external HUD's "실시간 토크게인 횡가속"
+/// row (2026-12-30: display only - nothing reads this back into control).
+/// The control ramp (`scale`) starts at `START_ACCEL` (2.0 m/s²), so below it
+/// the applied factor stays at the base value and the HUD number would sit
+/// still on straights and gentle curves. The same torque-gain principle is
+/// extended over the whole lateral acceleration range for the HUD: 1.0 at
+/// 0 m/s² rising linearly to `MAX_SCALE` (1.35) at `FULL_ACCEL` (3.2 m/s²)
+/// and held there. At and above `FULL_ACCEL` it equals the control factor
+/// (`effective_factor`); below `START_ACCEL` it only moves the display and
+/// never touches the torque model. A non-finite accel keeps 1.0.
+pub fn display_scale(desired_lateral_accel: f64) -> f64 {
+    let magnitude = desired_lateral_accel.abs();
+    if !magnitude.is_finite() {
+        return 1.;
+    }
+    let t = (magnitude / FULL_ACCEL).clamp(0., 1.);
+    1. + (MAX_SCALE - 1.) * t
+}
+
+/// `LateralTorqueState.displayLatAccelFactor`: the full-range torque-gain
+/// lateral acceleration factor for the HUD (see `display_scale`). Display
+/// only; the factor the torque model divides by is `effective_factor`.
+pub fn display_factor(factor: f64, desired_lateral_accel: f64) -> f64 {
+    factor * display_scale(desired_lateral_accel)
+}
+
 /// Mode 2: the feedforward clipped to ±`FF_CAP` (0.85). Modes 0 and 1, and a
 /// non-finite feedforward, are returned untouched.
 pub fn cap_feedforward(feedforward: f64, mode: Mode) -> f64 {
@@ -187,6 +213,32 @@ mod tests {
         assert_eq!(scale(f64::NAN), 1.);
         assert_eq!(scale(f64::INFINITY), 1.);
         assert_eq!(scale(f64::NEG_INFINITY), 1.);
+    }
+
+    #[test]
+    fn display_curve_moves_over_the_whole_range_and_meets_the_control_factor_at_the_cap() {
+        // Straight line: the base factor (the curve starts at 1.0).
+        assert_eq!(display_scale(0.), 1.);
+        assert_eq!(display_factor(2.1, 0.), 2.1);
+        // Gentle curve / corner: the display factor moves although the control factor is flat.
+        assert!((display_scale(0.8) - 1.0875).abs() < 1e-12); // 0.8 / 3.2 = 0.25 -> 1 + 0.35 * 0.25
+        let gentle = display_factor(2.1, 0.5);
+        let medium = display_factor(2.1, 1.5);
+        let corner = display_factor(2.1, 2.6);
+        assert!(2.1 < gentle && gentle < medium && medium < corner, "{gentle} {medium} {corner}");
+        assert_eq!(effective_factor(2.1, 0.5, Mode::Existing), 2.1);
+        assert_eq!(effective_factor(2.1, 1.5, Mode::Integrated), 2.1);
+        // At and above FULL_ACCEL the display equals the applied control factor (1.35x).
+        assert_eq!(display_scale(3.2), MAX_SCALE);
+        assert_eq!(display_scale(4.5), MAX_SCALE);
+        assert_eq!(display_scale(-3.2), MAX_SCALE);
+        assert!((display_factor(2.1, 3.2) - effective_factor(2.1, 3.2, Mode::Existing)).abs() < 1e-12);
+        assert!((display_factor(2.5, -4.0) - effective_factor(2.5, -4.0, Mode::Integrated)).abs() < 1e-12);
+        // Non-finite accel keeps the base.
+        assert_eq!(display_scale(f64::NAN), 1.);
+        assert_eq!(display_scale(f64::INFINITY), 1.);
+        assert_eq!(display_scale(f64::NEG_INFINITY), 1.);
+        assert!(display_factor(f64::NAN, 1.0).is_nan());
     }
 
     #[test]

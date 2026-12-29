@@ -949,6 +949,12 @@ struct ControlsState @0x97ff69c53601abf1 {
     # when the ramp is off; the applied factor while lateral control is inactive). Appended at @14 identically in
     # this branch and carrot-wip (LateralTorqueState is shared, unlike LateralTuning which collides at @69).
     effectiveLatAccelFactor @14 :Float32;
+    # 2026-12-30 (준이님 "전구간"): the full-range torque-gain lateral acceleration factor for the external HUD
+    # row 2 (display only, never read back by control): the base factor x a 0 -> 1.35 multiplier that rises
+    # linearly over 0..3.2 m/s² of desired lateral acceleration (1.35 at/above 3.2, matching the control ramp
+    # cap). Below 2.0 m/s² the applied effectiveLatAccelFactor stays at the base while this keeps moving
+    # (straight / gentle curve). Appended at @15 identically in this branch and carrot-wip.
+    displayLatAccelFactor @15 :Float32;
    }
 
   struct LateralAngleState {

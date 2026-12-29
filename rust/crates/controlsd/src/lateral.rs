@@ -105,6 +105,11 @@ pub struct Log {
     /// the torque model divided by this frame (after the
     /// K9HighTorqueNonlinearLaf ramp; the applied factor while inactive).
     pub effective_lat_accel_factor: f64,
+    /// `LateralTorqueState.displayLatAccelFactor`: the full-range torque-gain
+    /// lateral acceleration factor for the external HUD row (display only;
+    /// see `high_torque_laf::display_factor`). The same base factor as above on
+    /// an inactive frame.
+    pub display_lat_accel_factor: f64,
     pub saturated: bool,
 }
 pub struct Lateral {

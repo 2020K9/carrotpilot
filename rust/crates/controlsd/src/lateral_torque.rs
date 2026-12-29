@@ -56,6 +56,7 @@ impl Lateral {
                 cs.steer_angle,
                 Log {
                     effective_lat_accel_factor: base_factor,
+                    display_lat_accel_factor: base_factor,
                     ..Log::default()
                 },
             ));
@@ -101,6 +102,9 @@ impl Lateral {
         // factor; mode 0, or below the ramp, keeps the stored torque untouched.
         let mode = self.high_torque_laf;
         let factor = effective_lat_accel_factor(base_factor, desired_accel, mode, true);
+        // 2026-12-30 (준이님 "전구간") external HUD row 2: the full-range torque-gain display curve
+        // (moves on straights and gentle curves too); display only, the control factor is `factor`.
+        let display_factor = crate::high_torque_laf::display_factor(base_factor, desired_accel);
         let scaled = (factor != base_factor).then(|| Torque {
             factor: factor as f32,
             ..torque.clone()
@@ -149,6 +153,7 @@ impl Lateral {
             actual_accel,
             desired_accel,
             effective_lat_accel_factor: factor,
+            display_lat_accel_factor: display_factor,
             ..Log::default()
         };
         log.saturated = self.saturation(
@@ -166,7 +171,9 @@ impl Lateral {
 /// factor the torque model divides by. While steering (active) the
 /// K9HighTorqueNonlinearLaf ramp scales the applied factor with the desired
 /// lateral acceleration (mode 0, or at/below 2.0 m/s², keeps it as is); an
-/// inactive frame publishes the applied factor unchanged.
+/// inactive frame publishes the applied factor unchanged. The HUD's row 2
+/// reads `displayLatAccelFactor` (the full-range display curve,
+/// `high_torque_laf::display_factor`) which moves below 2.0 m/s² too.
 fn effective_lat_accel_factor(
     base_factor: f64,
     desired_accel: f64,
@@ -249,6 +256,23 @@ mod tests {
             effective_lat_accel_factor(2.1, f64::NAN, Mode::Integrated, true),
             2.1
         );
+    }
+
+    #[test]
+    fn published_display_factor_moves_below_the_ramp_without_changing_the_applied_factor() {
+        // Below 2.0 m/s² the applied factor stays at the base, the display factor rises with the
+        // desired lateral acceleration from the base (straight) toward the corner cap.
+        let base = 2.1;
+        let applied = effective_lat_accel_factor(base, 1.0, Mode::Existing, true);
+        assert_eq!(applied, base);
+        let straight = crate::high_torque_laf::display_factor(base, 0.0);
+        let gentle = crate::high_torque_laf::display_factor(base, 1.0);
+        let corner = crate::high_torque_laf::display_factor(base, 3.201);
+        assert_eq!(straight, base);
+        assert!(gentle > straight && corner > gentle);
+        assert!((corner - base * crate::high_torque_laf::MAX_SCALE).abs() < 1e-12);
+        // Non-finite desired accel keeps the base display factor.
+        assert_eq!(crate::high_torque_laf::display_factor(base, f64::NAN), base);
     }
 
     #[test]
