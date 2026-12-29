@@ -1,5 +1,7 @@
 mod batch;
 pub(super) use batch::*;
+mod control;
+pub(super) use control::*;
 mod destination;
 pub(super) use destination::*;
 mod edit;
@@ -452,6 +454,16 @@ impl SettingsSource {
             SETTINGS_BASELINE | SETTINGS_FAVORITES => self.writer(Writer::History).is_some(),
             BACKUP_PREVIOUS | BACKUP_RESTORE => self.writer(Writer::Restore).is_some(),
             PROFILE_APPLY => self.writer(Writer::Profiles).is_some(),
+            #[cfg(unix)]
+            CONTROL_MODE => {
+                self.root.is_some()
+                    && (operation == stringify!(read_control_mode)
+                        || self.writer(Writer::Settings).is_some())
+            }
+            #[cfg(unix)]
+            KOVA_SWITCH | KOVA_RESET => self.writer(Writer::Settings).is_some(),
+            #[cfg(not(unix))]
+            CONTROL_MODE | KOVA_SWITCH | KOVA_RESET => false,
             SETTING_VALUE => self.edit_root().is_some(),
             SETTING_UNIT | UNIT_IMPORT => {
                 self.writer(Writer::Settings).is_some() && self.state_root.is_some()

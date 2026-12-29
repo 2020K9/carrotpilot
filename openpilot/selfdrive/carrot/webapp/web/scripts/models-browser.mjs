@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { labels } from '../apps/web/src/device/models/labels.ts';
 
 function choice(id, name, extra) {
-  return { id, name, noo: false, jetson_only: false, size: null, downloaded: true, partial_bytes: 0, jetson_bytes: null, ...extra };
+  return { id, name, noo: false, jetson_only: false, available: true, size: null, downloaded: true, partial_bytes: 0, jetson_bytes: null, ...extra };
 }
 
 export async function checkModels(page, base, checkAccessibility) {
@@ -30,6 +30,10 @@ export async function checkModels(page, base, checkAccessibility) {
       choice('standard', 'Standard'), choice('nav', 'K-model Nav', { noo: true }),
     ] },
     jetson_fresh: true, internal_failed: false, gpu,
+    jetson: { current: 'default', options: [
+      { id: 'default', name: 'Existing connection', sha256: null, trial: false },
+      { id: 'impala', name: 'Impala', sha256: '1c0b59d6b9e5a499cf491bdd7020303f30bd2b022a5fba68ca57d42f4cb2627d', trial: false },
+    ] },
     jetlink: {
       host: 'jetson', state: 'ready', severity: 'ok', stage: null, detail: null, usb_block: null, update: null,
       addresses: ['192.168.60.2'], temperature: 61.4, active: true, fresh: true,
@@ -58,7 +62,8 @@ export async function checkModels(page, base, checkAccessibility) {
       assert.equal(request.method(), 'PATCH');
       const body = request.postDataJSON();
       writes.push(body);
-      snapshot[body.kind].pending = body.id;
+      if (body.kind === 'jetson') snapshot.jetson.current = body.id;
+      else snapshot[body.kind].pending = body.id;
     }
     return route.fulfill({ json: snapshot });
   };

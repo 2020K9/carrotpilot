@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from 'solid-js';
 import type { Capabilities, VisionStatus } from '@carrot/protocol';
-import { Button, Dialog, IconButton, IconExpand, IconReset, SegmentedControl, Skeleton, Spinner } from '@carrot/ui';
+import { Button, Dialog, IconButton, IconExpand, IconReset, SegmentedControl, SelectField, Skeleton, Spinner } from '@carrot/ui';
+import { saveVisionComputeMode, visionFailure } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { copyField } from '../copy-field';
 import { SystemRow } from '../system-row';
@@ -37,6 +38,23 @@ export function VisionPanel(props: { locale: Locale; features: Capabilities | un
   const wide = () => source.camera() === 'wide';
   const alt = () => wide() ? t().widePhoto : t().roadPhoto;
   const [task, setTask] = createSignal<Task>();
+  const [computeBusy, setComputeBusy] = createSignal(false);
+  const [computeError, setComputeError] = createSignal(false);
+  async function changeCompute(value: string) {
+    const mode = Number(value);
+    if (computeBusy() || !source.status() || mode === (source.status()?.computeMode ?? 0)) return;
+    setComputeBusy(true);
+    setComputeError(false);
+    const request = new AbortController();
+    try {
+      const updated = await saveVisionComputeMode(mode, request.signal);
+      source.accept(updated);
+    } catch (cause) {
+      if (visionFailure(cause) !== 'cancelled') setComputeError(true);
+    } finally {
+      setComputeBusy(false);
+    }
+  }
   // Unsaved points stay while this tab is open, so leaving the editor never loses them.
   const draft = createDraft();
   function open(value: Task) {
@@ -118,6 +136,23 @@ export function VisionPanel(props: { locale: Locale; features: Capabilities | un
                 </span>
               </div>
             }><Photo /></Show>
+          </section>
+          <section class="device-vision__group" data-compute>
+            <strong>{t().compute}</strong>
+            <SelectField label={t().compute} value={String(data().computeMode ?? 0)} disabled={computeBusy()}
+              onChange={value => void changeCompute(value)}
+              options={[
+                { value: '0', label: t().computeCpu }, { value: '1', label: t().computeGpu },
+                { value: '2', label: t().computeCompare }, { value: '3', label: t().computeTablet },
+              ]} />
+            <p class="cw-supporting-text">{t().computeHint}</p>
+            <Show when={computeError()}><p role="alert">{t().computeFailed}</p></Show>
+            <Show when={data().compute} fallback={<p class="cw-supporting-text">{t().computeCpuNote}</p>}>
+              {compute => <details>
+                <summary>{t().computeStatus}</summary>
+                <pre class="device-vision__json">{JSON.stringify(compute(), null, 2)}</pre>
+              </details>}
+            </Show>
           </section>
           <div class="device-vision__group">
             <ul class="system-list">

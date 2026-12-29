@@ -71,7 +71,7 @@ export const sshKeysHref = '/system/diagnostics?focus=ssh-keys';
 export const mapboxHref = '/system/diagnostics?focus=mapbox-token';
 export const navigationDisplayPath = '/system/navigation';
 // These rows open in place on the diagnostics page.
-const diagnosticFocus = ['ssh-keys', 'mapbox-token', 'upload', 'tmux'];
+const diagnosticFocus = ['ssh-keys', 'mapbox-token', 'upload', 'tmux', 'report', 'console'];
 export const systemNavi = '/navigation?from=system';
 
 const children = <Key extends keyof Labels>(parent: string, links: Record<string, Key>): (Menu & { labelKey: Key })[] =>

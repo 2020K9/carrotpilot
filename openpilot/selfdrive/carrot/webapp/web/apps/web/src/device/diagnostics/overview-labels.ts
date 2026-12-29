@@ -16,6 +16,19 @@ const ko = {
   linked: '계정 연결됨', screen: '화면 이동만 허용', pending: '연결 대기 중', expired: '세션 만료',
   keys: (n: string) => `${n}개`, configured: '설정됨', missing: '미설정',
   unknown: '확인 안 됨', unavailable: '지원 안 됨',
+  ours: 'Carrot 진단', jetson: '젯슨 · JetLink', jetsonDetail: 'JetLink 연결, 젯슨 모델, 온도',
+  jetsonConnected: '연결됨', jetsonActive: '사용 중', jetsonWarning: '온도 높음', jetsonError: '연결 오류', notConnected: '연결된 젯슨 없음',
+  onnx: 'ONNX 진단', onnxDetail: '연산 방식, 차선·BSD 추론 상태',
+  modeCpu: 'CPU', modeGpu: 'GPU FP32', modeCompare: 'GPU+CPU 비교', modeTablet: 'Jetlink 태블릿',
+  report: '진단 리포트', reportDetail: '기기 상태 요약을 확인하고 저장합니다.',
+  reportLoad: '진단 리포트 불러오기', reportLoading: '불러오는 중...', reportFailed: '진단 리포트를 불러오지 못했습니다.',
+  reportSave: '저장', reportUnsupported: '이 기기에서는 진단 리포트를 만들 수 없습니다.',
+  console: '진단 콘솔', consoleDetail: '고정된 읽기 명령으로 기기 상태를 확인합니다.',
+  consoleFailed: '명령을 실행하지 못했습니다.', consoleUnsupported: '이 기기에서는 진단 콘솔을 사용할 수 없습니다.',
+  commands: {
+    git_status: 'Git 상태', git_branch: 'Git 브랜치', git_log: 'Git 로그', git_diff: 'Git 변경',
+    uptime: '가동 시간', disk: '저장 공간', memory: '메모리',
+  },
 };
 
 const en: typeof ko = {
@@ -34,6 +47,19 @@ const en: typeof ko = {
   linked: 'Account linked', screen: 'Screen navigation only', pending: 'Waiting to connect', expired: 'Session expired',
   keys: n => n === '1' ? '1 key' : `${n} keys`, configured: 'Configured', missing: 'Not configured',
   unknown: 'Unknown', unavailable: 'Not supported',
+  ours: 'Carrot diagnostics', jetson: 'Jetson · JetLink', jetsonDetail: 'JetLink connection, Jetson model, temperature',
+  jetsonConnected: 'Connected', jetsonActive: 'Active', jetsonWarning: 'High temperature', jetsonError: 'Connection error', notConnected: 'No Jetson connected',
+  onnx: 'ONNX diagnostics', onnxDetail: 'Compute mode and lane/BSD inference',
+  modeCpu: 'CPU', modeGpu: 'GPU FP32', modeCompare: 'GPU+CPU compare', modeTablet: 'Jetlink tablet',
+  report: 'Diagnostic report', reportDetail: 'View and save the device state summary.',
+  reportLoad: 'Load diagnostic report', reportLoading: 'Loading…', reportFailed: 'Could not load the diagnostic report.',
+  reportSave: 'Save', reportUnsupported: 'This device cannot build a diagnostic report.',
+  console: 'Diagnostic console', consoleDetail: 'Check the device with fixed read-only commands.',
+  consoleFailed: 'Could not run the command.', consoleUnsupported: 'The diagnostic console is unavailable on this device.',
+  commands: {
+    git_status: 'Git status', git_branch: 'Git branch', git_log: 'Git log', git_diff: 'Git diff',
+    uptime: 'Uptime', disk: 'Disk', memory: 'Memory',
+  },
 };
 
 const zh: typeof ko = {
@@ -52,6 +78,19 @@ const zh: typeof ko = {
   linked: '已关联账号', screen: '仅可切换页面', pending: '等待连接', expired: '会话已过期',
   keys: n => `${n} 个`, configured: '已配置', missing: '未设置',
   unknown: '无法确认', unavailable: '不支持',
+  ours: 'Carrot 诊断', jetson: 'Jetson · JetLink', jetsonDetail: 'JetLink 连接、Jetson 模型与温度',
+  jetsonConnected: '已连接', jetsonActive: '使用中', jetsonWarning: '温度过高', jetsonError: '连接错误', notConnected: '未连接 Jetson',
+  onnx: 'ONNX 诊断', onnxDetail: '计算方式与车道/BSD 推理',
+  modeCpu: 'CPU', modeGpu: 'GPU FP32', modeCompare: 'GPU+CPU 对比', modeTablet: 'Jetlink 平板',
+  report: '诊断报告', reportDetail: '查看并保存设备状态摘要。',
+  reportLoad: '加载诊断报告', reportLoading: '加载中…', reportFailed: '无法加载诊断报告。',
+  reportSave: '保存', reportUnsupported: '此设备无法生成诊断报告。',
+  console: '诊断控制台', consoleDetail: '使用固定的只读命令检查设备。',
+  consoleFailed: '无法执行命令。', consoleUnsupported: '此设备无法使用诊断控制台。',
+  commands: {
+    git_status: 'Git 状态', git_branch: 'Git 分支', git_log: 'Git 日志', git_diff: 'Git 更改',
+    uptime: '运行时间', disk: '存储空间', memory: '内存',
+  },
 };
 
 export const overviewLabels: Record<Locale, typeof ko> = { ko, en, 'zh-Hans': zh };

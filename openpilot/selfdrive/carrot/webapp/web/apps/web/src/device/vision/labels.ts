@@ -14,6 +14,10 @@ const ko = {
   failed: '모델을 불러오지 못했습니다.', preparing: '모델 준비 중', active: '사용 중',
   raw: '진단 데이터 (JSON)', copy: '복사', manual: '텍스트를 선택해 복사하세요.',
   count: '인식 시도 횟수', candidates: '후보', gate: '현재 감지 상태',
+  compute: '연산 방식', computeCpu: 'CPU (기본)', computeGpu: 'GPU FP32',
+  computeCompare: 'GPU + CPU 비교 진단', computeTablet: 'Jetlink 태블릿 (GPU)',
+  computeHint: 'OnnxComputeMode 설정에 저장됩니다. GPU 모드는 Jetson/CUDA 추론으로 음영지대·차선을 계산합니다.',
+  computeCpuNote: 'CPU(기본)로 실행 중입니다.', computeStatus: '연산 상태', computeFailed: '연산 방식을 바꾸지 못했습니다.',
 };
 export type Labels = typeof ko;
 const en: Labels = {
@@ -30,6 +34,10 @@ const en: Labels = {
   failed: 'Could not load the model.', preparing: 'Preparing model', active: 'Active',
   raw: 'Diagnostic data (JSON)', copy: 'Copy', manual: 'Select and copy the text.',
   count: 'Inferences', candidates: 'Candidates', gate: 'Inference condition',
+  compute: 'Compute mode', computeCpu: 'CPU (default)', computeGpu: 'GPU FP32',
+  computeCompare: 'GPU + CPU comparison', computeTablet: 'Jetlink tablet (GPU)',
+  computeHint: 'Stored in OnnxComputeMode. GPU modes run blind-spot and lane inference on the Jetson/CUDA backend.',
+  computeCpuNote: 'Running on CPU (default).', computeStatus: 'Compute status', computeFailed: 'Could not change the compute mode.',
 };
 const zh: Labels = {
   camera: '摄像头', wide: '广角', road: '前向', widePhoto: '广角摄像头', roadPhoto: '前向摄像头',
@@ -44,5 +52,9 @@ const zh: Labels = {
   failed: '模型加载失败。', preparing: '正在准备模型', active: '使用中',
   raw: '诊断数据 (JSON)', copy: '复制', manual: '请选择并复制文本。',
   count: '推理次数', candidates: '候选', gate: '推理条件',
+  compute: '计算方式', computeCpu: 'CPU（默认）', computeGpu: 'GPU FP32',
+  computeCompare: 'GPU + CPU 对比', computeTablet: 'Jetlink 平板（GPU）',
+  computeHint: '保存到 OnnxComputeMode。GPU 模式通过 Jetson/CUDA 后端推理盲区与车道线。',
+  computeCpuNote: '正在以 CPU（默认）运行。', computeStatus: '计算状态', computeFailed: '无法更改计算方式。',
 };
 export const labels: Record<Locale, Labels> = { ko, en, 'zh-Hans': zh };

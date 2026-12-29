@@ -3,6 +3,7 @@ pub mod assistant;
 pub mod backup;
 pub mod bluetooth;
 pub mod commands;
+pub mod control;
 pub mod dashcam;
 pub mod destination;
 pub mod diagnostics;

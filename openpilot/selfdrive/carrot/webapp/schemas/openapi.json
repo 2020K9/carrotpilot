@@ -3962,6 +3962,70 @@
         }
       }
     },
+    "/api/v1/system/control-mode": {
+      "get": {
+        "tags": [],
+        "operationId": "read_control_mode",
+        "responses": {
+          "200": {
+            "description": "Saved controller mode, Kova switches and learned state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControlModeStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "change_control_mode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlModePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verified controller mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControlModeStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/driver-camera/video": {
       "get": {
         "tags": [],
@@ -4005,6 +4069,72 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HeartbeatStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/kova": {
+      "patch": {
+        "tags": [],
+        "operationId": "change_kova_switch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KovaSwitchPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verified Kova switches",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControlModeStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/kova/reset": {
+      "post": {
+        "tags": [],
+        "operationId": "reset_kova_learning",
+        "responses": {
+          "200": {
+            "description": "Learned low-speed centring correction removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControlModeStatus"
                 }
               }
             }
@@ -7144,6 +7274,48 @@
           "unavailable"
         ]
       },
+      "ControlModePatch": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ControlModeStatus": {
+        "type": "object",
+        "required": [
+          "mode",
+          "kova",
+          "learned"
+        ],
+        "properties": {
+          "kova": {
+            "type": "object",
+            "description": "Kova switches keyed by their Params names. Missing means on.",
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "learned": {
+            "type": "boolean",
+            "description": "Whether a learned low-speed centring correction is stored."
+          },
+          "mode": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1 = rust controller (default), 2 = Kova."
+          }
+        }
+      },
       "DashcamDownloadOption": {
         "type": "object",
         "required": [
@@ -8672,6 +8844,51 @@
           }
         }
       },
+      "JetsonOption": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "trial"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SHA-256 of the ONNX the Jetson runs for this choice, when fixed."
+          },
+          "trial": {
+            "type": "boolean",
+            "description": "Trial model, marked as such in the picker."
+          }
+        }
+      },
+      "JetsonSelection": {
+        "type": "object",
+        "required": [
+          "current",
+          "options"
+        ],
+        "properties": {
+          "current": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JetsonOption"
+            }
+          }
+        }
+      },
       "Job": {
         "type": "object",
         "required": [
@@ -8817,6 +9034,22 @@
           "interrupted"
         ]
       },
+      "KovaSwitchPatch": {
+        "type": "object",
+        "required": [
+          "name",
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "Lead": {
         "type": "object",
         "description": "The vehicle ahead.",
@@ -8955,10 +9188,15 @@
           "name",
           "noo",
           "jetson_only",
+          "available",
           "downloaded",
           "partial_bytes"
         ],
         "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "False when an internal driving bundle is not installed on this device."
+          },
           "downloaded": {
             "type": "boolean",
             "description": "Full-sized local file only. Validation and loading belong to modeld."
@@ -9027,7 +9265,8 @@
         "type": "string",
         "enum": [
           "internal",
-          "external"
+          "external",
+          "jetson"
         ]
       },
       "ModelRetry": {
@@ -9069,7 +9308,8 @@
           "external",
           "internal",
           "internal_failed",
-          "jetson_fresh"
+          "jetson_fresh",
+          "jetson"
         ],
         "properties": {
           "external": {
@@ -9101,6 +9341,10 @@
                 "type": "null"
               }
             ]
+          },
+          "jetson": {
+            "$ref": "#/components/schemas/JetsonSelection",
+            "description": "The model the comma asks a Jetson Orin to run."
           },
           "jetson_fresh": {
             "type": "boolean"

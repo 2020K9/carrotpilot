@@ -177,6 +177,23 @@ impl Params {
             .ok_or(ReadError::Malformed)
     }
 
+    /// Read a text value that is not the language setting (for example a JSON status).
+    /// Callers choose the key; the length stays bounded.
+    pub fn read_text(&self, name: &str, limit: u64) -> Result<String, ReadError> {
+        String::from_utf8(self.value(name, limit)?).map_err(|_| ReadError::Malformed)
+    }
+
+    /// Remove one parameter file. An already missing key is the desired state.
+    pub(crate) fn remove_key(&self, name: &str) -> Result<(), ReadError> {
+        if !valid_key(name) {
+            return Err(ReadError::InvalidPath);
+        }
+        match self.0.unlink(name) {
+            Ok(()) | Err(ReadError::MissingFile) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn setting_text(&self, name: &str) -> Result<String, ReadError> {
         if name != LANGUAGE_KEY {
             return Err(ReadError::InvalidPath);

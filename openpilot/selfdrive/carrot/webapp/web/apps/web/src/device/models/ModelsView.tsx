@@ -20,7 +20,9 @@ function Confirmation(props: { source: ModelSource; locale: Locale }) {
     <Show keyed when={source.preview()}>{change =>
       <ConfirmDialog variant="primary" title={change.kind === 'retry' ? t().verify : t().use}
         lead={change.kind === 'retry' ? source.snapshot()?.gpu?.model ?? undefined : change.choice.name}
-        body={change.kind === 'retry' ? t().verifyHint : change.choice.jetson_only ? t().experimental : t().hint}
+        body={change.kind === 'retry' ? t().verifyHint
+          : change.kind === 'jetson' ? t().jetsonHint
+          : change.choice.jetson_only ? t().experimental : t().hint}
         confirmLabel={t().confirm} cancelLabel={t().cancel} closeLabel={t().close} disabled={source.busy()}
         onConfirm={() => void source.confirm()} onClose={source.cancel} />
     }</Show>

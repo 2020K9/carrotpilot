@@ -112,7 +112,8 @@ function Internal(props: Props) {
         <span data-boot="current">{nameOf(group(), group().current) ?? props.t.unknown}</span></strong>
       <SelectField label={props.t.internal} value={group().pending} onChange={select}
         disabled={!props.source.canSelect()}
-        options={group().options.map(item => ({ value: item.id, label: item.noo ? item.name + ' · ' + props.t.noo : item.name }))} />
+        options={group().options.map(item => ({ value: item.id,
+          label: item.name + (item.noo ? ' · ' + props.t.noo : '') + (item.available ? '' : ' · ' + props.t.notInstalled) }))} />
       <p class="cw-supporting-text">{props.t.fallback}</p>
       <Show when={props.data.internal_failed}><p role="status">{props.t.internalFailed}</p></Show>
       <Show when={changed()}>
@@ -122,11 +123,35 @@ function Internal(props: Props) {
   );
 }
 
+function Jetson(props: Props) {
+  const heading = createUniqueId();
+  const group = () => props.data.jetson;
+  const current = () => group().current;
+  const choiceOf = (id: string) => group().options.find(item => item.id === id);
+  function select(id: string) {
+    const choice = choiceOf(id);
+    const expected = current();
+    if (!choice || id === expected) return;
+    props.source.ask({ kind: 'jetson', choice, expected });
+  }
+  return (
+    <section class="device-models__group" data-kind="jetson" aria-labelledby={heading}>
+      <strong id={heading}>{props.t.jetson} · {props.t.current}{' '}
+        <span data-boot="current">{choiceOf(current())?.name ?? current()}</span></strong>
+      <SelectField label={props.t.jetson} value={current()} onChange={select}
+        disabled={!props.source.canSelect()}
+        options={group().options.map(item => ({ value: item.id, label: item.name + (item.trial ? ' · ' + props.t.trial : '') }))} />
+      <p class="cw-supporting-text">{props.t.jetsonHelp}</p>
+    </section>
+  );
+}
+
 export function LibraryPanel(props: Props) {
   return (
     <div class="device-models__stack">
       <External {...props} />
       <Internal {...props} />
+      <Jetson {...props} />
     </div>
   );
 }

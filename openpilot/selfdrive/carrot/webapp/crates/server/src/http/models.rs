@@ -99,13 +99,21 @@ fn snapshot(
         ModelError::Read(_) => ErrorCode::Unavailable,
     };
     let library = match op {
-        Operation::Select(change) => files
-            .select(
-                matches!(change.kind, ModelKind::Internal),
-                &change.id,
-                &change.expected,
-            )
-            .map_err(error)?,
+        Operation::Select(change) => match change.kind {
+            ModelKind::External => files
+                .select(false, &change.id, &change.expected)
+                .map_err(error)?,
+            ModelKind::Internal => {
+                source.select_internal_driving(&change.id, &change.expected)?;
+                files.library().map_err(|_| ErrorCode::Unavailable)?
+            }
+            ModelKind::Jetson => {
+                files
+                    .select_jetson(&change.id, &change.expected)
+                    .map_err(error)?;
+                files.library().map_err(|_| ErrorCode::Unavailable)?
+            }
+        },
         Operation::Read => files.library().map_err(|_| ErrorCode::Unavailable)?,
         Operation::Retry(change) => {
             if change.key.len() != 64 || !change.key.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -170,14 +178,86 @@ fn snapshot(
             .retry_key
             .filter(|_| source.write_models && !status.retry_pending),
     });
+    let (internal, internal_failed) = internal_group(files, params.as_ref());
     Ok(ModelSnapshot {
         external: group(library.external),
-        internal: group(library.internal),
-        internal_failed: library.internal_failed,
+        internal,
+        internal_failed,
         jetson_fresh: library.jetson_fresh,
         gpu,
         jetlink: files.jetlink().map(jetlink),
+        jetson: jetson_selection(files),
     })
+}
+
+/// Our drivingd selects its own model by index in `InternalDrivingModel` and
+/// reports what loaded in `InternalDrivingModelStatus`. Installed bundles live
+/// in `rust/bin/driving-models-*` next to CD210.
+#[cfg(unix)]
+fn internal_group(
+    files: &carrot_platform::models::ModelFiles,
+    params: Option<&carrot_platform::Params>,
+) -> (carrot_protocol::models::ModelGroup, bool) {
+    use carrot_platform::models::{INTERNAL_DRIVING, InternalDriving};
+    use carrot_protocol::models::{ModelChoice, ModelGroup};
+    let index = params
+        .and_then(|params| params.setting_int("InternalDrivingModel").ok())
+        .unwrap_or(0);
+    let selected = InternalDriving::selected(index);
+    let status = params
+        .and_then(|params| params.read_text("InternalDrivingModelStatus", 4096).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let running = status
+        .as_ref()
+        .and_then(|status| status["running"].as_str())
+        .filter(|id| InternalDriving::index_of(id).is_some())
+        .map(str::to_owned);
+    let failed = status
+        .as_ref()
+        .and_then(|status| status.get("error"))
+        .is_some_and(|error| !error.is_null());
+    let options = INTERNAL_DRIVING
+        .iter()
+        .map(|model| ModelChoice {
+            id: model.id.into(),
+            name: model.name.into(),
+            noo: model.noo,
+            jetson_only: false,
+            available: files.internal_available(model),
+            size: None,
+            downloaded: false,
+            partial_bytes: 0,
+            jetson_bytes: None,
+        })
+        .collect();
+    (
+        ModelGroup {
+            current: running,
+            pending: selected.id.into(),
+            options,
+        },
+        failed,
+    )
+}
+
+#[cfg(unix)]
+fn jetson_selection(
+    files: &carrot_platform::models::ModelFiles,
+) -> carrot_protocol::models::JetsonSelection {
+    use carrot_platform::models::ModelFiles as Files;
+    use carrot_protocol::models::{JetsonOption, JetsonSelection};
+    JetsonSelection {
+        current: files.jetson_current(),
+        options: Files::jetson_choices()
+            .iter()
+            .map(|choice| JetsonOption {
+                id: choice.id.into(),
+                name: choice.name.into(),
+                sha256: choice.sha256.map(str::to_owned),
+                trial: choice.trial,
+            })
+            .collect(),
+    }
 }
 
 #[cfg(unix)]
@@ -241,6 +321,7 @@ fn group(group: carrot_platform::models::Group) -> carrot_protocol::models::Mode
                 name: item.name,
                 noo: item.noo,
                 jetson_only: item.jetson_only,
+                available: item.available,
                 size: item.size,
                 downloaded: item.downloaded,
                 partial_bytes: item.partial_bytes,

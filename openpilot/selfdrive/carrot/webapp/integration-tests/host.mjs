@@ -334,8 +334,11 @@ try {
     await browser(url, 'restart');
     const library = await api('system/models');
     assert.equal(library.gpu.retry_pending, true);
-    assert.notEqual(library.internal.pending, library.internal.current);
-    assert.equal(library.internal.pending, JSON.parse(readFileSync(join(root, 'models/internal-selection.json'))).selected);
+    // Our drivingd selects the internal model through Params (InternalDrivingModel);
+    // without that key the default CD210 is pending and nothing ran yet.
+    assert.equal(library.internal.pending, 'cd210');
+    assert.equal(library.jetson.current, 'default');
+    assert.ok(library.jetson.options.some(option => option.id === 'springbock-noo-v8' && option.sha256));
     assert.equal((await api('system/update')).head, git('rev-parse', 'preview'));
     const jobs = (await api('jobs')).jobs;
     assert.deepEqual(jobs.map(row => row.status).sort(), ['interrupted', 'succeeded', 'succeeded', 'succeeded']);

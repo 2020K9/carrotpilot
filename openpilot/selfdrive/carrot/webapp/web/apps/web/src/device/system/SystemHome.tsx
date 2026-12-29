@@ -9,6 +9,7 @@ import { SystemRowContent } from '@/shared/ui/system-row';
 import { systemGroups, type Menu, type SystemMenuKey } from '../menus';
 import { powerActionCount } from '../power';
 import { short } from '../update/describe';
+import { ControlMode } from './ControlMode';
 import type { Accelerator } from './accelerator';
 import { labels } from './labels';
 import type { createSystemSource } from './source';
@@ -59,6 +60,7 @@ export function SystemHome(props: {
         <SystemStatus source={props.source} locale={props.locale} infoOpen={props.infoOpen}
           showInfo={() => { toast.clear(); props.showInfo(); }} closeInfo={props.closeInfo} copied={toast.show} />
       </Show>
+      <Show when={props.features}><ControlMode locale={props.locale} features={props.features} /></Show>
       <div class="system-grid">
         <For each={systemGroups}>{group =>
           <SystemCard title={props.t(group.title)} setup={group.title === 'setupGroup'}>

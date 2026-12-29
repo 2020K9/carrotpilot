@@ -3,6 +3,7 @@
 mod catalog;
 pub mod egpu;
 pub mod jetlink;
+pub mod jetson;
 mod retire;
 
 use self::catalog::{Entry, MAX_MODEL_SIZE, Manifest, valid_id, valid_sha};
@@ -50,6 +51,68 @@ pub struct ModelFiles {
     root: PathBuf,
     models: PathBuf,
     catalog: PathBuf,
+    /// Openpilot checkout holding the bundled driving models. Derived from the
+    /// catalog path unless the host supplies it explicitly.
+    repository: PathBuf,
+}
+
+/// The comma's own driving models, in drivingd's `InternalDrivingModel` order.
+pub struct InternalDriving {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub directory: &'static str,
+    pub noo: bool,
+}
+
+pub const INTERNAL_DRIVING: [InternalDriving; 5] = [
+    InternalDriving { id: "cd210", name: "CD210", directory: "driving-models", noo: false },
+    InternalDriving { id: "cheddar", name: "Cheddar", directory: "driving-models-cheddar", noo: false },
+    InternalDriving { id: "popv2", name: "POPv2", directory: "driving-models-popv2", noo: false },
+    InternalDriving { id: "scarab", name: "Scarab", directory: "driving-models-scarab", noo: false },
+    InternalDriving { id: "k-model", name: "K-model Nav", directory: "driving-models-k-model", noo: true },
+];
+
+impl InternalDriving {
+    pub fn selected(index: i64) -> &'static InternalDriving {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| INTERNAL_DRIVING.get(index))
+            .unwrap_or(&INTERNAL_DRIVING[0])
+    }
+
+    pub fn index_of(id: &str) -> Option<usize> {
+        INTERNAL_DRIVING.iter().position(|model| model.id == id)
+    }
+}
+
+/// A drivingd bundle next to `driving-models` inside the runtime bundle.
+pub fn internal_bundle_available(repository: &Path, directory: &str) -> bool {
+    repository
+        .join("rust/bin")
+        .join(directory)
+        .join("current.json")
+        .is_file()
+}
+
+impl ModelFiles {
+    /// The Jetson's own preference file lives in the cache jetlinkd reads.
+    pub fn jetlink_cache(&self) -> PathBuf {
+        self.root.join("data/jetlink")
+    }
+
+    pub fn repository(&self) -> &Path {
+        &self.repository
+    }
+
+    /// Whether an internal bundle is present; a missing bundle cannot run.
+    pub fn internal_available(&self, model: &InternalDriving) -> bool {
+        internal_bundle_available(&self.repository, model.directory)
+    }
+
+    pub fn with_repository(mut self, repository: &Path) -> Self {
+        self.repository = repository.into();
+        self
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +136,8 @@ pub struct Choice {
     pub name: String,
     pub noo: bool,
     pub jetson_only: bool,
+    /// False when the bundle is not installed on this device.
+    pub available: bool,
     pub size: Option<u64>,
     /// Only the expected regular file and length. Delivery verifies its hash.
     pub downloaded: bool,
@@ -135,10 +200,16 @@ fn lock_at(dir: &Directory) -> Result<File, ReadError> {
 
 impl ModelFiles {
     pub fn new(root: &Path, models: &Path, catalog: &Path) -> Self {
+        let repository = catalog
+            .ancestors()
+            .nth(4)
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         Self {
             root: root.into(),
             models: models.into(),
             catalog: catalog.into(),
+            repository,
         }
     }
 
@@ -211,6 +282,7 @@ impl ModelFiles {
                 name: name.into(),
                 noo: INTERNAL_NOO.contains(&id),
                 jetson_only: false,
+                available: true,
                 size: None,
                 downloaded: false,
                 partial_bytes: 0,

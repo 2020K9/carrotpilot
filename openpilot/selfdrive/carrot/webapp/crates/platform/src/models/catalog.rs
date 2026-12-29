@@ -121,6 +121,7 @@ impl Entry {
             name: self.name,
             noo,
             jetson_only,
+            available: true,
             size: Some(self.egpu.size),
             downloaded,
             partial_bytes,

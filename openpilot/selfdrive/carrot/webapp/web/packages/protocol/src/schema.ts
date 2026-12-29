@@ -1405,6 +1405,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/control-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_control_mode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["change_control_mode"];
+        trace?: never;
+    };
     "/api/v1/system/driver-camera/video": {
         parameters: {
             query?: never;
@@ -1436,6 +1452,38 @@ export interface paths {
         get: operations["heartbeat_status"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/kova": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["change_kova_switch"];
+        trace?: never;
+    };
+    "/api/v1/system/kova/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reset_kova_learning"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2319,6 +2367,23 @@ export interface components {
         };
         /** @enum {string} */
         Comparison: "missing" | "incompatible" | "same" | "different" | "unavailable";
+        ControlModePatch: {
+            /** Format: int64 */
+            mode: number;
+        };
+        ControlModeStatus: {
+            /** @description Kova switches keyed by their Params names. Missing means on. */
+            kova: {
+                [key: string]: boolean;
+            };
+            /** @description Whether a learned low-speed centring correction is stored. */
+            learned: boolean;
+            /**
+             * Format: int64
+             * @description 1 = rust controller (default), 2 = Kova.
+             */
+            mode: number;
+        };
         DashcamDownloadOption: {
             /** Format: int64 */
             bytes: number;
@@ -2718,6 +2783,18 @@ export interface components {
             /** @description checking, waiting_internet, downloading, verifying or failed. */
             state: string;
         };
+        JetsonOption: {
+            id: string;
+            name: string;
+            /** @description SHA-256 of the ONNX the Jetson runs for this choice, when fixed. */
+            sha256?: string | null;
+            /** @description Trial model, marked as such in the picker. */
+            trial: boolean;
+        };
+        JetsonSelection: {
+            current: string;
+            options: components["schemas"]["JetsonOption"][];
+        };
         Job: {
             cancelable: boolean;
             /** Format: int64 */
@@ -2755,6 +2832,10 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "queued" | "running" | "cancel_requested" | "cancel_refused" | "succeeded" | "partial_failure" | "failed" | "canceled" | "interrupted";
+        KovaSwitchPatch: {
+            enabled: boolean;
+            name: string;
+        };
         /** @description The vehicle ahead. */
         Lead: {
             /**
@@ -2793,6 +2874,8 @@ export interface components {
         /** @enum {string} */
         ModelBlock: "restart" | "verify" | "unknown";
         ModelChoice: {
+            /** @description False when an internal driving bundle is not installed on this device. */
+            available: boolean;
             /** @description Full-sized local file only. Validation and loading belong to modeld. */
             downloaded: boolean;
             id: string;
@@ -2813,7 +2896,7 @@ export interface components {
             pending: string;
         };
         /** @enum {string} */
-        ModelKind: "internal" | "external";
+        ModelKind: "internal" | "external" | "jetson";
         ModelRetry: {
             key: string;
         };
@@ -2829,6 +2912,8 @@ export interface components {
             internal: components["schemas"]["ModelGroup"];
             internal_failed: boolean;
             jetlink?: components["schemas"]["JetlinkStatus"] | null;
+            /** @description The model the comma asks a Jetson Orin to run. */
+            jetson: components["schemas"]["JetsonSelection"];
             jetson_fresh: boolean;
         };
         MoveReply: {
@@ -7217,6 +7302,68 @@ export interface operations {
             };
         };
     };
+    read_control_mode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved controller mode, Kova switches and learned state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControlModeStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    change_control_mode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControlModePatch"];
+            };
+        };
+        responses: {
+            /** @description Verified controller mode */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControlModeStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     driver_camera: {
         parameters: {
             query?: never;
@@ -7269,6 +7416,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HeartbeatStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    change_kova_switch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KovaSwitchPatch"];
+            };
+        };
+        responses: {
+            /** @description Verified Kova switches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControlModeStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    reset_kova_learning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Learned low-speed centring correction removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControlModeStatus"];
                 };
             };
             /** @description Request failed */

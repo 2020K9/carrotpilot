@@ -1,8 +1,8 @@
 {
   "source": {
     "file": "openpilot/selfdrive/carrot_settings.json",
-    "sha256": "a189b355d6c790b07b6ea60a0b5dddf583a298e20201be22562d11ac6d619d70",
-    "commit": "a0b7c1a9c1ef74342c94bb1106cb4bbd4f565373"
+    "sha256": "14828fe11aaa5da583a4ae671ff1b30157cccfd7e9e2ebf65da3dd7e8cfe2556",
+    "commit": "c0cfe152b201e029087f75420646d2783ec99ad9"
   },
   "categories": [
     {
@@ -20,7 +20,7 @@
             "en": "General ATC",
             "zh": "通用 ATC"
           },
-          "count": 4,
+          "count": 10,
           "sections": [
             {
               "id": "ATC_GENERAL",
@@ -30,7 +30,13 @@
                 "AutoTurnControlRightLaneChange",
                 "AutoTurnControlSpeedTurn",
                 "AutoTurnControlTurnEnd",
-                "AutoTurnMapChange"
+                "AutoTurnMapChange",
+                "AtcLaneChangeNoBsd",
+                "AtcLaneCount",
+                "AtcLaneChangeTime",
+                "AtcTurnPointShift",
+                "AtcMerge",
+                "AtcGapSeek"
               ]
             }
           ]
@@ -225,7 +231,7 @@
             "en": "Steering",
             "zh": "转向"
           },
-          "count": 34,
+          "count": 46,
           "sections": [
             {
               "id": "STEER_ONNX",
@@ -241,7 +247,8 @@
                 "OnnxLaneIntervalMs",
                 "OnnxBsdThreshold",
                 "OnnxBsdSmoothingMs",
-                "OnnxBsdIntervalMs"
+                "OnnxBsdIntervalMs",
+                "OnnxComputeMode"
               ]
             },
             {
@@ -269,7 +276,9 @@
                 "LatSmoothSec",
                 "LatSuspendAngleDeg",
                 "CustomSR",
-                "SteerRatioRate"
+                "SteerRatioRate",
+                "TurnCurvGain",
+                "CurveCurvGain"
               ]
             },
             {
@@ -283,7 +292,10 @@
                 "LaneChangeNeedTorque",
                 "LaneChangeDelay",
                 "LaneChangeBsd",
-                "LaneLineCheck"
+                "LaneLineCheck",
+                "MapCarHeading",
+                "NavModelCommand",
+                "NooLaneLineGuard"
               ]
             },
             {
@@ -302,7 +314,13 @@
                 "LatMpcInputOffset",
                 "UseLaneLineSpeed",
                 "UseLaneLineCurveSpeed",
-                "AdjustLaneOffset"
+                "AdjustLaneOffset",
+                "JetlinkJoinDriving",
+                "LanelessCentering",
+                "LanelessCenteringAuto",
+                "LanelessCenteringLearned",
+                "JetlinkLaneChangeBoost",
+                "PocketLaneHold"
               ]
             },
             {
@@ -320,7 +338,8 @@
                 "LateralTorqueKpV",
                 "LateralTorqueKiV",
                 "LateralTorqueKf",
-                "LateralTorqueKd"
+                "LateralTorqueKd",
+                "LateralPifApply"
               ]
             },
             {
@@ -347,7 +366,7 @@
             "en": "Speed & Decel",
             "zh": "速度与减速"
           },
-          "count": 22,
+          "count": 25,
           "sections": [
             {
               "id": "SPEED_CAMERA",
@@ -403,7 +422,8 @@
                 "AutoCurveSpeedLowerLimit",
                 "TurnSpeedControlMode",
                 "MapTurnSpeedFactor",
-                "ApplyModelSpeed"
+                "ApplyModelSpeed",
+                "AutoCurveSpeedTurnLowerLimit"
               ]
             },
             {
@@ -418,7 +438,9 @@
                 "SignalAssistMode",
                 "ModelVSignalDecel",
                 "LeadBrakeLights",
-                "TrafficStopDistanceAdjust"
+                "TrafficStopDistanceAdjust",
+                "NooSignalStop",
+                "NooLightVision"
               ]
             }
           ]
@@ -478,7 +500,7 @@
             "en": "Cruise & Gap",
             "zh": "巡航与车距"
           },
-          "count": 37,
+          "count": 40,
           "sections": [
             {
               "id": "CRUISE_ACCEL__CRUISE_DRIVE_MODE",
@@ -557,7 +579,10 @@
                 "LeadAccelResponseTF4",
                 "DynamicTFollowLC",
                 "SpeedTFFactor",
-                "TFollowDecelBoost"
+                "TFollowDecelBoost",
+                "StopGoLongAssist",
+                "StopGoStopStrength",
+                "StopGoStartStrength"
               ]
             },
             {
@@ -575,6 +600,25 @@
                 "CarrotResearchMode",
                 "CarrotCruiseDecel",
                 "CarrotCruiseAtcDecel"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "EXPERIMENTAL",
+          "labels": {
+            "ko": "실험중",
+            "en": "Experimental",
+            "zh": "试验中"
+          },
+          "count": 2,
+          "sections": [
+            {
+              "id": "EXPERIMENTAL",
+              "labels": null,
+              "items": [
+                "K9LatLimitUp",
+                "K9HighTorqueNonlinearLaf"
               ]
             }
           ]
@@ -616,7 +660,7 @@
             "en": "Indicator Control",
             "zh": "转向灯控制"
           },
-          "count": 9,
+          "count": 16,
           "sections": [
             {
               "id": "INDICATOR_AUTO",
@@ -642,7 +686,14 @@
               },
               "items": [
                 "CanfdBlinkerKick",
-                "CanfdBlinkerKickMode"
+                "CanfdBlinkerKickMode",
+                "CanfdBlinkerTest",
+                "ClassicCgwBlinker",
+                "ClassicCgwBlinkerTest",
+                "CanfdBlinkerControl",
+                "CanfdBlinkerKickNoLever",
+                "CanfdBlinkerKickNoStock",
+                "CanfdBlinkerKickTest"
               ]
             },
             {
@@ -666,7 +717,7 @@
             "en": "CANFD·HDA",
             "zh": "CANFD·HDA"
           },
-          "count": 6,
+          "count": 10,
           "sections": [
             {
               "id": "VEH_CANFD",
@@ -677,7 +728,11 @@
                 "CanfdDebug",
                 "HDPuse",
                 "CcncClusterDisplay",
-                "CcncTrafficBackground"
+                "CcncTrafficBackground",
+                "CcncFrontRadarSide",
+                "CanfdBvmView",
+                "CanfdBvmAltTime",
+                "CanfdBvmReverse"
               ]
             }
           ]
@@ -689,7 +744,7 @@
             "en": "Radar",
             "zh": "雷达"
           },
-          "count": 3,
+          "count": 4,
           "sections": [
             {
               "id": "VEH_RADAR",
@@ -697,7 +752,8 @@
               "items": [
                 "EnableRadarTracks",
                 "RadarTrackFlip",
-                "EnableCornerRadar"
+                "EnableCornerRadar",
+                "RadarCutInLoadShed"
               ]
             }
           ]
@@ -828,7 +884,7 @@
             "en": "Brightness & View",
             "zh": "亮度与视图"
           },
-          "count": 4,
+          "count": 5,
           "sections": [
             {
               "id": "DISP_BRIGHT",
@@ -837,7 +893,8 @@
                 "ShowCustomBrightness",
                 "CarrotUiRenderer",
                 "ShowModelView",
-                "ShowCameraWithCluster"
+                "ShowCameraWithCluster",
+                "CarrotWebMode"
               ]
             }
           ]
@@ -849,7 +906,7 @@
             "en": "External HUD",
             "zh": "外部HUD"
           },
-          "count": 16,
+          "count": 17,
           "sections": [
             {
               "id": "HUD_BASIC",
@@ -904,7 +961,8 @@
                 "zh": "性能·调试"
               },
               "items": [
-                "ClusterHudDebug"
+                "ClusterHudDebug",
+                "JetsonHudFps"
               ]
             }
           ]
@@ -967,14 +1025,15 @@
             "en": "Network & Map",
             "zh": "网络与地图"
           },
-          "count": 2,
+          "count": 3,
           "sections": [
             {
               "id": "SYS_NET",
               "labels": null,
               "items": [
                 "HotspotOnBoot",
-                "MapboxStyle"
+                "MapboxStyle",
+                "ShowNavMap"
               ]
             }
           ]
@@ -1139,10 +1198,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "LateralTorqueAccelFactor",
-        "LateralTorqueFriction"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -1336,7 +1392,7 @@
     },
     {
       "name": "LatMpcPathCost",
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "labels": {
         "ko": {
           "title": "*LATMPC.PathCost(200)",
@@ -1367,7 +1423,7 @@
     },
     {
       "name": "LatMpcMotionCost",
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "labels": {
         "ko": {
           "title": "*LATMPC.MotionCost(7)",
@@ -1398,7 +1454,7 @@
     },
     {
       "name": "LatMpcAccelCost",
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "labels": {
         "ko": {
           "title": "*LATMPC.AccelCost(120)",
@@ -1429,7 +1485,7 @@
     },
     {
       "name": "LatMpcJerkCost",
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "labels": {
         "ko": {
           "title": "*LATMPC.JerkCost(4)",
@@ -1460,7 +1516,7 @@
     },
     {
       "name": "LatMpcSteeringRateCost",
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "labels": {
         "ko": {
           "title": "*LATMPC.SteerRateCost(7)",
@@ -1491,7 +1547,7 @@
     },
     {
       "name": "LatMpcInputOffset",
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "labels": {
         "ko": {
           "title": "*LATMPC.InputOffset(4)",
@@ -1638,9 +1694,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CustomSteerDeltaUp"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -1671,9 +1725,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CustomSteerDeltaDown"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -1698,15 +1750,13 @@
       },
       "min": 0,
       "max": 300,
-      "default": 30,
+      "default": 0,
       "step": 1,
       "displayUnit": null,
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CenterToFrontRatio"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -1737,9 +1787,7 @@
       "control": null,
       "options": null,
       "risk": "high",
-      "related": [
-        "SteerActuatorDelay"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -2061,9 +2109,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CarrotCruiseDecel"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -2094,9 +2140,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "SteerRatioRate"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -2127,9 +2171,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CustomSR"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -2637,9 +2679,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "AutoCurveSpeedLowerLimit"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -2670,9 +2710,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "AutoTurnControlRightLaneChange"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -2703,9 +2741,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "AutoBlinkerControl"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -2736,9 +2772,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "AutoBlinkerControl"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -2769,9 +2803,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "AutoBlinkerControl"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -2802,9 +2834,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "AutoBlinkerControl"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -2828,17 +2858,14 @@
         }
       },
       "min": 0,
-      "max": 2000,
+      "max": 500,
       "default": 0,
       "step": 50,
       "displayUnit": "distanceM",
       "control": "slider",
       "options": null,
       "risk": "high",
-      "related": [
-        "AutoBlinkerControl",
-        "LaneChangeNeedTorque"
-      ],
+      "related": [],
       "detailParent": "AutoTurnControl",
       "detailSection": null,
       "searchOnly": false,
@@ -3253,9 +3280,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CruiseSpeed1"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -3317,9 +3342,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CarrotCruiseMode"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -3443,9 +3466,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CruiseSpeedUnitBasic"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -3507,9 +3528,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CruiseSpeedUnit"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -3540,9 +3559,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CruiseButtonMode"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -3728,9 +3745,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "SoftHoldOnCancel"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -4057,10 +4072,7 @@
       "control": null,
       "options": null,
       "risk": "high",
-      "related": [
-        "TeslaAutoTurnSignals",
-        "ShareData"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -4108,10 +4120,7 @@
       "control": null,
       "options": null,
       "risk": "high",
-      "related": [
-        "TeslaAutoTurnSignals",
-        "ShareData"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -4159,10 +4168,7 @@
       "control": null,
       "options": null,
       "risk": "high",
-      "related": [
-        "TeslaAutoTurnSignals",
-        "ShareData"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -4210,10 +4216,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "AutoBlinkerControl",
-        "CanfdBlinkerKickMode"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -4241,25 +4244,10 @@
       "default": 1,
       "step": 1,
       "displayUnit": null,
-      "control": "select",
-      "options": {
-        "ko": [
-          "ECU 응답 필수",
-          "피기백 허용"
-        ],
-        "en": [
-          "ECU reply required",
-          "Allow piggyback"
-        ],
-        "zh": [
-          "必须有ECU应答",
-          "允许搭载发送"
-        ]
-      },
+      "control": null,
+      "options": null,
       "risk": null,
-      "related": [
-        "CanfdBlinkerKick"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -4352,9 +4340,7 @@
       "control": "toggle",
       "options": null,
       "risk": null,
-      "related": [
-        "CcncTrafficBackground"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -4385,9 +4371,7 @@
       "control": "toggle",
       "options": null,
       "risk": null,
-      "related": [
-        "CcncClusterDisplay"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -4573,9 +4557,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "DriverMonitoringMode"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": true,
@@ -4619,9 +4601,7 @@
         ]
       },
       "risk": "high",
-      "related": [
-        "DriverMonitoringEnabled"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -5324,7 +5304,7 @@
     },
     {
       "name": "UseLaneLineSpeed",
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "labels": {
         "ko": {
           "title": "레인모드: 속도(0)",
@@ -5347,9 +5327,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "UseLaneLineCurveSpeed"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -5357,7 +5335,7 @@
     },
     {
       "name": "UseLaneLineCurveSpeed",
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "labels": {
         "ko": {
           "title": "레인모드: 커브속도(0)",
@@ -5380,9 +5358,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "UseLaneLineSpeed"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -5390,7 +5366,7 @@
     },
     {
       "name": "AdjustLaneOffset",
-      "group": "레인모드",
+      "group": "레인리스/레인모드",
       "labels": {
         "ko": {
           "title": "레인모드: 차선조절옵셋 (0)cm",
@@ -5475,9 +5451,7 @@
       "control": null,
       "options": null,
       "risk": "high",
-      "related": [
-        "CanfdBlinkerKick"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -5646,9 +5620,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "OnnxBsdEnabled"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -5958,9 +5930,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "CanfdHDA2"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -6084,9 +6054,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "HyundaiCameraSCC"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -6141,7 +6109,7 @@
         }
       },
       "min": -1,
-      "max": 128,
+      "max": 1299,
       "default": 0,
       "step": 1,
       "displayUnit": null,
@@ -6487,9 +6455,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "SpeedTFFactor"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -6520,9 +6486,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "SpeedTFFactor"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -6553,9 +6517,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "SpeedTFFactor"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -6586,9 +6548,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "SpeedTFFactor"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -6644,9 +6604,7 @@
         ]
       },
       "risk": null,
-      "related": [
-        "MyDrivingMode"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -6705,9 +6663,7 @@
         ]
       },
       "risk": null,
-      "related": [
-        "LeadAccelResponse"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -6766,9 +6722,7 @@
         ]
       },
       "risk": null,
-      "related": [
-        "LeadAccelResponse"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -6827,9 +6781,7 @@
         ]
       },
       "risk": null,
-      "related": [
-        "LeadAccelResponse"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -6888,9 +6840,7 @@
         ]
       },
       "risk": null,
-      "related": [
-        "LeadAccelResponse"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7084,9 +7034,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "AutoCurveSpeedFactor"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7117,10 +7065,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "VehicleNaviCurveMppControl",
-        "VehicleNaviRampCurveControl"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7151,9 +7096,7 @@
       "control": "toggle",
       "options": null,
       "risk": null,
-      "related": [
-        "VehicleNaviCurveControl"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7184,9 +7127,7 @@
       "control": "toggle",
       "options": null,
       "risk": null,
-      "related": [
-        "VehicleNaviCurveControl"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7210,7 +7151,7 @@
         }
       },
       "min": 50,
-      "max": 300,
+      "max": 200,
       "default": 100,
       "step": 5,
       "displayUnit": "percent",
@@ -7343,9 +7284,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "MyDrivingModeAuto"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7376,9 +7315,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "MyDrivingMode"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7409,9 +7346,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "SignalAssistMode"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7600,9 +7535,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "VehicleNaviCanControl"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7652,10 +7585,7 @@
         ]
       },
       "risk": "high",
-      "related": [
-        "VehicleSpeedCameraControlMode",
-        "AutoNaviSpeedCtrlMode"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7779,9 +7709,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "AutoNaviSpeedCtrlMode"
-      ],
+      "related": [],
       "detailParent": "VehicleNaviDecelCancel",
       "detailSection": "camera",
       "searchOnly": false,
@@ -7874,9 +7802,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "VehicleNaviDecelCancelMobileZone"
-      ],
+      "related": [],
       "detailParent": "VehicleNaviDecelCancel",
       "detailSection": "camera",
       "searchOnly": false,
@@ -7907,9 +7833,7 @@
       "control": "toggle",
       "options": null,
       "risk": "high",
-      "related": [
-        "AutoNaviSpeedSafetyFactor"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7959,9 +7883,7 @@
         ]
       },
       "risk": null,
-      "related": [
-        "VehicleSpeedCameraDistanceTime"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -7992,9 +7914,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "VehicleSpeedCameraControlMode"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -8059,9 +7979,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "AutoNaviSpeedBumpSpeed"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -8092,9 +8010,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "AutoNaviSpeedBumpTime"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -8211,16 +8127,14 @@
         }
       },
       "min": 0,
-      "max": 3,
+      "max": 4,
       "default": 1,
       "step": 1,
       "displayUnit": null,
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "MapTurnSpeedFactor"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -8409,9 +8323,7 @@
         ]
       },
       "risk": null,
-      "related": [
-        "ShowCameraWithCluster"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -8473,9 +8385,7 @@
       "control": null,
       "options": null,
       "risk": null,
-      "related": [
-        "ClusterHudDebug"
-      ],
+      "related": [],
       "detailParent": null,
       "detailSection": null,
       "searchOnly": false,
@@ -9041,6 +8951,1385 @@
           "Speed automatic"
         ]
       },
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "LateralPifApply",
+      "group": "조향토크",
+      "labels": {
+        "ko": {
+          "title": "P·I·F·D 자동학습 적용",
+          "descr": "켜면 주행 중 학습기에 충분한 근거가 쌓였을 때만 조향 P·I·F·D 게인을 웹 설정 범위 안에서 천천히 바꿔 실제 조향에 적용합니다. 수동 조향·정지·저속 구간에서는 적용하지 않고, 끄면 차량 기본값으로 천천히 돌아갑니다. 커스텀 토크(LateralTorqueCustom)가 켜져 있으면 동작하지 않습니다."
+        },
+        "en": {
+          "title": "Apply P·I·F·D auto-learning",
+          "descr": "When on, learned steering P·I·F·D gains are applied slowly within the web setting range once enough driving evidence is collected. Skipped while steering manually, stopped or at low speed; turning it off slews back to vehicle defaults. Ignored while Custom Torque (LateralTorqueCustom) is on."
+        },
+        "zh": {
+          "title": "应用 P·I·F·D 自动学习",
+          "descr": "开启后，只有在行驶中积累了足够依据时，才会在网页设置范围内缓慢应用学习到的转向 P·I·F·D 增益。手动转向、停车和低速时不应用；关闭后缓慢恢复车辆默认值。开启自定义扭矩(LateralTorqueCustom)时不生效。"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": "toggle",
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "MapCarHeading",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "내비 모델 지도 차량 방향(2)",
+          "descr": "N16 같은 내비 모델이 받는 흑백 경로 지도의 기준\n0: 원본(경로에 붙인 위치, 앞뒤 50m 경로 방향. 회전 50m 전부터 지도가 미리 돌아감)\n1: 경로에 붙인 위치와 차량 진행 방향(약 11km/h 미만은 원본). 회전 직전 지도가 카메라와 맞아 모델이 경로를 더 잘 따름\n2(기본): 1 + 경로선은 차 뒤 30m~앞 260m 만 그리고, 차 앞 10m 경로가 차 진행 방향을 향하게 맞춤 (재생 평가 내비 회전 4초 오차 3.60→3.36m)\n3(시험): 2 와 같지만 차량 방향을 IMU 회전으로 계산(GPS 방향은 직진할 때만 기준으로 씀). GPS 방향이 회전 때 평균 1.3초 늦고 수십 도 어긋나는 것을 없앰. 모델은 2 로 학습해서 회전 성능은 실차로 확인 필요"
+        },
+        "en": {
+          "title": "Nav model map car heading(2)",
+          "descr": "The reference of the black-and-white route map navigation models such as N16 take\n0: original (position on the route, heading along the route 50 m behind and ahead; the map turns up to 50 m before a turn)\n1: the position on the route with the car's heading (original below about 11 km/h); the map matches the camera on the approach, so the model follows the route better\n2 (default): 1, and the route line is drawn only from 30 m behind to 260 m ahead, its first 10 m turned onto the car's heading (replay: nav turns at 4 s 3.60 -> 3.36 m)\n3 (trial): as 2, with the car's heading from the IMU yaw (the GPS heading only anchors it on straights); removes the GPS heading's ~1.3 s lag and tens of degrees of error in turns. The models were trained with 2, so check turns on the road"
+        },
+        "zh": {
+          "title": "导航模型地图车辆方向(2)",
+          "descr": "N16 等导航模型接收的黑白路线地图基准\n0: 原始 (路线上的位置, 前后 50m 路线方向; 转弯前 50m 地图就会转动)\n1: 路线上的位置与车辆行驶方向 (约 11km/h 以下用原始)\n2(默认): 1 + 路线只画车后 30m~前 260m, 车前 10m 路线对准车辆方向\n3(试验): 同 2, 但车辆方向由 IMU 转动计算 (GPS 方向只在直行时作基准), 消除转弯时 GPS 方向约 1.3 秒的滞后"
+        }
+      },
+      "min": 0,
+      "max": 3,
+      "default": 2,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "NavModelCommand",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "내비 모델 안내 명령(0)",
+          "descr": "N16 같은 내비 모델에 다음 회전 종류·거리(47칸)를 넣을지\n0(기본): 넣지 않음(0). 경로는 지도로만 전달. N16 은 이 값을 방향 정보로 쓰지 못하고 흔들림만 생겨 재생 평가에서 내비 회전 4초 오차 3.92→3.60m\n1: 넣음(원본)\n2: NOO 입력 v0(계획 경로 모양·안내·TMAP 차로·신호, 인식기 값은 모델에 안 넣고 기록만). NOO 로 학습한 모델 전용 — 지금 N16 에는 쓰지 마세요"
+        },
+        "en": {
+          "title": "Nav model command input(0)",
+          "descr": "Whether navigation models such as N16 get the next maneuver type and distance (47 floats)\n0 (default): no (zeros); the route reaches the model through the map only. N16 does not use them as direction and they only shake the plan (replay: nav turns at 4 s 3.92 -> 3.60 m)\n1: yes (original)\n2: NOO input v0 (route shape, guidance, TMAP lanes, signal; recognizer values are only logged, not given to the model). Only for models trained on it, not for the current N16"
+        },
+        "zh": {
+          "title": "导航模型导航指令输入(0)",
+          "descr": "是否给 N16 等导航模型输入下一个转弯类型和距离 (47 个值)\n0(默认): 不输入 (0), 路线只通过地图传递\n1: 输入 (原始)\n2: NOO 输入 v0 (路线形状、导航提示、TMAP 车道、信号灯; 识别器结果只记录, 不输入模型), 仅用于以此训练的模型, 不要用于当前 N16"
+        }
+      },
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "JetlinkJoinDriving",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "Jetlink 주행 중 합류(1)",
+          "descr": "폰 모델(Jetlink)이 준비됐을 때 언제 넘어갈지\n0: 원본. 정차 중이거나 운전자가 핸들을 잡고 있을 때만(고속도로에서는 오래 내부 모델로 달릴 수 있음)\n1(기본): 주행 중에도 직진(조향각 5° 미만)·깜빡이 없음·차선변경 없음이고 폰이 5초 연속 제때 답했으면 넘어감. 폰이 이미 돌린 이력을 그대로 써서 리셋하지 않음"
+        },
+        "en": {
+          "title": "Jetlink join while driving(1)",
+          "descr": "When a ready phone model (Jetlink) takes over\n0: original, only while stopped or with the driver holding the wheel (on a highway the internal model may drive for a long time)\n1 (default): also while driving straight (wheel under 5°), without a blinker or lane change, once the phone answered in time for 5 s in a row; the phone's history is kept, not reset"
+        },
+        "zh": {
+          "title": "Jetlink 行驶中接管(1)",
+          "descr": "手机模型(Jetlink)准备好后何时接管\n0: 原始, 仅在停车或驾驶员握方向盘时\n1(默认): 行驶中直行(方向盘小于 5°)、无转向灯、无变道且手机连续 5 秒及时应答时接管, 保留手机已有的历史"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CanfdBlinkerTest",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "정차 SPAS 깜박이 시험",
+          "descr": "SPAS 사용 설정 후 재부팅해야 합니다. 0 취소, 1/2 ECU 응답 확인 후 좌/우 연속, 3/4 응답 확인 후 짧은 신호+유지. 아이오닉5PE 정차 비교: 5/6 연속 3초, 7/8 0.2초 송신+기존 유지(총 10초), 9/10 0.2초만 송신. 11/12 순정 수신 직후 시작 신호를 수신당 한 번씩 점등 확인 후 0.1초까지(최대 0.5초) 보내고 기존 유지(총 10초). 13/14 순정 수신 직후 SPAS만 반복해 최대 10초 유지(기존 유지 신호 없음). 동시 송신 시험은 ECU 정지 명령을 보내지 않습니다. P·속도 0·제어 비활성을 계속 확인하며 시작 후 30초 대기합니다. 취소 또는 재시도는 0을 선택하세요. 시작 시 0으로 초기화합니다. 15/16: 첨부 원본 패치 순서(APRK 1003→5프레임 뒤 288301, 응답 대기 없이 SPAS 50Hz) 좌/우 정차 시험. 실제 제어 프레임과 원본 패커 사용, 최대 10초 후 1001 복구. CAN 오류·차량 상태 변화 시 중단. 17/18: parked left/right 0x3C1 lever replay at 20Hz, max 10s; no APRK/SPAS, cancel on driver/input/CAN change."
+        },
+        "en": {
+          "title": "Parked SPAS indicator test",
+          "descr": "With SPAS enabled after reboot: 1/2 acknowledged continuous left/right, 3/4 acknowledged short-plus-hold. Parked coexistence comparisons on Ioniq5PE only: 5/6 continuous, 7/8 0.2-second pulse plus existing hold, 9/10 pulse only. 11/12 one packet per new stock receipt, ending 0.1s after lamp confirmation and at most 0.5s, then existing confirmed hold for a 10-second total. 13/14 repeat only SPAS after fresh stock reception for up to 10 seconds, without the existing hold. Coexistence tests send no ECU diagnostics. P, zero speed and inactive controls required throughout; 7/8/11/12/13/14 last 10 seconds total, others at most 3 seconds; coexistence cooldown is 30 seconds from start. Select 0 to cancel or before repeating. Resets at startup. 15/16: supplied-patch left/right parked comparison: APRK 1003, then 288301 after five controller frames, SPAS on even frames without waiting for replies. Uses actual controller frame/native packer, at most 10 seconds, 1001 restore on end or CAN/vehicle guard failure. 17/18: parked left/right 0x3C1 lever replay at 20Hz, max 10s; no APRK/SPAS, cancel on driver/input/CAN change."
+        },
+        "zh": {
+          "title": "Parked SPAS indicator test",
+          "descr": "With SPAS enabled after reboot: 1/2 acknowledged continuous left/right, 3/4 acknowledged short-plus-hold. Parked coexistence comparisons on Ioniq5PE only: 5/6 continuous, 7/8 0.2-second pulse plus existing hold, 9/10 pulse only. 11/12 one packet per new stock receipt, ending 0.1s after lamp confirmation and at most 0.5s, then existing confirmed hold for a 10-second total. 13/14 repeat only SPAS after fresh stock reception for up to 10 seconds, without the existing hold. Coexistence tests send no ECU diagnostics. P, zero speed and inactive controls required throughout; 7/8/11/12/13/14 last 10 seconds total, others at most 3 seconds; coexistence cooldown is 30 seconds from start. Select 0 to cancel or before repeating. Resets at startup. 15/16: supplied-patch left/right parked comparison: APRK 1003, then 288301 after five controller frames, SPAS on even frames without waiting for replies. Uses actual controller frame/native packer, at most 10 seconds, 1001 restore on end or CAN/vehicle guard failure. 17/18: parked left/right 0x3C1 lever replay at 20Hz, max 10s; no APRK/SPAS, cancel on driver/input/CAN change."
+        }
+      },
+      "min": 0,
+      "max": 18,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "ClassicCgwBlinker",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "일반 CAN 깜박이 출력(CGW1, 시험)",
+          "descr": "일반 CAN 현대/기아 차량 전용 시험 기능입니다. 기본 꺼짐이며 CAN-FD 차량에는 적용되지 않습니다. 켜면 다음 OnRoad 시작부터 버스 0에 8바이트 순정 CGW1(0x541)이 있는 차량에서만 Panda가 이 출력을 허용합니다. 페달 인터셉터 차량은 제외됩니다.\n순정 CGW1 프레임에 레버 방향과 램프 비트만 바꿔 순정 프레임 바로 뒤에 보냅니다. 「깜박이 자동제어」 등 공통 자동 점등 설정을 따르며, 1은 ATC 회전, 2는 회전과 내비 차로변경에 점등합니다.\n차량마다 결과가 다릅니다. 팰리세이드는 바깥 램프가 켜졌고 K5 DL3는 계기판만 켜졌습니다. 먼저 「일반 CAN 깜박이 P단 시험」으로 바깥 램프가 실제로 점멸하는지 확인하세요.\n실제 레버나 비상등 조작은 출력을 즉시 중단합니다. 끄기는 즉시 적용됩니다."
+        },
+        "en": {
+          "title": "Classic CAN indicator output (CGW1, test)",
+          "descr": "Test feature for classic-CAN Hyundai/Kia only. Default off; never applies to CAN-FD cars. When on, from the next onroad start Panda admits this output only on a car with the stock 8-byte CGW1 (0x541) on bus 0. Pedal-interceptor cars are excluded.\nSends the stock CGW1 frame with only the lever side and lamp bit changed, right behind the stock frame. Follows Automatic turn signals and the other common indicator settings: 1 lights ATC turns, 2 turns and navigation lane changes.\nResults differ by car: the Palisade lit its exterior lamps, the K5 DL3 only the cluster. First run the Classic CAN indicator P test to check that the exterior lamps really flash.\nA real lever or hazard switch stops the output at once. Turning it off applies immediately."
+        },
+        "zh": {
+          "title": "普通CAN转向灯输出（CGW1，测试）",
+          "descr": "仅限普通CAN现代/起亚车辆的测试功能，默认关闭，不适用于CAN-FD车辆。开启后从下次OnRoad起，仅在总线0上有8字节原车CGW1（0x541）的车辆上由Panda允许输出，踏板拦截器车辆除外。\n在原车CGW1帧中仅修改拨杆方向和灯位，紧跟原车帧发送。遵循自动转向灯等共用设置：1为ATC转弯，2为转弯及导航变道。\n结果因车而异：Palisade外部灯点亮，K5 DL3仅仪表点亮。请先用普通CAN转向灯P挡测试确认外部灯实际闪烁。\n真实拨杆或双闪操作立即停止输出。关闭立即生效。"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": "toggle",
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "ClassicCgwBlinkerTest",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "일반 CAN 깜박이 P단 시험",
+          "descr": "「일반 CAN 깜박이 출력」을 켜고 재시동한 뒤 사용합니다. P단 정차, 크루즈 해제, 순정 깜박이 꺼짐 상태에서 3초 동안 보내고 0으로 돌아갑니다. 1 왼쪽 / 2 오른쪽은 CGW1만 보냅니다.\n3 왼쪽 / 4 오른쪽은 CGW1과 0x5B6을 함께, 5 왼쪽 / 6 오른쪽은 0x5B6만 보냅니다(K5 DL3 바깥 램프 시험. 순정 0x5B6이 있는 차량에서만 시작합니다).\n차 밖에서 바깥 램프가 점멸하는지 확인하세요. 계기판만 켜지면 그 값으로는 지원되지 않습니다."
+        },
+        "en": {
+          "title": "Classic CAN indicator P test",
+          "descr": "Use after turning on Classic CAN indicator output and restarting. In P, not engaged, stock indicators off: sends for 3 s, then returns to 0. 1 left / 2 right send CGW1 only.\n3 left / 4 right send CGW1 and 0x5B6 together, 5 left / 6 right 0x5B6 only (K5 DL3 exterior lamp test; starts only on a car with a stock 0x5B6).\nCheck from outside the car that the exterior lamps flash. If only the cluster lights, that value does not work on this car."
+        },
+        "zh": {
+          "title": "普通CAN转向灯P挡测试",
+          "descr": "开启普通CAN转向灯输出并重启后使用。P挡停车、未接合、原车转向灯关闭时发送3秒，结束后回到0。1左/2右仅发送CGW1。\n3左/4右同时发送CGW1和0x5B6，5左/6右仅发送0x5B6（K5 DL3外部灯测试，仅在有原车0x5B6的车辆上启动）。\n请在车外确认外部灯是否闪烁。若只有仪表亮，则该值在此车上无效。"
+        }
+      },
+      "min": 0,
+      "max": 6,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CanfdBlinkerControl",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "CAN-FD SPAS 깜박이 사용(시험)",
+          "descr": "ECAN의 SPAS1/2 규격과 운전자 입력이 확인되는 현대·기아·제네시스 CAN-FD 차량에서 콤마로 깜박이를 제어합니다. 기본 꺼짐이며 변경 후 재부팅해야 합니다. 선택하면 Jetson USB2CAN 깜박이 경로는 중지됩니다. 깜박이 요청 중 주차 ECU를 잠시 정지하고 종료 후 복구합니다. 기존 자동 깜박이 제어 단계가 적용되며 차종별 실차 확인이 필요합니다."
+        },
+        "en": {
+          "title": "CAN-FD SPAS indicators (trial)",
+          "descr": "Use comma SPAS indicators on Hyundai/Kia/Genesis CAN-FD vehicles with matching ECAN SPAS1/2 and valid driver input. Default OFF; reboot required. Disables the Jetson USB2CAN blinker path. The parking ECU is temporarily paused only during a requested signal and restored afterwards. Existing AutoBlinkerControl modes apply. Vehicle acceptance is required."
+        },
+        "zh": {
+          "title": "CAN-FD SPAS indicators (trial)",
+          "descr": "Use comma SPAS indicators on Hyundai/Kia/Genesis CAN-FD vehicles with matching ECAN SPAS1/2 and valid driver input. Default OFF; reboot required. Disables the Jetson USB2CAN blinker path. The parking ECU is temporarily paused only during a requested signal and restored afterwards. Existing AutoBlinkerControl modes apply. Vehicle acceptance is required."
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CanfdBlinkerKickNoLever",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "Panda/SPAS 깜박이: 레버 신호 없는 차 허용(시험)",
+          "descr": "「Panda/SPAS 깜박이 출력」과 함께 켜는 시험 기능입니다. 기본 꺼짐. ECAN에 순정 SPAS 0x165(24바이트)·0x16A(32바이트)는 있지만 레버 0x3C1이 없는 카메라 SCC CAN-FD 차량(예: 투싼 HDA1)에서만 다음 OnRoad 시작부터 Kick을 켭니다. 레버 0x3C1이 있는 차량은 기존 Kick 조건을 그대로 씁니다.\n레버 확인 대신 자체 점등 기록과 램프 격리를 확인한 뒤에만 송신하며, 비상등이나 반대쪽 램프가 켜지면 즉시 멈춥니다. 같은 방향 레버 조작은 구분하지 못합니다. Panda 펌웨어는 바뀌지 않습니다.\n먼저 P단 정차에서 블루투스 깜박이 버튼으로 점등을 확인한 뒤 주행 시험을 하세요."
+        },
+        "en": {
+          "title": "Panda/SPAS indicator: allow cars without a lever message (test)",
+          "descr": "Test feature used together with Panda/SPAS Indicator Output. Default off. From the next onroad start it enables the Kick only on camera-SCC CAN-FD cars whose ECAN has the stock SPAS 0x165 (24 bytes) and 0x16A (32 bytes) but no 0x3C1 lever message (for example the Tucson HDA1). Cars with a 0x3C1 lever keep the existing Kick conditions.\nInstead of a lever check it sends only after the own-lamp record and lamp isolation are confirmed, and stops at once when the hazards or the opposite lamp come on. A lever operation toward the same side cannot be told apart. The Panda firmware does not change.\nFirst check the lamp parked with a Bluetooth indicator button, then test while driving."
+        },
+        "zh": {
+          "title": "Panda/SPAS转向灯：允许无拨杆信号车辆（测试）",
+          "descr": "与Panda/SPAS转向灯输出一起开启的测试功能，默认关闭。仅在ECAN有原车SPAS 0x165（24字节）和0x16A（32字节）但没有拨杆0x3C1的摄像头SCC CAN-FD车辆（如途胜HDA1）上，从下次OnRoad起启用Kick。有0x3C1拨杆的车辆沿用原Kick条件。\n不检查拨杆，而是在确认自身点亮记录与灯光隔离后才发送；双闪或反方向灯亮起时立即停止。无法区分同方向的拨杆操作。Panda固件不变。\n请先在P挡用蓝牙转向灯按钮确认点亮，再进行行驶测试。"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": "toggle",
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CanfdBlinkerKickNoStock",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "Panda/SPAS 깜박이: 순정 SPAS 없는 차 허용(시험)",
+          "descr": "「Panda/SPAS 깜박이 출력」과 함께 켜는 시험 기능입니다. 기본 꺼짐. ECAN에 순정 SPAS 0x165·0x16A가 아예 없는(주차보조 ECU 없는) 카메라 SCC CAN-FD 차량(예: 니로 하이브리드 2세대)에서 다음 OnRoad 시작부터 Kick을 켭니다. 켜면 「CanfdBlinkerControl」은 꺼집니다.\n순정 SPAS가 보이지 않는 동안에만 50Hz로 직접 보내며, 끝날 때마다 방향 0을 0.3초 보내 마무리합니다. 레버 신호는 쓰지 않고 자체 점등 기록과 램프 격리를 확인합니다. Panda 펌웨어는 바뀌지 않습니다.\n먼저 「Panda/SPAS 깜박이 P단 시험」으로 바깥 램프가 점멸하는지 확인하세요."
+        },
+        "en": {
+          "title": "Panda/SPAS indicator: allow cars without stock SPAS (test)",
+          "descr": "Test feature used together with Panda/SPAS Indicator Output. Default off. From the next onroad start it enables the Kick on camera-SCC CAN-FD cars whose ECAN has no stock SPAS 0x165/0x16A at all (no parking ECU, for example the Niro Hybrid 2nd gen). Turning it on switches CanfdBlinkerControl off.\nIt sends directly at 50 Hz only while no stock SPAS is seen, and ends every session with 0.3 s of direction 0. No lever signal is used; it checks the own-lamp record and lamp isolation instead. The Panda firmware does not change.\nFirst check with the Panda/SPAS indicator P test that the exterior lamps flash."
+        },
+        "zh": {
+          "title": "Panda/SPAS转向灯：允许无原车SPAS车辆（测试）",
+          "descr": "与Panda/SPAS转向灯输出一起开启的测试功能，默认关闭。在ECAN上完全没有原车SPAS 0x165/0x16A（无泊车ECU）的摄像头SCC CAN-FD车辆（如二代Niro混动）上，从下次OnRoad起启用Kick。开启后CanfdBlinkerControl会关闭。\n仅在未见原车SPAS时以50Hz直接发送，每次结束发送0.3秒方向0收尾。不使用拨杆信号，而是确认自身点亮记录与灯光隔离。Panda固件不变。\n请先用Panda/SPAS转向灯P挡测试确认外部灯闪烁。"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": "toggle",
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CanfdBlinkerKickTest",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "Panda/SPAS 깜박이 P단 시험",
+          "descr": "「Panda/SPAS 깜박이 출력」을 켜고 재시동한 뒤 사용합니다. P단 정차, 크루즈 해제, 깜박이 꺼짐 상태에서 1 왼쪽 / 2 오른쪽을 주행 때와 같은 경로로 3초 보냅니다. 끝나면 0으로 돌아갑니다.\n바깥 램프가 점멸하면 주행 중 자동 점등도 같은 경로로 동작합니다. 깜박이 출력 모드가 0이면 주차 ECU가 응답하지 않는 차에서는 켜지지 않으니 1로 두세요."
+        },
+        "en": {
+          "title": "Panda/SPAS indicator P test",
+          "descr": "Use after turning on Panda/SPAS Indicator Output and restarting. In P, not engaged, indicators off: 1 left / 2 right for 3 s through the same path as while driving, then it returns to 0.\nIf the exterior lamps flash, automatic indication while driving uses the same path. With output mode 0 nothing lights on a car whose parking ECU does not answer; keep it at 1."
+        },
+        "zh": {
+          "title": "Panda/SPAS转向灯P挡测试",
+          "descr": "开启Panda/SPAS转向灯输出并重启后使用。P挡停车、未接合、转向灯关闭时，1左/2右通过与行驶时相同的路径发送3秒，结束后回到0。\n外部灯闪烁则行驶中的自动点亮也走同一路径。输出模式为0时，在泊车ECU不应答的车辆上不会点亮，请设为1。"
+        }
+      },
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CcncFrontRadarSide",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "CCNC 계기판 옆 차로 차량(전방레이더)",
+          "descr": "0: 끔(기본), 1: 켬, 2: 표시 시험(왼쪽 15 m·오른쪽 30 m에 고정 차량).\n코너레이더가 없는 HDA1 차량에서도 순정 HDA2처럼 계기판에 옆 차로 차량을 그립니다. 전방레이더 트랙에서 radard가 고른 왼쪽·오른쪽 차로의 가장 가까운 차량(leadLeft·leadRight)을 CCNC 0x162의 LF·RF 칸에 회색 차로 넣습니다.\n- 적용: 「CCNC 계기판 순정형 표시」와 같은 차량(카메라 SCC에 오픈파일럿 롱컨, 카메라의 0x162를 받는 차량)이며 레이더 트랙(EnableRadarTracks)이 켜져 있어야 합니다. 순정(코너레이더)이 이미 채운 칸은 바꾸지 않습니다.\n- 표시 범위: 앞쪽 4~60 m, 경로에서 옆으로 1.8~5 m. 내 차가 18 km/h 이상일 때 7 km/h 미만인 물체(주차 차량·구조물)는 그리지 않습니다. 0.15초 이상 보이면 그리고, 사라져도 0.5초 유지합니다.\n- 전방레이더는 바로 옆·뒤를 보지 못하므로 옆에 나란히 있거나 뒤에 있는 차(LR·RR)는 그리지 않습니다.\n- 2는 계기판이 이 칸을 그리는지 확인하는 시험용입니다. 약 1초 안에 반영됩니다."
+        },
+        "en": {
+          "title": "CCNC cluster side-lane cars (front radar)",
+          "descr": "0: Off (default), 1: On, 2: Display test (fixed cars at 15 m left and 30 m right).\nDraws adjacent-lane cars on the cluster like stock HDA2, also on HDA1 cars without corner radar. The nearest car in the left and right lane that radard picks from the front radar tracks (leadLeft / leadRight) goes into the LF / RF slots of CCNC 0x162 as a grey car.\n- Applies to the same cars as CCNC cluster stock-style display (camera SCC with openpilot longitudinal control, camera 0x162 received) with radar tracks (EnableRadarTracks) on. A slot the stock sender (corner radar) already fills is left alone.\n- Range: 4 to 60 m ahead, 1.8 to 5 m to the side of the path. While we drive at 18 km/h or more, objects slower than 7 km/h (parked cars, roadside objects) are not drawn. A car is drawn after 0.15 s and held 0.5 s after it drops out.\n- The front radar does not see beside or behind the car, so cars alongside or behind (LR / RR) are not drawn.\n- 2 is a test to check that the cluster draws these slots. Applies within about 1 s."
+        },
+        "zh": {
+          "title": "CCNC 仪表相邻车道车辆(前雷达)",
+          "descr": "0: 关闭(默认), 1: 开启, 2: 显示测试(左 15 m、右 30 m 固定车辆)。\n在没有角雷达的 HDA1 车型上, 也像原厂 HDA2 一样在仪表上显示相邻车道车辆。radard 从前雷达轨迹中选出的左右车道最近车辆(leadLeft / leadRight)作为灰色车辆写入 CCNC 0x162 的 LF / RF 栏位。\n- 适用: 与「CCNC 仪表原厂式显示」相同的车型(摄像头 SCC 且使用 openpilot 纵向控制, 收到摄像头 0x162), 且需开启雷达轨迹(EnableRadarTracks)。原厂(角雷达)已填写的栏位不会改变。\n- 显示范围: 前方 4~60 m, 距行驶路径横向 1.8~5 m。本车 18 km/h 以上时, 不显示低于 7 km/h 的物体(停放车辆、路边设施)。持续 0.15 秒以上才显示, 消失后保持 0.5 秒。\n- 前雷达看不到正侧方和后方, 因此不显示并排或后方车辆(LR / RR)。\n- 2 用于确认仪表是否显示这些栏位。约1秒内生效。"
+        }
+      },
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "ShowNavMap",
+      "group": "화면",
+      "labels": {
+        "ko": {
+          "title": "지도 표시(0)",
+          "descr": "주행 화면 오른쪽에 Mapbox 지도를 표시합니다. 0: 끄기, 1: 미니맵(야간 내비 지도), 2: 위성지도. Mapbox 토큰(Carrot Web)이 필요합니다. 타일은 기기에 30일 저장(최대 256MB)되어 같은 길은 다시 받지 않습니다."
+        },
+        "en": {
+          "title": "Map display(0)",
+          "descr": "Shows a Mapbox map at the right of the driving view. 0: off, 1: minimap (navigation night map), 2: satellite map. Needs a Mapbox token (Carrot Web). Tiles are kept on the device for 30 days (up to 256 MB), so a known road is not downloaded again."
+        },
+        "zh": {
+          "title": "地图显示(0)",
+          "descr": "在驾驶画面右侧显示 Mapbox 地图。0: 关闭, 1: 小地图(夜间导航地图), 2: 卫星地图。需要 Mapbox 令牌(Carrot Web)。图块在设备上保存30天(最多256MB)，同一路段不会重复下载。"
+        }
+      },
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": "select",
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "LanelessCentering",
+      "group": "레인리스/레인모드",
+      "labels": {
+        "ko": {
+          "title": "레인리스: 차선중앙 보정 (0)%",
+          "descr": "레인리스 주행에서 모델이 한쪽으로 치우칠 때 차선 중앙으로 살짝 당깁니다. 0: 사용안함, 100: 기본(직선 최대 횡가속 0.15m/s²), 200: 최대. 차선이 흐려지거나 커브가 급해지면 끄지 않고 서서히 놓으며, 차로변경·회전·ATC·핸들조작이 시작되면 빨리 놓습니다. 아래 '세기 자동'이 켜져 있으면 이 값은 상한으로만 쓰입니다."
+        },
+        "en": {
+          "title": "Laneless: lane centring (0)%",
+          "descr": "In laneless driving, gently pulls the car toward the lane centre when the model holds to one side. 0: off, 100: default (up to 0.15 m/s² lateral on a straight), 200: maximum. As lines fade or a curve tightens it lets go gradually instead of switching off, and quickly when a lane change, turn, ATC or driver steering begins. With 'automatic strength' below on, this value is only the upper limit."
+        },
+        "zh": {
+          "title": "无车道线: 车道居中修正 (0)%",
+          "descr": "无车道线模式下模型偏向一侧时轻微拉回车道中央。0: 关闭, 100: 默认(直道最大横向0.15m/s²), 200: 最大。车道线变淡或弯道变急时逐渐放手而不是突然关闭; 变道、转弯、ATC、驾驶员转向开始时迅速放手。下方“自动强度”开启时, 此值仅作为上限。"
+        }
+      },
+      "min": 0,
+      "max": 200,
+      "default": 0,
+      "step": 10,
+      "displayUnit": "percent",
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "LanelessCenteringAuto",
+      "group": "레인리스/레인모드",
+      "labels": {
+        "ko": {
+          "title": "차선중앙 보정: 세기 자동 (1)",
+          "descr": "0: 위에서 정한 세기를 그대로 사용, 1: 이 차에서 보정이 만드는 핸들 잔떨림을 재서 세기를 50~100% 사이로 맞춤. 잔떨림이 큰 차는 약하게, 작은 차는 세게 씁니다. 차선중앙 보정이 0이면 동작하지 않고, 0보다 크면 그 값을 넘지 않습니다."
+        },
+        "en": {
+          "title": "Lane centring: automatic strength (1)",
+          "descr": "0: use the strength set above as it is. 1: measure the small wheel shake centring causes on this car and set the strength between 50 and 100 % to suit: weaker on a car that shakes more. Does nothing while lane centring is 0, and never exceeds its value."
+        },
+        "zh": {
+          "title": "车道居中修正: 自动强度 (1)",
+          "descr": "0: 直接使用上方设定的强度, 1: 测量居中修正在本车造成的方向盘细微抖动, 将强度自动调整到50~100%之间。抖动大的车用得弱, 抖动小的车用得强。居中修正为0时不工作, 且不会超过其设定值。"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "LanelessCenteringLearned",
+      "group": "레인리스/레인모드",
+      "labels": {
+        "ko": {
+          "title": "차선중앙 보정: 학습된 세기 (80)%",
+          "descr": "'세기 자동'이 배운 값입니다. 양쪽 차선이 또렷한 거의 곧은 길을 36km/h 이상으로 달린 시간이 1분 쌓일 때마다 조금씩 바뀌고 저장됩니다. 모델이나 차를 바꿨으면 80으로 되돌려 다시 배우게 할 수 있습니다."
+        },
+        "en": {
+          "title": "Lane centring: learned strength (80)%",
+          "descr": "What 'automatic strength' has learned. Changes a little, and is saved, for every minute driven above 36 km/h on nearly straight road with both lane lines clear. After changing the model or the car, set it back to 80 to learn again."
+        },
+        "zh": {
+          "title": "车道居中修正: 已学习强度 (80)%",
+          "descr": "“自动强度”学到的值。在两侧车道线清晰、接近直线的道路上以36km/h以上每累计行驶1分钟就会略微变化并保存。更换模型或车辆后, 可改回80重新学习。"
+        }
+      },
+      "min": 50,
+      "max": 100,
+      "default": 80,
+      "step": 5,
+      "displayUnit": "percent",
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "JetlinkLaneChangeBoost",
+      "group": "레인리스/레인모드",
+      "labels": {
+        "ko": {
+          "title": "Jetlink 차선변경 보강 (100)%",
+          "descr": "폰 모델(N16·LS2-nav)의 차선변경 조향(길 굽음을 뺀 부분)을 키웁니다. 100: 사용안함, 170: 1.7배(서울 주행 기록상 내부 모델 수준), 250: 최대. 차선변경 시작 단계에서만, 차선이 보이고 20km/h 이상이며 핸들 조작이 없을 때 동작합니다. 반경 150m보다 급한 커브에서는 끄고 추가 횡가속은 최대 0.6m/s²입니다."
+        },
+        "en": {
+          "title": "Jetlink lane-change boost (100)%",
+          "descr": "Strengthens a phone model's (N16, LS2-nav) lane-change steering (beyond the road's bend). 100: off, 170: 1.7 times (about the internal model on a Seoul drive log), 250: maximum. Only while the change is starting, with a lane line seen, above 20 km/h and no driver steering; off in curves tighter than a 150 m radius, at most 0.6 m/s² added lateral acceleration."
+        },
+        "zh": {
+          "title": "Jetlink 变道增强 (100)%",
+          "descr": "增强手机模型(N16·LS2-nav)的变道转向(去除道路弯曲部分)。100: 关闭, 170: 1.7倍(约等于内部模型), 250: 最大。仅在变道开始阶段、可见车道线、20km/h以上且无驾驶员转向时工作; 半径小于150m的弯道关闭, 额外横向加速度最大0.6m/s²。"
+        }
+      },
+      "min": 100,
+      "max": 250,
+      "default": 100,
+      "step": 10,
+      "displayUnit": "percent",
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "PocketLaneHold",
+      "group": "레인리스/레인모드",
+      "labels": {
+        "ko": {
+          "title": "포켓차로 앞 차로 유지 (0)%",
+          "descr": "1차로 왼쪽에 좌회전 포켓차로가 열려 차로가 벌어질 때, 모델이 벌어진 폭의 가운데로 가는 것을 오른쪽 차선 기준으로 잡아 줍니다. 0: 사용안함, 100: 추가 횡가속 최대 0.5m/s². 오른쪽으로만 보정하며 30km/h 이상, 양쪽 차선과 오른쪽 옆 차로가 보이고 차로 변경·회전·ATC·깜빡이·핸들 조작이 없고 내비가 왼쪽을 안내하지 않을 때만 동작합니다."
+        },
+        "en": {
+          "title": "Keep lane at a pocket (0)%",
+          "descr": "Where a left-turn pocket opens beside lane 1 and the lane widens, keeps the car by the right line instead of the middle of the widened lane. 0: off, 100: up to 0.5 m/s² added lateral acceleration. Only ever steers right; above 30 km/h with both lines and the right neighbour lane seen, no lane change, turn, ATC, blinker or driver steering, and navigation not asking for the left."
+        },
+        "zh": {
+          "title": "左转待转车道口保持车道 (0)%",
+          "descr": "最左车道左侧出现左转附加车道、车道变宽时, 以右侧车道线为准保持原车道, 而不是驶向变宽后的中央。0: 关闭, 100: 额外横向加速度最大0.5m/s²。只向右修正; 30km/h以上、可见两侧车道线及右侧相邻车道、无变道·转弯·ATC·转向灯·驾驶员转向且导航未引导向左时工作。"
+        }
+      },
+      "min": 0,
+      "max": 100,
+      "default": 0,
+      "step": 10,
+      "displayUnit": "percent",
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "TurnCurvGain",
+      "group": "조향튜닝",
+      "labels": {
+        "ko": {
+          "title": "저속 회전 조향 보강 (100)%",
+          "descr": "교차로 좌우회전에서 모델이 요청하는 조향(곡률)을 키웁니다. 100: 사용안함, 120: 1.2배(실주행 기록상 운전자가 더해 준 양의 중앙값), 200: 최대. 22km/h 이하에서 전부, 32km/h 이상에서는 꺼지고, 반경 100m보다 급하게 돌 때만 동작합니다. 레인리스 주행에서만 동작하며(레인 모드로 바꾸지 않음) 차량 조향 한계는 그대로 지킵니다."
+        },
+        "en": {
+          "title": "Slow turn steering boost (100)%",
+          "descr": "Scales the curvature the model asks for in intersection turns. 100: off, 120: 1.2x (median of what drivers added in recorded turns), 200: maximum. Full at or below 22 km/h, off from 32 km/h, and only when turning tighter than a 100 m radius. The car's steering limits still apply."
+        },
+        "zh": {
+          "title": "低速转弯转向增强 (100)%",
+          "descr": "放大路口左右转时模型请求的转向(曲率)。100: 关闭, 120: 1.2倍(实车记录中驾驶员补加量的中位数), 200: 最大。22km/h以下全部生效, 32km/h以上关闭, 仅在转弯半径小于100m时工作。车辆转向限制照常适用。"
+        }
+      },
+      "min": 100,
+      "max": 200,
+      "default": 100,
+      "step": 10,
+      "displayUnit": "percent",
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CurveCurvGain",
+      "group": "조향튜닝",
+      "labels": {
+        "ko": {
+          "title": "중고속 커브 조향 보강 (100)%",
+          "descr": "일반도로·고속도로 커브에서 모델이 요청하는 조향(곡률)을 키웁니다. 100: 사용안함, 110: 1.1배, 120: 1.2배, 150: 최대. 32km/h 이하에서는 꺼지고 32~45km/h에서 점진 적용되며 45km/h부터 전부 적용되고, 반경 560m보다 급한 커브에서 최대가 됩니다. 레인리스 주행에서만, 핸들 조작·차로변경·ATC 회전 중에는 바로 꺼집니다. 더해지는 양은 초당 1m/s²로 오르내리고, 차량 조향 한계와 곡률 제한은 그대로 지킵니다."
+        },
+        "en": {
+          "title": "Curve steering boost (100)%",
+          "descr": "Scales the curvature the model asks for in normal-road and highway bends. 100: off, 110: 1.1x, 120: 1.2x, 150: maximum. Off at or below 32 km/h, ramps in from 32 to 45 km/h, full from 45 km/h, and full only in bends tighter than a 560 m radius. Laneless driving only; gone at once while the driver steers, during a lane change and through an ATC turn. The added amount ramps in at 1 m/s² per second; the car's steering and curvature limits still apply."
+        },
+        "zh": {
+          "title": "中高速弯道转向增强 (100)%",
+          "descr": "放大普通道路与高速弯道中模型请求的转向(曲率)。100: 关闭, 110: 1.1倍, 120: 1.2倍, 150: 最大。32km/h及以下关闭, 32~45km/h逐步生效, 45km/h起全部生效, 仅在半径小于560m的弯道达到最大。仅无车道线模式; 驾驶员转向、变道、ATC转弯时立即关闭。额外量以每秒1m/s²增减, 车辆转向与曲率限制照常适用。"
+        }
+      },
+      "min": 100,
+      "max": 150,
+      "default": 100,
+      "step": 10,
+      "displayUnit": "percent",
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "K9LatLimitUp",
+      "group": "조향튜닝",
+      "labels": {
+        "ko": {
+          "title": "조향 한도 올림 (실험)",
+          "descr": "0 끔(기본): 지금 한도 그대로(횡가속 4.5/3.0, 횡저크 5.0, 곡률 0.2)\n1 켬: 조향 한도를 올립니다. 급커브에서 더 꺾고, 튀면 핸들도 더 크게 움직입니다. carrot-dev 값(횡가속 6.5(80km/h 이하)/4.5(120km/h 이상), 횡저크 7.0, 곡률 0.4). 주행 중에 바꿔도 1초 안에 적용되고, 끌 때는 지금 조향이 기본 한도 안에 들어온 뒤 풀립니다. 차량 토크 한도와 판다 안전 제한은 그대로입니다. 실차 미확인."
+        },
+        "en": {
+          "title": "Steering limit up (experimental)",
+          "descr": "0 Off (default): current limits (lateral accel 4.5/3.0, lateral jerk 5.0, curvature 0.2)\n1 On: raises the limits. Steers more in sharp curves and, if it kicks, the wheel moves more too. carrot-dev values (lateral accel 6.5 at or below 80 km/h / 4.5 from 120 km/h, lateral jerk 7.0, curvature 0.4). Applies within 1 s of changing it while driving; turning off waits until the current steering is inside the normal limits. Car torque limits and panda safety limits unchanged. Not vehicle-validated."
+        },
+        "zh": {
+          "title": "转向限制提高（试验）",
+          "descr": "0 关闭（默认）：保持现有限制（横向加速度4.5/3.0、横向急动度5.0、曲率0.2）\n1 开启：提高转向限制。急弯中转得更多，异常时方向盘也转得更大。carrot-dev数值（横向加速度6.5（80km/h以下）/4.5（120km/h以上）、横向急动度7.0、曲率0.4）。行驶中切换1秒内生效（关闭时等当前转向回到默认限制内）。车辆扭矩限制和panda安全限制不变。未实车验证。"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": "select",
+      "options": {
+        "ko": [
+          "0 끔(기존 그대로)",
+          "1 켬(한도 올림)"
+        ],
+        "en": [
+          "0 Off (existing)",
+          "1 On (limit up)"
+        ],
+        "zh": [
+          "0 关闭（现有）",
+          "1 开启（提高限制）"
+        ]
+      },
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "K9HighTorqueNonlinearLaf",
+      "group": "조향튜닝",
+      "labels": {
+        "ko": {
+          "title": "고토크 비선형 가속계수 (실험)",
+          "descr": "0 끔(기본): 지금처럼 횡가속을 하나의 가속계수로 나눠 조향 토크를 계산합니다.\n1 기존: 원하는 횡가속이 2.0m/s²를 넘는 강한 커브에서 가속계수를 부드럽게 키워 최대 1.35배까지 계산합니다(2.0m/s² 이하 1.0배 그대로, 3.2m/s² 이상 1.35배 유지, 예: 2.1 → 2.84). 고토크에서 실제 차가 모델보다 더 잘 도는 구간이라 미리 409 토크 한도에 닿아 조향 보정 여력을 잃는 것을 늦춥니다. 피드포워드와 P 보정에 같이 적용됩니다.\n2 통합: 1의 비선형 가속계수에 더해, 피드포워드 힘을 0.85(409 한도의 85%)로 제한해 나머지 15%를 P·I 보정 여유로 남기고, 출력이 409 한도(±1.0)에 닿아 포화되면 같은 방향의 적분(I) 누적을 동결합니다(반대 방향 복귀는 허용).\n주행 중 바꿔도 0.1초 안에 적용됩니다. 차량 토크 한도와 판다 안전 제한은 그대로입니다. 실차 미확인."
+        },
+        "en": {
+          "title": "High-torque nonlinear accel factor (experimental)",
+          "descr": "0 Off (default): divides lateral acceleration by one factor for the steering torque as before.\n1 Existing: above 2.0 m/s² of desired lateral acceleration the factor is raised smoothly, up to 1.35x (1.0x at or below 2.0 m/s², held at 1.35x from 3.2 m/s²; e.g. 2.1 → 2.84). At high torque the car answers more than the linear model predicts, so this keeps the model from reaching the 409 torque rail early and losing steering correction room. Applies to the feedforward and the P error together.\n2 Integrated: mode 1 plus the feedforward clipped to 0.85 of the 409 rail (leaving the remaining 15% to the P/I correction), and the integral (I) frozen in the same direction while the output is saturated at the ±1.0 rail (the opposite direction may still unwind).\nA change applies within 0.1 s while driving. Car torque limits and panda safety limits unchanged. Not vehicle-validated."
+        },
+        "zh": {
+          "title": "高扭矩非线性加速度系数（试验）",
+          "descr": "0 关闭（默认）：与现在一样，用一个加速度系数计算转向力矩。\n1 现有：目标横向加速度超过 2.0m/s² 的强弯道中，将加速度系数平滑提高，最多 1.35 倍（2.0m/s² 以下保持 1.0 倍，3.2m/s² 以上保持 1.35 倍，例：2.1 → 2.84）。高扭矩时车辆实际响应高于线性模型，可减缓过早达到 409 力矩上限而失去转向修正余量的问题。同时作用于前馈和 P 修正。\n2 整合：在 1 的非线性加速度系数基础上，将前馈限制为 0.85（409 上限的 85%），把剩余 15% 留给 P·I 修正；当输出达到 409 上限（±1.0）饱和时，冻结同方向的积分(I)累积（允许反方向回退）。\n行驶中切换 0.1 秒内生效。车辆力矩限制与 panda 安全限制不变。未实车验证。"
+        }
+      },
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": "select",
+      "options": {
+        "ko": [
+          "0 끔(기본)",
+          "1 기존(비선형 LAF)",
+          "2 통합(FF 0.85·적분 동결)"
+        ],
+        "en": [
+          "0 Off (default)",
+          "1 Existing (nonlinear LAF)",
+          "2 Integrated (FF 0.85 + integral freeze)"
+        ],
+        "zh": [
+          "0 关闭（默认）",
+          "1 现有（非线性 LAF）",
+          "2 整合（FF 0.85·积分冻结）"
+        ]
+      },
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "AtcLaneChangeNoBsd",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "ATC 차선변경 BSD 없이 허용",
+          "descr": "0: 그쪽 BSD가 이번 주행에서 작동한 뒤에만 ATC가 기존 차로로 자동 차선변경(그 전에는 조향토크 필요, 기본)\n1: BSD 없이도 자동 차선변경(BSD 없는 차, 운전자가 직접 확인)\n포켓차로(새 차로가 생김)는 둘 다 자동"
+        },
+        "en": {
+          "title": "ATC lane change without BSD",
+          "descr": "0: ATC changes into an existing lane by itself only after that side's BSD has worked this drive (a steering nudge before then; default)\n1: by itself without BSD (cars without BSD, the driver watches)\nA turn pocket opening beside the last lane starts by itself either way"
+        },
+        "zh": {
+          "title": "ATC 变道无需 BSD",
+          "descr": "0: 该侧 BSD 本次行驶中工作过后, ATC 才自动变入已有车道 (此前需要转向力矩)\n1: 无 BSD 也自动变道 (无 BSD 车辆, 驾驶员负责)\n转弯专用车道出现时两者都自动"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "AtcLaneCount",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "ATC 차로 수 반영(1)",
+          "descr": "표준노드링크(업데이트 뒤 자동으로 받음)나 TMAP 차로 안내로 좌·우회전과 분기점의 ATC 차선변경 시작 거리를 늘립니다\n0: 끄기(원본: 제한속도별 160~350m)\n1(기본): 옮겨야 할 차로 1개당 제한속도로 AtcLaneChangeTime 초 거리 추가(최대 1000m). 받기 전에는 원본과 같음"
+        },
+        "en": {
+          "title": "ATC lane count(1)",
+          "descr": "With the standard node-link (downloaded after an update) or TMAP lane guidance, ATC starts its lane changes for a turn or a fork earlier on wide roads\n0: off (original: 160-350 m by road limit)\n1 (default): each lane to cross adds AtcLaneChangeTime s of travel at the road limit (up to 1000 m); the original until it is downloaded"
+        },
+        "zh": {
+          "title": "ATC 车道数(1)",
+          "descr": "根据标准节点链路或 TMAP 车道引导, 提前开始左右转和分岔路口的 ATC 变道\n0: 关闭 (原始: 按限速 160~350m)\n1(默认): 每需变一条车道增加按限速行驶 AtcLaneChangeTime 秒的距离 (最多 1000m)"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "AtcLaneChangeTime",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "ATC 차로당 차선변경 시간(8)",
+          "descr": "회전·분기점 전에 차로를 옮길 때 차로 1개당 잡는 시간(제한속도 기준, 초). 클수록 멀리서 시작해 차가 많을 때 틈을 기다릴 여유가 생깁니다\n5: 이전 값\n8(기본): 100km/h 에서 1차로→3차로 출구면 약 500m 앞(원본 350m)"
+        },
+        "en": {
+          "title": "ATC time per lane change(8)",
+          "descr": "Seconds of travel (at the road limit) allowed per lane to cross before a turn or a fork. Larger starts farther back, leaving room to wait for a gap in traffic\n5: the previous value\n8 (default): an exit from lane 1 to lane 3 at 100 km/h starts about 500 m before (original 350 m)"
+        },
+        "zh": {
+          "title": "ATC 每车道变道时间(8)",
+          "descr": "转弯、分岔前每需变一条车道预留的时间 (按限速, 秒)。越大越早开始, 车多时有余地等空档\n5: 以前的值\n8(默认): 100km/h 从 1 车道到 3 车道出口约提前 500m (原始 350m)"
+        }
+      },
+      "min": 3,
+      "max": 15,
+      "default": 8,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "AtcTurnPointShift",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "ATC 회전 지점 보정(1)",
+          "descr": "TMAP 회전 지점 대신 차가 실제로 도는 곳을 기준으로 ATC 회전 단계·회전 감속·회전 끝을 맞춥니다\n0: 끄기(TMAP 지점 그대로)\n1(기본): 좌회전은 10m 앞, 우회전은 7m 뒤를 회전 지점으로 봄 (주행 기록 30회전: 좌회전은 TMAP 지점 약 11m 전, 우회전은 약 6m 뒤에서 꺾기 시작)"
+        },
+        "en": {
+          "title": "ATC turn point shift(1)",
+          "descr": "Places ATC's turn phase, turn speed and turn end where the car turns rather than at TMAP's turn point\n0: off (TMAP's point)\n1 (default): a left turn's point 10 m earlier, a right turn's 7 m later (30 logged turns: left turns began about 11 m before TMAP's point, right turns about 6 m after)"
+        },
+        "zh": {
+          "title": "ATC 转弯点修正(1)",
+          "descr": "以车辆实际转弯位置而非 TMAP 转弯点来安排 ATC 转弯阶段、转弯速度和转弯结束\n0: 关闭\n1(默认): 左转提前 10m, 右转推后 7m"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "AtcMerge",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "ATC 진입로 본선 합류(1)",
+          "descr": "고속도로 진입로(램프)를 지나 본선이 만나는 곳에서, 본선 차로가 옆에 생기면 그쪽으로 한 번 차로 변경합니다. 합류 지점은 표준노드링크(램프 → 본선 링크)로 찾고, 차로 변경은 ATC 차로 변경과 같은 조건(차선 모양·옆 차량·BSD)으로만 시작합니다. BSD를 못 본 차는 핸들을 밀어야 시작하고, 「ATC 차선변경 BSD 없이 허용」(AtcLaneChangeNoBsd)을 1로 두면 운전자가 사각지대를 확인하는 조건으로 혼자 시작합니다. 경로 안내 중에만 동작하며, 가까운 회전·분기 안내가 있으면 그쪽이 먼저입니다\n0: 끄기\n1(기본): 켜기"
+        },
+        "en": {
+          "title": "ATC on-ramp merge(1)",
+          "descr": "Past a highway on-ramp, where it meets the main line, changes one lane into the main line once that lane is beside the car. The merge point comes from the standard node-link (ramp link to main-line link); the change starts only on the ATC lane change checks (lane shape, side car, BSD). A car without BSD seen waits for the driver's nudge, or with AtcLaneChangeNoBsd = 1 starts by itself with the driver as the blind-spot check. Only with route guidance; a near turn or fork comes first\n0: off\n1 (default): on"
+        },
+        "zh": {
+          "title": "ATC 匝道汇入主线(1)",
+          "descr": "驶过高速入口匝道后, 在与主线汇合处主线车道出现在旁边时变道一次进入主线. 汇合点由标准路网(匝道→主线)判断, 变道条件与 ATC 变道相同\n0: 关闭\n1(默认): 开启"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "AtcGapSeek",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "ATC 막힌 차로 양보 감속(0)",
+          "descr": "회전 쪽으로 가는 ATC 차로 변경이 그쪽 사각지대 차량 때문에 2초 넘게 기다리면, 기다리기 시작한 속도보다 12km/h 낮게(최소 20km/h) 속도를 묶어 옆 차가 지나가게 합니다. 차로 변경은 여전히 BSD·차선 조건이 맞을 때만 시작합니다\n0(기본): 끄기\n1: 켜기 (회전 지점 60~600m 앞, 20km/h 이상, 사각지대가 1.5초 비면 풀림, 최대 25초, 가속·브레이크를 밟으면 그 요청에서는 다시 안 함)"
+        },
+        "en": {
+          "title": "ATC ease off when blocked(0)",
+          "descr": "When an ATC lane change toward a turn has waited over 2 s for a car in that side's blind spot, caps the speed 12 km/h below where the wait began (at least 20 km/h) so that car passes. The change still starts only on its own BSD and lane checks\n0 (default): off\n1: on (60-600 m before the turn point, from 20 km/h, ends 1.5 s after the blind spot clears, at most 25 s, and not again for that request once the driver presses gas or brake)"
+        },
+        "zh": {
+          "title": "ATC 变道受阻时减速让行(0)",
+          "descr": "驶向转弯方向的 ATC 变道因该侧盲区有车等待超过 2 秒时, 将速度限制在开始等待时速度以下 12km/h (最低 20km/h), 让旁车先过\n0(默认): 关闭\n1: 开启"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "OnnxComputeMode",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "ONNX 연산 장치",
+          "descr": "차선·BSD ONNX 모델을 어디서 돌릴지 고릅니다. 0: 콤마 CPU(기본). 1: 콤마 GPU(시험). 2: GPU에 10초마다 CPU 비교 진단. 3: Jetlink 앱 기기 — 인식기 묶음이 있으면 차선 모델 대신 Carrot 인식기(차선 색·종류, 정지선, 횡단보도, 장애물)를 앱 GPU에서 돌리고, 앱이 받지 못한 프레임만 콤마 CPU가 기존 차선 모델로 처리합니다. 한 번 고르면 유지되며 바로 적용됩니다."
+        },
+        "en": {
+          "title": "ONNX Compute Device",
+          "descr": "Where the lane and BSD ONNX models run. 0: comma CPU (default). 1: comma GPU (test). 2: GPU with a CPU comparison every 10 s (diagnostic). 3: the Jetlink App's device; with the recognizer bundle installed the Carrot recognizer (lane colour/type, stop line, crosswalk, obstacles) runs on the App's GPU instead of the lane model, and only frames the App does not take run the old lane model on the comma CPU. The choice is kept and applies at once."
+        },
+        "zh": {
+          "title": "ONNX 运算设备",
+          "descr": "选择车道与盲点 ONNX 模型的运行位置。0：comma CPU（默认）。1：comma GPU（测试）。2：GPU 并每 10 秒做一次 CPU 对比诊断。3：Jetlink 应用设备；安装识别器包后在应用 GPU 上运行 Carrot 识别器（车道颜色/类型、停止线、人行横道、障碍物）代替车道模型，仅应用未接收的帧由 comma CPU 运行原车道模型。选择会保存并立即生效。"
+        }
+      },
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": "select",
+      "options": {
+        "ko": [
+          "콤마 CPU",
+          "콤마 GPU (시험)",
+          "GPU + CPU 비교 (진단)",
+          "Jetlink 앱"
+        ],
+        "en": [
+          "comma CPU",
+          "comma GPU (test)",
+          "GPU + CPU comparison (diagnostic)",
+          "Jetlink App"
+        ],
+        "zh": [
+          "comma CPU",
+          "comma GPU（测试）",
+          "GPU + CPU 对比（诊断）",
+          "Jetlink 应用"
+        ]
+      },
+      "risk": "medium",
+      "related": [],
+      "detailParent": "ShareData",
+      "detailSection": "lane",
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "NooLaneLineGuard",
+      "group": "조향일반",
+      "labels": {
+        "ko": {
+          "title": "NOO 차선 실선 자동변경 금지(0)",
+          "descr": "NOO 보조 출력(noo_aux)이 있는 모델(N16 KR NOO2)이 본 차선 종류(약 0.7초 평활)로 실선·노란선 쪽 차선변경을 기다리게 합니다. 점선이 되면 그대로 시작\n0(기본): 끔 — 12-09 실차에서 자동 차선변경 요청의 70~100%를 실선으로 보고 막음\n1: 자동 차선변경(ATC·내비·포켓·carrot 명령)만 막음, 운전자 깜박이는 그대로\n2: 운전자 깜박이 차선변경도 막음\nnoo_aux 가 없거나 끊기면 막지 않음. 기록: nooAux leftLine·rightLine·leftBlock·rightBlock, 추정 차로 laneIndex(기록만). 실차 미검증 시험 기능"
+        },
+        "en": {
+          "title": "NOO lane line guard(0)",
+          "descr": "With a model that has the NOO auxiliary outputs (N16 KR NOO2), lane changes toward a solid or yellow line it sees (smoothed ~0.7 s) wait; they start once the line is dashed\n0 (default): off — on the 12-09 drive it read solid on 70-100% of automatic lane change requests\n1: automatic lane changes only (ATC, navigation, pocket, carrot command); the driver's blinker is unchanged\n2: the driver's blinker lane changes too\nNo block without noo_aux or when it stops. Logged in nooAux: leftLine, rightLine, leftBlock, rightBlock, estimated laneIndex (log only). Experimental, not yet verified on the road"
+        },
+        "zh": {
+          "title": "NOO 实线禁止自动变道(0)",
+          "descr": "带 NOO 辅助输出(noo_aux)的模型(N16 KR NOO2)看到的车道线类型(约0.7秒平滑)为实线·黄线时, 该侧变道等待, 变为虚线后开始\n0(默认): 关 — 12-09实车中70~100%的自动变道请求被判为实线而阻止\n1: 仅阻止自动变道(ATC·导航·转弯口袋·carrot 命令), 驾驶员转向灯不变\n2: 驾驶员转向灯变道也阻止\n没有 noo_aux 或中断时不阻止。记录: nooAux leftLine·rightLine·leftBlock·rightBlock, 估计车道 laneIndex(仅记录)。未经实车验证的试验功能"
+        }
+      },
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CanfdBvmView",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "계기판 사각지대 카메라 보기",
+          "descr": "0: 끔, 1: 왼쪽, 2: 오른쪽, 3: 양쪽(7 전송, 실차 무반응), 4: 왼쪽·오른쪽 번갈아(간격은 '사각지대 카메라 교대 간격', 기본 1초, 최소 0.2초), 11~16: 0x400 byte4에 1~6을 그대로(차는 좌 1~3, 우 4~6). 깜빡이를 켜지 않고 계기판 사각지대 카메라 화면만 띄웁니다. 뷰 상태 메시지(0x400 byte4)를 순정과 같은 5Hz로 대신 보냅니다. 화면 표시 전용이며 조향·제동과 무관합니다. 계기판 카메라 창은 하나뿐이라 양쪽 동시 표시는 안 됩니다. 재부팅하면 0."
+        },
+        "en": {
+          "title": "Cluster Blind-Spot Camera View",
+          "descr": "0: Off, 1: Left, 2: Right, 3: Both (sends 7, no reaction on the car), 4: Left and right alternating (interval: Blind-Spot Camera Alternate Interval, default 1 s), 11..16: byte 4 of 0x400 = 1..6 as-is (the car uses 1..3 left, 4..6 right). Shows the cluster blind-spot camera without turning the blinker on by sending the view status message (0x400 byte 4) at the stock 5 Hz. Display only, unrelated to steering or braking. The cluster has a single camera window, so both sides cannot be shown at once. Resets to 0 on reboot."
+        },
+        "zh": {
+          "title": "仪表盘盲区摄像头画面",
+          "descr": "0: 关闭, 1: 左, 2: 右, 3: 两侧(发送 7，实车无反应), 4: 左右交替(间隔见「盲区摄像头交替间隔」，默认 1 秒)，11~16: 0x400 第4字节原样写入 1~6(车辆左 1~3、右 4~6)。不打开转向灯，只显示仪表盘盲区摄像头画面，方法是以原厂同样的 5Hz 代发画面状态消息(0x400 第4字节)。仅用于显示，与转向、制动无关。仪表盘只有一个摄像头窗口，无法同时显示两侧。重启后恢复为 0。"
+        }
+      },
+      "min": 0,
+      "max": 16,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CanfdBvmAltTime",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "사각지대 카메라 교대 간격",
+          "descr": "'계기판 사각지대 카메라 보기' 4(왼쪽·오른쪽 번갈아)에서 한쪽을 보여주는 시간, 0.1초 단위. 2(0.2초, 최소)~100(10초), 기본 10(1초). 0.2초가 최소인 이유: 순정과 같은 5Hz로만 보내기 때문(더 빠르면 같은 ID 충돌 위험). 바로 적용됩니다."
+        },
+        "en": {
+          "title": "Blind-Spot Camera Alternate Interval",
+          "descr": "Time each side is shown in Cluster Blind-Spot Camera View mode 4 (left/right alternating), in 0.1 s. 2 (0.2 s, minimum)..100 (10 s), default 10 (1 s). 0.2 s is the floor because the frame is sent at the stock 5 Hz only (faster risks a same-ID collision). Applies immediately."
+        },
+        "zh": {
+          "title": "盲区摄像头交替间隔",
+          "descr": "仪表盘盲区摄像头画面模式 4(左右交替)中每侧显示的时间，单位 0.1 秒。2(0.2 秒，最小)~100(10 秒)，默认 10(1 秒)。最小 0.2 秒是因为只以原厂相同的 5Hz 发送(更快会有同 ID 冲突风险)。立即生效。"
+        }
+      },
+      "min": 2,
+      "max": 100,
+      "default": 10,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CanfdBvmReverse",
+      "group": "시작",
+      "labels": {
+        "ko": {
+          "title": "후진 때 사각지대 카메라",
+          "descr": "후진(R)하면 계기판에 고른 쪽 사각지대 카메라를 띄웁니다. R에서 빼면 원래대로 돌아갑니다.\nCAN-FD 차 중 사각지대 카메라(BVM)가 있는 차. 바로 적용됩니다.\nR에서는 「계기판 사각지대 카메라 보기」보다 이 설정이 먼저입니다."
+        },
+        "en": {
+          "title": "Blind-spot camera in reverse",
+          "descr": "In reverse (R) the cluster shows the chosen side's blind-spot camera. Leaving R returns to normal.\nCAN-FD cars with a blind-spot camera (BVM). Applies immediately.\nIn R this setting wins over \"Cluster Blind-Spot Camera View\"."
+        },
+        "zh": {
+          "title": "倒车时显示盲区摄像头",
+          "descr": "倒车(R)时在仪表盘显示所选一侧的盲区摄像头。离开 R 后恢复原状。\n带盲区摄像头(BVM)的 CAN-FD 车。立即生效。\n在 R 挡时本设置优先于「仪表盘盲区摄像头画面」。"
+        }
+      },
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": {
+        "ko": [
+          "끔",
+          "왼쪽",
+          "오른쪽"
+        ],
+        "en": [
+          "Off",
+          "Left",
+          "Right"
+        ],
+        "zh": [
+          "关闭",
+          "左",
+          "右"
+        ]
+      },
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "RadarCutInLoadShed",
+      "group": "레이더설정",
+      "labels": {
+        "ko": {
+          "title": "[주의] 레이더 과부하 때 끼어들기 계산 줄이기",
+          "descr": "빗길·정체에서 「장치 프로세스 동작오류」 또는 「장치 프로세스 통신속도 오류」(radarState)로 수동운전 알람이 뜨는 차만 켜세요. 그 외에는 켜지 마세요.\n주의: 레이더 처리가 밀리는 동안 끼어드는 차 감지가 조금 늦을 수 있습니다."
+        },
+        "en": {
+          "title": "[Caution] Shed radar cut-in work under overload",
+          "descr": "Turn on only if your car shows the \"Communication Issue Between Processes\" or \"Low Communication Rate Between Processes\" (radarState) take-over alarm in rain or traffic jams. Leave it off otherwise.\nCaution: while radar processing falls behind, cut-in detection may be slightly late."
+        },
+        "zh": {
+          "title": "[注意] 雷达过载时减少切入计算",
+          "descr": "仅在雨天·拥堵时因「进程通信错误」或「进程通信速率错误」(radarState)出现接管警报的车辆开启。其他情况请勿开启。\n注意: 雷达处理滞后期间，加塞车辆的检测可能稍有延迟。"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": "toggle",
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "StopGoLongAssist",
+      "group": "차량간격",
+      "labels": {
+        "ko": {
+          "title": "정차·출발 롱컨 보정",
+          "descr": "앞차 뒤에서 감속·정지·출발을 보정합니다.\n0: 끔\n1: 감속·정지 보정\n2: 1 + 앞차 출발 시 바로 따라감\n3: 2 + 부드러운 정지(조금 더 가까이 설 수 있음)"
+        },
+        "en": {
+          "title": "Stop & go longitudinal assist",
+          "descr": "Corrects slowing, stopping and starting behind a lead car.\n0: Off\n1: Slowing and stopping correction\n2: 1 + follows at once when the lead car pulls away\n3: 2 + soft stop (may stop a little closer)"
+        },
+        "zh": {
+          "title": "停车·起步纵向辅助",
+          "descr": "修正跟随前车时的减速·停车·起步。\n0: 关闭\n1: 减速·停车修正\n2: 1 + 前车起步时立即跟随\n3: 2 + 柔和停车(可能停得稍近)"
+        }
+      },
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "StopGoStopStrength",
+      "group": "차량간격",
+      "labels": {
+        "ko": {
+          "title": "정차·출발 보정: 정차 강도(5)",
+          "descr": "정차·출발 롱컨 보정(StopGoLongAssist >= 1)의 근접 감속·정지 보정 강도를 0~10단계로 조절합니다.\n0: 정차 보정 끔\n5: 기본값(기존 기준 강도 100%, 근접 추가 차간 0.3초 / 정지 가드 최대 -1.5 m/s²)\n1~4: 약하게 / 6~10: 강하게(10단계: 추가 차간 0.6초 / 정지 가드 최대 -2.5 m/s²)"
+        },
+        "en": {
+          "title": "Stop & Go Assist: Stop Strength (5)",
+          "descr": "Adjusts close-gap braking and stop-guard strength for StopGoLongAssist (>= 1) from 0 to 10.\n0: Stop assist off\n5: Default (100% baseline: +0.3 s close-gap TF, -1.5 m/s² stop guard)\n1-4: Softer / 6-10: Stronger (10: +0.6 s TF, -2.5 m/s² stop guard)"
+        },
+        "zh": {
+          "title": "停车·起步辅助：停车强度 (5)",
+          "descr": "将 StopGoLongAssist(>=1) 的近距减速与停车修正强度在 0~10 级内调节。\n0: 关闭停车修正\n5: 默认值(原基准 100%，近距附加车距 0.3 秒 / 停车保护上限 -1.5 m/s²)\n1~4: 较弱 / 6~10: 较强(10 级: 0.6 秒 / -2.5 m/s²)"
+        }
+      },
+      "min": 0,
+      "max": 10,
+      "default": 5,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "StopGoStartStrength",
+      "group": "차량간격",
+      "labels": {
+        "ko": {
+          "title": "정차·출발 보정: 출발 강도(5)",
+          "descr": "정차·출발 롱컨 보정(StopGoLongAssist >= 2)의 앞차 출발 추종 가속·jerk 강도를 0~10단계로 조절합니다.\n0: 출발 보정 끔\n5: 기본값(기존 기준 강도 100%, 출발 가속 1.2 m/s² / 출발 jerk 상한 3.0)\n1~4: 부드럽게 / 6~10: 빠르게(10단계: 최대 2.2 m/s² 이내·플래너 상한 준수 / jerk 상한 5.0)"
+        },
+        "en": {
+          "title": "Stop & Go Assist: Departure Strength (5)",
+          "descr": "Adjusts departure acceleration and jerk boost strength for StopGoLongAssist (>= 2) from 0 to 10.\n0: Departure assist off\n5: Default (100% baseline: 1.2 m/s² target accel, 3.0 departure jerk)\n1-4: Gentler / 6-10: Quicker (10: up to 2.2 m/s² within planner accel_max, 5.0 jerk)"
+        },
+        "zh": {
+          "title": "停车·起步辅助：起步强度 (5)",
+          "descr": "将 StopGoLongAssist(>=2) 的前车起步跟随加速与加加速度强度在 0~10 级内调节。\n0: 关闭起步修正\n5: 默认值(原基准 100%，起步加速度 1.2 m/s² / 起步 jerk 上限 3.0)\n1~4: 更柔和 / 6~10: 更迅速(10 级: 最高 2.2 m/s² 且受规划上限约束 / jerk 上限 5.0)"
+        }
+      },
+      "min": 0,
+      "max": 10,
+      "default": 5,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "AutoCurveSpeedTurnLowerLimit",
+      "group": "감속제어",
+      "labels": {
+        "ko": {
+          "title": "교차로 회전 최저속도(0)",
+          "descr": "ATC가 교차로 좌/우회전 단계(회전 지점 약 43~60m 전부터 지난 뒤 8초)일 때만 커브·경로 감속의 최저속도를 이 값으로 낮춥니다. 0이면 끔(커브속도 최저속도를 그대로 사용). 일반 커브에는 영향이 없습니다."
+        },
+        "en": {
+          "title": "Intersection turn minimum speed(0)",
+          "descr": "Only while ATC is in an intersection left/right turn (from about 43-60 m before the turn point until 8 s after), the curve and route slowing floor drops to this value. 0 = off (the curve minimum speed applies). Ordinary curves are unchanged."
+        },
+        "zh": {
+          "title": "路口转弯最低速度 (0)",
+          "descr": "仅在 ATC 处于路口左/右转阶段（转弯点前约 43-60 米至通过后 8 秒）时，将弯道与路线减速的最低速度降至此值。0 为关闭（沿用弯道最低速度）。普通弯道不受影响。"
+        }
+      },
+      "min": 0,
+      "max": 200,
+      "default": 0,
+      "step": 1,
+      "displayUnit": "speedKph",
+      "control": null,
+      "options": null,
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "NooSignalStop",
+      "group": "감속제어",
+      "labels": {
+        "ko": {
+          "title": "NOO 신호 정지선 정차(1)",
+          "descr": "NOO 보조 출력(noo_aux)이 있는 모델일 때 모델이 본 신호등 색과 정지선 거리로 정지선 앞에 멈춥니다\n1(기본): 켬. 빨강(확률 0.9 이상)이 0.2초·4프레임 이어지고, 3번 이어 본 정지선이 80m 안이며 3m/s² 이내로 설 수 있으면 정지선 2m 앞을 목표로 감속·정차(너무 가까우면 시작 안 함), 초록이 0.5초 이어지면 해제. 가속을 밟으면 그 신호만 해제되고 빨강 3초 없음·초록·그 정지선 지나 30m 이후에 다시 잡음(브레이크는 해제 아님). 회전 안내는 이 정지선의 교차로일 때만: 좌회전·유턴은 화살표면 초록, 화살표 없는 직진 초록은 빨강, 우회전은 신호 무시\n0: 끔\nnoo_aux 가 없는 모델에서는 아무 일도 하지 않음. 기록: nooAux(모델 값), nooStop(결정). 실차 미검증 시험 기능"
+        },
+        "en": {
+          "title": "NOO signal stop line(1)",
+          "descr": "With a model that has the NOO auxiliary outputs (noo_aux), stop before the stop line using the model's traffic light colour and stop line distance\n1 (default): on. Red (probability 0.9) for 0.2 s and 4 frames with a stop line seen three times within 80 m and stoppable within 3 m/s² decelerates to 2 m before the line and holds (too close is not started); green for 0.5 s releases. The gas releases that light only, taken again after 3 s without red, a green, or 30 m past its line (the brake is not a release). Turn guidance only at this line's intersection: a left turn or U-turn counts the left arrow as green and a straight green without it as red; a right turn ignores the light\n0: off\nDoes nothing with models without noo_aux. Logged as nooAux (model values) and nooStop (decision). Experimental, not yet verified on the road"
+        },
+        "zh": {
+          "title": "NOO 信号停止线停车(1)",
+          "descr": "模型带 NOO 辅助输出(noo_aux)时, 用模型看到的信号灯颜色和停止线距离在停止线前停车\n1(默认): 开。红灯(概率0.9以上)持续0.2秒且4帧, 连续3次看到的停止线在80米内且3m/s²以内能停下时, 减速并停在停止线前2米(太近不启动), 绿灯持续0.5秒解除。踩油门只解除当前信号, 3秒无红灯、确认绿灯或驶过该停止线30米后重新识别(刹车不解除)。转弯导航仅在本停止线路口使用: 左转·掉头有箭头视为绿灯, 无箭头的直行绿灯视为红灯, 右转忽略信号\n0: 关\n没有 noo_aux 的模型不起作用。记录: nooAux(模型值)、nooStop(决定)。未经实车验证的试验功能"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "NooLightVision",
+      "group": "감속제어",
+      "labels": {
+        "ko": {
+          "title": "NOO 신호 인식기(1)",
+          "descr": "NOO 신호 정지선 정차가 쓰는 신호등 색을 NOO 모델 대신 별도 신호 인식기로 봅니다(Jetlink 앱 필요)\n1(기본): 켬. 0.4초마다 도로·광각 카메라 위쪽을 앱으로 보내 작은 신호등 검출기와 색 분류기로 내 신호를 고르고, 1초 안 결과면 그 색을 씀. 빨강은 두 번 이어 봐야 인정, 크기가 비슷한 다른 신호와 색이 다르면 색 없음. 앱이 없거나 결과가 늦으면 NOO 모델의 신호로 돌아감\n0: 끔(NOO 모델의 신호만)\n기록: nooAux lightSource·visionLight·visionAge, xiaoge light. 실차 미검증 시험 기능"
+        },
+        "en": {
+          "title": "NOO traffic light recognizer(1)",
+          "descr": "The traffic light colour NOO signal stop uses comes from a separate light recognizer instead of the NOO model (needs the Jetlink App)\n1 (default): on. Every 0.4 s the top of the road and wide cameras goes to the App, where a small light detector and a colour classifier pick my light; a result under 1 s old replaces the model's colour. A red counts once seen twice in a row; another light as big in another colour means no colour. Without the App or with late results the NOO model's light is used\n0: off (the NOO model's light only)\nLogged as nooAux lightSource, visionLight, visionAge and xiaoge light. Experimental, not yet verified on the road"
+        },
+        "zh": {
+          "title": "NOO 信号灯识别器(1)",
+          "descr": "NOO 信号停止线停车使用的信号灯颜色改由独立的信号灯识别器判断, 不用 NOO 模型(需要 Jetlink 应用)\n1(默认): 开。每0.4秒把前方和广角摄像头上部发送到应用, 由小型信号灯检测器和颜色分类器选出本车道信号, 1秒内的结果代替模型颜色。红灯需连续两次看到才确认, 大小相近的其他信号颜色不同时视为无颜色。没有应用或结果太晚时使用 NOO 模型的信号\n0: 关(只用 NOO 模型的信号)\n记录: nooAux lightSource·visionLight·visionAge, xiaoge light。未经实车验证的试验功能"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
+      "risk": "high",
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "CarrotWebMode",
+      "group": "화면",
+      "labels": {
+        "ko": {
+          "title": "당근웹 선택(1)",
+          "descr": "당근웹 버전 선택\n0: 기존 당근웹(복구용)\n1: 새 당근웹(기본)\n재부팅 후 같은 주소에서 사용. AR 표시와 외부 터미널 원격 지원은 기존 웹에서만 제공"
+        },
+        "en": {
+          "title": "Carrot Web Version(1)",
+          "descr": "Choose the web interface.\n0: Legacy (recovery)\n1: Modern (default)\nReboot and reopen the same address. AR overlays and external terminal support require Legacy."
+        },
+        "zh": {
+          "title": "网页版本(1)",
+          "descr": "选择网页版本。\n0: 经典（恢复用）\n1: 现代（默认）\n重启后使用原地址。仅经典版支持 AR 叠加和外部终端远程支持。"
+        }
+      },
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "step": 1,
+      "displayUnit": null,
+      "control": "select",
+      "options": {
+        "ko": [
+          "0 레거시",
+          "1 모던"
+        ],
+        "en": [
+          "0 Legacy",
+          "1 Modern"
+        ],
+        "zh": [
+          "0 经典",
+          "1 现代"
+        ]
+      },
+      "risk": null,
+      "related": [],
+      "detailParent": null,
+      "detailSection": null,
+      "searchOnly": false,
+      "zeroLabel": null
+    },
+    {
+      "name": "JetsonHudFps",
+      "group": "외부 HUD",
+      "labels": {
+        "ko": {
+          "title": "젯슨 HUD FPS(10)",
+          "descr": "젯슨 USB HUD의 목표 프레임입니다. 5~30, 기본 10.\n변경하면 실행 중인 HUD에 1초 안에 적용됩니다."
+        },
+        "en": {
+          "title": "Jetson HUD FPS(10)",
+          "descr": "Target frame rate of the Jetson USB HUD. 5-30, default 10.\nChanges apply to the running HUD within 1 second."
+        },
+        "zh": {
+          "title": "Jetson HUD FPS(10)",
+          "descr": "Jetson USB HUD 的目标帧率。5~30，默认 10。\n更改会在 1 秒内应用到正在运行的 HUD。"
+        }
+      },
+      "min": 5,
+      "max": 30,
+      "default": 10,
+      "step": 1,
+      "displayUnit": null,
+      "control": null,
+      "options": null,
       "risk": null,
       "related": [],
       "detailParent": null,

@@ -32,7 +32,7 @@ export { updatePreferences } from './preferences.ts';
 export { updateSetting } from './settings.ts';
 export { connectStream, expireStream, reduceStream, type StreamState, type StreamTopic } from './stream.ts';
 export {
-  clearVisionConfig, saveVisionConfig, saveVisionSettings, visionConfig, visionFailure, visionSnapshot, visionStatus,
+  clearVisionConfig, saveVisionConfig, saveVisionComputeMode, saveVisionSettings, visionConfig, visionFailure, visionSnapshot, visionStatus,
   type VisionConfig, type VisionPoint, type VisionSettings, type VisionStatus,
 } from './vision.ts';
 export type { operations, paths } from './schema.ts';
@@ -111,6 +111,11 @@ export type SystemSnapshot = components['schemas']['SystemSnapshot'];
 export type ModelSnapshot = components['schemas']['ModelSnapshot'];
 export type ModelGroup = components['schemas']['ModelGroup'];
 export type ModelChoice = components['schemas']['ModelChoice'];
+export type JetsonOption = components['schemas']['JetsonOption'];
+export type JetsonSelection = components['schemas']['JetsonSelection'];
+export type ControlModeStatus = components['schemas']['ControlModeStatus'];
+export type ControlModePatch = components['schemas']['ControlModePatch'];
+export type KovaSwitchPatch = components['schemas']['KovaSwitchPatch'];
 export type GpuStatus = components['schemas']['GpuStatus'];
 export type JetlinkStatus = components['schemas']['JetlinkStatus'];
 export type ModelSelection = components['schemas']['ModelSelection'];

@@ -153,7 +153,7 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         // command execution stays an isolated trial. Only the installed app's
         // move of existing grants to a new address is needed here.
         restore_assistant: true,
-        models: Some(ModelFiles::new(system, &models, &catalog)),
+        models: Some(ModelFiles::new(system, &models, &catalog).with_repository(&repository)),
         write_models: true,
         guide: TrainingGuide::open(&assets.join("training")).ok(),
         obd: Some(Obd::new(shared.join("obd_diag"), true)),

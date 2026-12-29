@@ -47,6 +47,37 @@ impl SettingsWriter {
         }
         Ok(())
     }
+
+    /// Write an integer parameter that is not in the settings catalog (a controller
+    /// switch or model index). The caller selects the fixed key.
+    pub fn put_param(&self, key: &str, value: &str) -> Result<(), WriteError> {
+        if !valid_key(key)
+            || key == "DriverMonitoringEnabled"
+            || key == LANGUAGE_KEY
+            || value.len() as u64 > MAX_SETTING_INT
+            || value.parse::<i64>().is_err()
+        {
+            return Err(WriteError::Forbidden);
+        }
+        let size = value.len() as u64;
+        replace(&self.root, &self.params.0, key, value)?;
+        if self.params.value(key, size)? != value.as_bytes() {
+            return Err(WriteError::Unavailable);
+        }
+        Ok(())
+    }
+
+    /// Remove a non-catalog parameter. Readback confirms it is gone.
+    pub fn remove_param(&self, key: &str) -> Result<(), WriteError> {
+        if !valid_key(key) || key == LANGUAGE_KEY {
+            return Err(WriteError::Forbidden);
+        }
+        self.params.remove_key(key)?;
+        match self.params.value(key, 1) {
+            Err(ReadError::MissingKey | ReadError::MissingFile) => Ok(()),
+            _ => Err(WriteError::Unavailable),
+        }
+    }
 }
 
 fn validate(key: &str, value: &str) -> Result<(), WriteError> {

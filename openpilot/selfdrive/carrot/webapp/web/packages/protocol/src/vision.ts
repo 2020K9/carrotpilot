@@ -56,6 +56,9 @@ export type VisionStatus = Pick<VisionSettings, 'threshold' | 'smoothingSeconds'
     };
     inference: Inference;
   };
+  /** Present when the service runs anything other than CPU (our OnnxComputeMode). */
+  computeMode?: number;
+  compute?: { road: unknown; wide: unknown } | null;
 };
 
 function inRange(value: unknown, min = 0, max = Number.MAX_VALUE): value is number {
@@ -128,7 +131,11 @@ function isStatus(value: unknown): value is VisionStatus {
     && object(imageSide) && sideResult(imageSide.left) && sideResult(imageSide.right)
     && object(vehicleSide) && sideResult(vehicleSide.left) && sideResult(vehicleSide.right)
     && object(value.inference) && inference(value.inference) && timestamp(value.inference.updatedMonoTimeNanos)
-    && age(value.lastInferenceAgeSeconds) && laneStatus(value.lane);
+    && age(value.lastInferenceAgeSeconds) && laneStatus(value.lane)
+    && (value.computeMode === undefined || (inRange(value.computeMode, 0, 3) && Number.isInteger(value.computeMode)))
+    && (value.compute === undefined || value.compute === null
+      || (object(value.compute) && 'road' in value.compute && 'wide' in value.compute
+        && [value.compute.road, value.compute.wide].every(part => part == null || object(part))));
 }
 
 class VisionUnavailable extends HttpError {
@@ -175,7 +182,8 @@ async function checkStatus(response: Response, mime: string | undefined, signal:
 }
 
 function request<T>(method: 'get' | 'post' | 'delete', endpoint: 'status' | 'settings' | 'config',
-  signal: AbortSignal, valid: (value: unknown) => value is T, body?: VisionConfig | Partial<VisionSettings>) {
+  signal: AbortSignal, valid: (value: unknown) => value is T,
+  body?: VisionConfig | Partial<VisionSettings> | { computeMode: number }) {
   const url = new URL(`/xiaoge/api/${endpoint}`, location.origin);
   return exchange(method, url, { signal, timeoutMs, body }, async (response, mime, active) => {
     await checkStatus(response, mime, active, false);
@@ -213,6 +221,12 @@ export async function saveVisionConfig(config: VisionConfig, signal: AbortSignal
 
 export async function clearVisionConfig(signal: AbortSignal): Promise<void> {
   await request('delete', 'config', signal, (v): v is { success: true } => object(v) && v.success === true);
+}
+
+// Our xiaoge service persists OnnxComputeMode and returns the refreshed status.
+export function saveVisionComputeMode(computeMode: number, signal: AbortSignal) {
+  if (!inRange(computeMode, 0, 3) || !Number.isInteger(computeMode)) throw new HttpError('invalid');
+  return request('post', 'settings', signal, isStatus, { computeMode });
 }
 
 export async function saveVisionSettings(settings: Partial<VisionSettings>, signal: AbortSignal) {

@@ -10,6 +10,26 @@ pub struct ModelSnapshot {
     pub gpu: Option<GpuStatus>,
     /// Absent when no external host has been involved.
     pub jetlink: Option<JetlinkStatus>,
+    /// The model the comma asks a Jetson Orin to run.
+    pub jetson: JetsonSelection,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct JetsonSelection {
+    pub current: String,
+    pub options: Vec<JetsonOption>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct JetsonOption {
+    pub id: String,
+    pub name: String,
+    /// SHA-256 of the ONNX the Jetson runs for this choice, when fixed.
+    pub sha256: Option<String>,
+    /// Trial model, marked as such in the picker.
+    pub trial: bool,
 }
 
 #[derive(Serialize)]
@@ -28,6 +48,8 @@ pub struct ModelChoice {
     pub name: String,
     pub noo: bool,
     pub jetson_only: bool,
+    /// False when an internal driving bundle is not installed on this device.
+    pub available: bool,
     pub size: Option<u64>,
     /// Full-sized local file only. Validation and loading belong to modeld.
     pub downloaded: bool,
@@ -139,6 +161,7 @@ pub struct JetlinkStatus {
 pub enum ModelKind {
     Internal,
     External,
+    Jetson,
 }
 
 #[derive(Deserialize)]

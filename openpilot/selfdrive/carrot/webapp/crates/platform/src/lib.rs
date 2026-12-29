@@ -30,7 +30,7 @@ pub use params::{Destination, DestinationSnapshot, SshKeys, StockControl, Traini
 pub use state::{StateFile, StateFiles, lock_exclusive};
 pub use web_settings::{UploadKey, UploadUrl, WebSettings};
 
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{AtFlags, Mode, OFlags, open, openat, unlinkat};
 use rustix::io::Errno;
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
@@ -104,6 +104,17 @@ impl Directory {
             return Err(ReadError::TooLarge);
         }
         Ok((bytes, metadata))
+    }
+
+    fn unlink(&self, name: &str) -> Result<(), ReadError> {
+        if Path::new(name).file_name() != Some(name.as_ref()) {
+            return Err(ReadError::InvalidPath);
+        }
+        match unlinkat(&self.0, name, AtFlags::empty()) {
+            Ok(()) => Ok(()),
+            Err(Errno::NOENT) => Err(ReadError::MissingFile),
+            Err(error) => Err(error.into()),
+        }
     }
 
     fn open_regular(&self, name: &str) -> Result<(File, Metadata), ReadError> {

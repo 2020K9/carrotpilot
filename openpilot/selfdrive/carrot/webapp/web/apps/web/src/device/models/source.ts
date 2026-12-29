@@ -1,14 +1,15 @@
 import { createEffect, createSignal } from 'solid-js';
 import {
-  apiJson, createMemory, HttpError, supportsFeature, type Capabilities, type GpuStatus, type ModelChoice,
-  type ModelGroup, type ModelSnapshot, type paths,
+  apiJson, createMemory, HttpError, supportsFeature, type Capabilities, type GpuStatus, type JetsonOption,
+  type ModelChoice, type ModelGroup, type ModelSnapshot, type paths,
 } from '@carrot/protocol';
 
 const models = '/api/v1/system/models' satisfies keyof paths;
 const retry = '/api/v1/system/models/retry' satisfies keyof paths;
-export type Kind = 'external' | 'internal';
+export type Kind = 'external' | 'internal' | 'jetson';
 export type Change =
-  | { kind: Kind; choice: ModelChoice; expected: string }
+  | { kind: 'external' | 'internal'; choice: ModelChoice; expected: string }
+  | { kind: 'jetson'; choice: JetsonOption; expected: string }
   | { kind: 'retry'; key: string };
 type Failure = 'conflict' | 'forbidden' | 'failed';
 type Outcome = { kind: Change['kind']; state: 'saved' | Failure };
@@ -22,11 +23,24 @@ function validGroup(group: ModelGroup) {
   for (const item of group.options) {
     if (!item || typeof item.id !== 'string' || !item.id || ids.has(item.id)
       || typeof item.name !== 'string' || !item.name || typeof item.noo !== 'boolean'
-      || typeof item.jetson_only !== 'boolean' || typeof item.downloaded !== 'boolean' || !bytes(item.partial_bytes)
+      || typeof item.jetson_only !== 'boolean' || typeof item.available !== 'boolean'
+      || typeof item.downloaded !== 'boolean' || !bytes(item.partial_bytes)
       || (item.size != null && !bytes(item.size)) || (item.jetson_bytes != null && !bytes(item.jetson_bytes))) return false;
     ids.add(item.id);
   }
   return true;
+}
+
+function validJetson(jetson: ModelSnapshot['jetson']) {
+  if (!jetson || typeof jetson.current !== 'string' || !Array.isArray(jetson.options)) return false;
+  const ids = new Set<string>();
+  for (const item of jetson.options) {
+    if (!item || typeof item.id !== 'string' || !item.id || ids.has(item.id)
+      || typeof item.name !== 'string' || !item.name || typeof item.trial !== 'boolean'
+      || !optionalText(item.sha256)) return false;
+    ids.add(item.id);
+  }
+  return ids.has('default');
 }
 
 function validate(data: ModelSnapshot) {
@@ -41,7 +55,8 @@ function validate(data: ModelSnapshot) {
       || (gpu.recovery != null && typeof gpu.recovery.state !== 'string')))
     || (data.jetlink != null && (typeof data.jetlink.host !== 'string' || typeof data.jetlink.state !== 'string'
       || typeof data.jetlink.severity !== 'string' || !Array.isArray(data.jetlink.addresses)
-      || !data.jetlink.addresses.every(address => typeof address === 'string'))))
+      || !data.jetlink.addresses.every(address => typeof address === 'string')))
+    || !validJetson(data.jetson))
     throw new Error('Invalid model snapshot');
   return data;
 }
@@ -64,7 +79,7 @@ async function submit(change: Change): Promise<ModelSnapshot | Failure> {
     }
     const { kind, expected, choice } = change;
     const data = validate(await apiJson('patch', models, { body: { kind, expected, id: choice.id } }));
-    return data[kind].pending === choice.id ? data : 'conflict';
+    return (kind === 'jetson' ? data.jetson.current === choice.id : data[kind].pending === choice.id) ? data : 'conflict';
   } catch (error) {
     if (error instanceof HttpError && error.status === 409) return 'conflict';
     if (error instanceof HttpError && error.status === 403) return 'forbidden';
@@ -178,10 +193,15 @@ export function createModelSource(features: () => Capabilities | undefined, pane
     const data = snapshot();
     const signal = visit?.signal;
     if (busy() || pending || !change || !data || !signal || signal.aborted) return;
-    if (change.kind === 'retry'
-      ? !canRetry() || retryKey(data.gpu) !== change.key
-      : !canSelect() || data[change.kind].pending !== change.expected || change.choice.id === change.expected
-        || !data[change.kind].options.includes(change.choice)) return;
+    const choice = change.kind === 'retry' ? undefined : change.choice;
+    const allowed = change.kind === 'jetson'
+      ? canSelect() && data.jetson.current === change.expected
+        && choice!.id !== change.expected && data.jetson.options.some(item => item.id === choice!.id)
+      : change.kind === 'retry'
+        ? canRetry() && retryKey(data.gpu) === change.key
+        : canSelect() && data[change.kind].pending === change.expected && change.choice.id !== change.expected
+          && data[change.kind].options.includes(change.choice);
+    if (!allowed) return;
     setPreview(undefined);
     setBusy(true);
     setTask(change);

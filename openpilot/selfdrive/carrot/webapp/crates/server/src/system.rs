@@ -14,6 +14,7 @@ pub struct SystemSource(Arc<Host>);
 
 struct Host {
     files: SystemFiles,
+    models: carrot_platform::models::ModelFiles,
     modem: modem::ModemSource,
 }
 
@@ -22,6 +23,7 @@ impl SystemSource {
     pub fn new(root: &Path, models: &Path, catalog: &Path) -> Self {
         Self(Arc::new(Host {
             files: SystemFiles::new(root, models, catalog),
+            models: carrot_platform::models::ModelFiles::new(root, models, catalog),
             modem: modem::ModemSource::new(root),
         }))
     }
@@ -51,13 +53,19 @@ fn read<T>(failed: &mut Vec<String>, field: &str, result: Result<T, ReadError>) 
 }
 
 /// Which of the two boot selections to name. A loading GPU already counts.
-fn boot_model(params: &Params, files: &SystemFiles) -> Result<Option<String>, ReadError> {
+/// Our drivingd selects its own model by the `InternalDrivingModel` index.
+fn boot_model(params: &Params, host: &SystemSource) -> Result<Option<String>, ReadError> {
+    use carrot_platform::models::InternalDriving;
     let flag = |name| params.setting_int(name).ok().map(|value| value == 1);
     let gpu = match (flag("UsbGpuActive"), flag("UsbGpuLoading")) {
         (Some(true), _) | (_, Some(true)) => Some(true),
         (active, _) => active,
     };
-    files.boot_model(files.external_model(gpu))
+    if host.0.files.external_model(gpu) {
+        return host.0.files.boot_model(true);
+    }
+    let index = params.setting_int("InternalDrivingModel").unwrap_or(0);
+    Ok(Some(InternalDriving::selected(index).name.to_owned()))
 }
 
 pub(crate) fn snapshot(
@@ -81,8 +89,8 @@ pub(crate) fn snapshot(
         data.software.last_update =
             read(errors, "last_update", SystemFiles::last_update(root)).flatten();
     }
-    if let Some(SystemSource(host)) = host {
-        let files = &host.files;
+    if let Some(source) = host {
+        let files = &source.0.files;
         data.identity.device_type = read(errors, "device_type", files.device_type());
         if data.identity.hardware_serial.is_none()
             && !errors.iter().any(|name| name == "hardware_serial")
@@ -92,7 +100,7 @@ pub(crate) fn snapshot(
         }
         data.runtime.uptime_seconds = read(errors, "uptime_seconds", files.uptime_seconds());
         data.runtime.boot_time = read(errors, "boot_time", files.boot_time());
-        data.software.model = read(errors, "model", boot_model(params, files)).flatten();
+        data.software.model = read(errors, "model", boot_model(params, source)).flatten();
     }
     if let Some(network) = network {
         data.connectivity.ipv4 = read(errors, "ipv4", network.address()).flatten();
@@ -129,11 +137,67 @@ pub(crate) fn report(
         }
     }
     let mut runtime = SystemRuntime::default();
-    if let Some(SystemSource(host)) = host {
-        if let Ok(Some(model)) = boot_model(params, &host.files) {
+    // Values our setup uses: drivingd's internal model, JetLink host, ONNX
+    // compute and the controller mode. Each is omitted when unread.
+    if let Ok(index) = params.setting_int("InternalDrivingModel") {
+        let model = carrot_platform::models::InternalDriving::selected(index);
+        lines.push(format!("internal_model: {}", model.id));
+    }
+    if let Ok(status) = params.read_text("InternalDrivingModelStatus", 4096) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&status) {
+            let clean = |key: &str| {
+                value[key]
+                    .as_str()
+                    .filter(|text| !text.contains(char::is_control))
+                    .map(|text| crate::diagnostics::masked(text))
+            };
+            if let Some(running) = clean("running") {
+                lines.push(format!("internal_running: {running}"));
+            }
+            if let Some(error) = clean("error") {
+                lines.push(format!("internal_error: {error}"));
+            }
+        }
+    }
+    for (field, key) in [
+        ("control_mode", "ControlMode"),
+        ("onnx_compute_mode", "OnnxComputeMode"),
+        ("carrot_web_mode", "CarrotWebMode"),
+    ] {
+        if let Ok(value) = params.setting_int(key) {
+            lines.push(format!("{field}: {value}"));
+        }
+    }
+    if let Some(source) = host {
+        if let Ok(Some(model)) = boot_model(params, source) {
             lines.push(format!("model: {}", crate::diagnostics::masked(&model)));
         }
+        let host = &source.0;
         runtime.uptime_seconds = host.files.uptime_seconds().ok();
+        if let Some(link) = host.models.jetlink() {
+            use carrot_platform::models::jetlink::{Host as LinkHost, Severity};
+            let kind = match link.host {
+                LinkHost::Jetson => "jetson",
+                LinkHost::Mac => "mac",
+                LinkHost::Ios => "ios",
+                LinkHost::Android => "android",
+                LinkHost::Other => "other",
+            };
+            let severity = match link.severity {
+                Severity::Ok => "ok",
+                Severity::Warning => "warning",
+                Severity::Error => "error",
+                Severity::Unknown => "unknown",
+            };
+            let mut line = format!(
+                "jetlink: state={} host={kind} severity={severity} active={}",
+                link.state, link.active
+            );
+            if let Some(temp) = link.temperature {
+                line.push_str(&format!(" temp_c={temp:.1}"));
+            }
+            lines.push(line);
+        }
     }
     diagnostics(telemetry, &mut runtime, &mut None);
     if let Some(seconds) = runtime.uptime_seconds {

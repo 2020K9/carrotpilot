@@ -24,6 +24,7 @@ export async function checkPower(page, base, checkAccessibility) {
     return route.fulfill({ json: {
       external: group, internal: group, internal_failed: false, jetson_fresh: true,
       gpu: { model: 'Standard', phase: 'ready', seen: true, blocked: false, retry_pending: false },
+      jetson: { current: 'default', options: [{ id: 'default', name: 'Existing connection', sha256: null, trial: false }] },
     } });
   };
   let preview, receipt, pending;
