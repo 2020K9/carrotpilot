@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-29T13:31:30+09:00",
+ "updated_at": "2026-12-29T14:05:02+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "ef55ed6f3192bc1c622cbcb4a17498dc80759572",
-   "rust": "2119ea0d49862e6a0f0368b34bee63aef6bf2901"
+   "rust": "4d2a30930b689c6992fcbb6f66ffd2ca66396499"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -13,11 +13,11 @@
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
    "carrot-wip": "5bb2c26fef8c21e6cfc5504494a4ecd43b3d42e7",
-   "happymaj11r/carrot-wip-model_selector": "9410f02d6c0ac38596bb2dc4133f20d5e1a398b5",
+   "happymaj11r/carrot-wip-model_selector": "a3dbcee4c3c02cf4a8aad29a0dcdcf992743488d",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "joongyu01/carrot-wip-dev": "673719d94ea1e48320bd590c294886a2453363d7",
+   "joongyu01/carrot-wip-dev": "04b7189f8f9c15aaad465b39b777bd5fd6d0a699",
    "joongyu01/carrot-wip-optimized": "5c805115b78b36e58f66d6b59bf22dee8d9e1259",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
@@ -185,8 +185,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-29T13:31:29+09:00",
+  "updated_at": "2026-12-29T14:05:01+09:00",
   "runs": {
+   "52453598125": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "4d2a30930b689c6992fcbb6f66ffd2ca66396499",
+    "updated_at": "2026-12-29T05:04:51Z"
+   },
    "52446676056": {
     "notified": "completed",
     "conclusion": "success",
@@ -420,12 +426,6 @@
     "conclusion": "success",
     "sha": "dbca1f892e3962233977cfd2a90026af195791ce",
     "updated_at": "2026-12-19T13:06:07Z"
-   },
-   "50479215533": {
-    "notified": "completed",
-    "conclusion": "success",
-    "sha": "81b5dd801acb71d8a4455c43349092670c2710ab",
-    "updated_at": "2026-12-19T11:27:22Z"
    }
   }
  }
