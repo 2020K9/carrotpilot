@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-30T01:17:14+09:00",
+ "updated_at": "2026-12-30T06:59:00+09:00",
  "repos": {
   "2020K9/carrotpilot": {
-   "carrot-wip": "ef55ed6f3192bc1c622cbcb4a17498dc80759572",
-   "rust": "78ba27ec396aa07169ee2661a4d6076c1b3d1494"
+   "carrot-wip": "e160db9f6726ecf367bb38a8dac6a33faa02c641",
+   "rust": "47eaefdda20142c9e5e6c41cbfe1782b1691f45f"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -185,8 +185,14 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-30T01:17:13+09:00",
+  "updated_at": "2026-12-30T06:59:00+09:00",
   "runs": {
+   "52622614044": {
+    "notified": "started",
+    "conclusion": "",
+    "sha": "47eaefdda20142c9e5e6c41cbfe1782b1691f45f",
+    "updated_at": "2026-12-29T21:58:30Z"
+   },
    "52555999755": {
     "notified": "completed",
     "conclusion": "success",
@@ -420,12 +426,6 @@
     "conclusion": "cancelled",
     "sha": "1131f84f11ab227b3ca002b0bab4e32fc165c51d",
     "updated_at": "2026-12-20T06:08:41Z"
-   },
-   "50581592195": {
-    "notified": "completed",
-    "conclusion": "success",
-    "sha": "8d0a35d80ddf68e9c2b5910856f252cde1cfc284",
-    "updated_at": "2026-12-20T05:03:00Z"
    }
   }
  }
