@@ -370,9 +370,9 @@ mod tests {
         let commit = release["source_commit"].as_str().unwrap();
         assert_eq!(commit.len(), 40);
         assert!(commit.chars().all(|c| c.is_ascii_hexdigit()));
-        // The S2b slot serves the same signed manifest the boot gate sends.
+        // The S2b slot serves the single signed host pin the boot gate sends.
         assert_eq!(
-            include_bytes!("../../data/noo-release.json"),
+            crate::jetson_pick::release_bytes_for_key("springbock-noo-v8"),
             include_bytes!("../../data/host_release.json")
         );
     }

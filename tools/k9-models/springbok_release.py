@@ -1,7 +1,7 @@
 """Create the K9 Springbok model pin sharing the signed K9 host bundle (2026-12-28).
 
-준이님 "모든 모델이 동일하게 나오게 해야지": host_release.json, noo-release.json and
-springbok_host_release.json now point at the SAME signed host bundle and source_commit
+준이님 "모든 모델이 동일하게 나오게 해야지": host_release.json (which also serves
+springbock-noo-v8) and springbok_host_release.json point at the SAME signed host bundle and source_commit
 (d9a3f7ba8 and later). The host bundle carries every committed model spec in
 openpilot/selfdrive/modeld/model_catalog (springbock.json = 833d8f96...), and the
 update_host.py in that bundle selects a model by the manifest's model field

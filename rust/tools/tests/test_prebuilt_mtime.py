@@ -4,7 +4,7 @@
 A fresh GitHub runner checkout gives every file the checkout time. The script
 must set unchanged files and directories back to an old fixed mtime so cargo
 reuses the cached rust/target, while a changed file - including a Jetson host
-pin (host_release.json, springbok_host_release.json, noo-release.json) - and every directory
+pin (host_release.json, springbok_host_release.json) - and every directory
 above it keep the checkout time so the affected crate is compiled again.
 """
 import os
@@ -37,7 +37,6 @@ class MtimeCache(unittest.TestCase):
     for rel, body in [
       ("rust/crates/jetlink/data/host_release.json", "manifest-host\n"),
       ("rust/crates/jetlink/data/springbok_host_release.json", "manifest-springbok\n"),
-      ("rust/crates/jetlink/data/noo-release.json", "manifest-noo\n"),
       ("rust/crates/jetlink/src/lib.rs", "pub fn lib() {}\n"),
       ("rust/crates/card/src/lib.rs", "pub fn card() {}\n"),
       ("rust/vendor/a.rs", "pub fn vendored() {}\n"),
@@ -83,7 +82,6 @@ class MtimeCache(unittest.TestCase):
     self.assertIn("0 changed entries", out)
     for rel in ["rust/crates/jetlink/data/host_release.json",
                 "rust/crates/jetlink/data/springbok_host_release.json",
-                "rust/crates/jetlink/data/noo-release.json",
                 "rust/crates/jetlink/src/lib.rs", "rust/crates/card/src/lib.rs",
                 "rust/vendor/a.rs", "docs/readme.md", "openpilot/foo.py"]:
       self.assertEqual(mtime(self.root / rel), OLD, rel)
@@ -136,21 +134,6 @@ class MtimeCache(unittest.TestCase):
     # The unchanged host pin is reset even though they share a directory.
     self.assertEqual(mtime(self.root / "rust/crates/jetlink/data/host_release.json"), OLD)
     self.assertEqual(mtime(self.root / "rust/crates/card/src/lib.rs"), OLD)
-
-  def test_changed_noo_release_pin_keeps_checkout_time(self):
-    when = 1_750_000_000
-    pin = self.root / "rust/crates/jetlink/data/noo-release.json"
-    pin.write_text("manifest-noo-v2\n")
-    self.git("add", "-A")
-    self.git("commit", "-qm", "sync noo-release pin")
-    self.checkout_time(when)
-    out = self.run_script()
-    self.assertIn("1 changed entries", out)
-    self.assertEqual(mtime(pin), when)
-    for rel in ["rust/crates/jetlink/data", "rust/crates/jetlink", "rust/crates"]:
-      self.assertEqual(mtime(self.root / rel), when, rel)
-    self.assertEqual(mtime(self.root / "rust/crates/jetlink/data/host_release.json"), OLD)
-    self.assertEqual(mtime(self.root / "rust/crates/jetlink/data/springbok_host_release.json"), OLD)
 
   def test_removed_file_marks_its_directory(self):
     when = 1_750_000_000

@@ -2729,7 +2729,7 @@ mod tests {
     }
 
     #[test]
-    fn springbock_noo_v8_s2b_boot_gate_sends_signed_noo_release() {
+    fn springbock_noo_v8_s2b_boot_gate_sends_signed_host_release() {
         let cache = tempfile::tempdir().unwrap();
         crate::jetson_pick::save(cache.path(), "springbock-noo-v8").unwrap();
         let boot_hello = json!({
@@ -2753,7 +2753,7 @@ mod tests {
         let err = client.connect().unwrap_err();
         assert!(matches!(err, Error::Closed), "{err}");
         // Frame 0: HELLO_REQ without the retired host-Parallax capability;
-        // Frame 1: 0x4003 signed noo-release.json for the S2b graph.
+        // Frame 1: 0x4003 signed host_release.json for the S2b graph.
         let h0 = wire::Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V2,
@@ -2773,9 +2773,9 @@ mod tests {
         assert_eq!(h1.kind, 0x4003);
         let manifest: Value =
             serde_json::from_slice(&client.transport.sent[1][32..32 + h1.length as usize]).unwrap();
-        // 2026-12-24: the boot gate sends noo-release.json as it is, whatever signed host bundle pin it carries.
+        // 2026-12-30: host_release.json is the single signed Jetson pin for the S2b graph too.
         let expected: Value =
-            serde_json::from_slice(include_bytes!("../data/noo-release.json")).unwrap();
+            serde_json::from_slice(include_bytes!("../data/host_release.json")).unwrap();
         assert_eq!(manifest, expected);
         assert_eq!(
             manifest["model"]["sha256"],

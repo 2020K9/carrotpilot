@@ -169,13 +169,13 @@ def lines(path, items):
   path.write_text("".join(item + "\n" for item in items))
 
 
-PIN_FILES = ("host_release.json", "springbok_host_release.json", "noo-release.json")
+PIN_FILES = ("host_release.json", "springbok_host_release.json")
 
 
 def pins_match(folder, commit=None):
-  # jetlinkd embeds the three signed manifests (host_release.json for the
-  # default path, springbok_host_release.json for springbok-v1 and
-  # noo-release.json for springbock-noo-v8) with include_bytes!. A set taken
+  # jetlinkd embeds the two signed manifests (host_release.json for the
+  # default path and for springbock-noo-v8, springbok_host_release.json for
+  # springbok-v1) with include_bytes!. A set taken
   # from an ancestor commit (a [skip ci] pin commit publishes none of its own)
   # carries that commit's pins, so compare against the pins of the commit the
   # set belongs to rather than the checkout's newer ones.
@@ -218,8 +218,7 @@ def pins_match_ancestor(folder, head):
       if subprocess.call(["git", "diff", "--quiet", "--no-renames", commit, head, "--", ".",
                           ":(exclude)docs/**",
                           ":(exclude)rust/crates/jetlink/data/host_release.json",
-                          ":(exclude)rust/crates/jetlink/data/springbok_host_release.json",
-                          ":(exclude)rust/crates/jetlink/data/noo-release.json"],
+                          ":(exclude)rust/crates/jetlink/data/springbok_host_release.json"],
                          stderr=subprocess.DEVNULL) == 0:
         return True
     except OSError:

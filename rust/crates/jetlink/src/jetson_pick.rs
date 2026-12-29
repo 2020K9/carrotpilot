@@ -86,7 +86,7 @@ const MODELS: &[OrinModel] = &[
         hud_name: "SB S2b",
         url: SPRINGBOCK_NOO_V8_URL,
         spec_json: include_bytes!("../data/s2b.json"),
-        release_json: include_bytes!("../data/noo-release.json"),
+        release_json: DEFAULT_RELEASE,
         host_parallax: None,
     },
     OrinModel {

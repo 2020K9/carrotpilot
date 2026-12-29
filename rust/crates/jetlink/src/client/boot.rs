@@ -35,8 +35,8 @@ fn same_signed_release(hello: &Value, release: &[u8]) -> bool {
 // Only a published K9 release can change the boot pin. The Jetson verifies
 // the Ed25519 signature and both release assets before activation.
 // 2026-12-28 (준이님 "모든 모델이 동일하게 나오게 해야지"): the Springbok model
-// pin now shares the SAME host bundle and source_commit as host_release.json /
-// noo-release.json - the host bundle carries every model spec in its
+// pin now shares the SAME host bundle and source_commit as host_release.json -
+// the host bundle carries every model spec in its
 // model_catalog (springbock.json) and the manifest model field selects the
 // ONNX. So the Springbok source_commit may equal the default host pin.
 fn boot_release<'a>(pick: &str, candidate: &'a [u8]) -> Result<&'a [u8], Error> {

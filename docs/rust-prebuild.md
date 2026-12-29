@@ -23,7 +23,7 @@ only the binaries whose hash differs from its `rust/bin` and is done in seconds.
   path) is unchanged gets an old fixed mtime, and so does every directory with
   no changed entry below it, so cargo compiles only the changed crates. A
   changed signed Jetson pin (`rust/crates/jetlink/data/host_release.json`,
-  `springbok_host_release.json`, `noo-release.json`) has a new blob, keeps the
+  `springbok_host_release.json`) has a new blob, keeps the
   checkout time and is recompiled into `jetlinkd-rs`. The index is removed before the build and
   written only after a successful build; a cache saved from a failed build has
   none and rebuilds as before.
@@ -55,8 +55,7 @@ only the binaries whose hash differs from its `rust/bin` and is done in seconds.
   parent set (including offline from the prefetched cache) while a HEAD set
   still wins, hooks, `--from`, `--list`, network wait.
 - `rust/tools/tests/test_prebuilt_mtime.py` — server cache mtime tests,
-  including changed `host_release.json` / `springbok_host_release.json` /
-  `noo-release.json`.
+  including changed `host_release.json` / `springbok_host_release.json`.
 
 ## Choosing on the comma before the build
 
@@ -95,12 +94,12 @@ to name exactly this checkout's 88 binaries and its OS, digests and libraries
 must pass. The answer is written to a file the shell reads; the screen itself
 never decides anything.
 
-Signed Jetson host pins (`rust/crates/jetlink/data/host_release.json`,
-`springbok_host_release.json` and `noo-release.json`, the S2b pin synced to
-`host_release.json`) are written by auto-pin or pin-sync commits with `[skip ci]`
+Signed Jetson host pins (`rust/crates/jetlink/data/host_release.json` — the single
+pin for the default path and `springbock-noo-v8` — and
+`springbok_host_release.json`) are written by auto-pin commits with `[skip ci]`
 and touch nothing else. `device_prebuild.sh` therefore skips over such commits
 when it looks for an ancestor's set (its `compatible` check ignores only
-`docs/**` and those three pin files; a HEAD release is still tried first). Those
+`docs/**` and those two pin files; a HEAD release is still tried first). Those
 pins are compiled into `jetlinkd-rs` with `include_bytes!`, so the embedded pin
 check uses the pins of the commit the set belongs to: a set from an older
 commit runs with that commit's pin until a set built for the newer commit is
@@ -123,9 +122,9 @@ non-zero code and the normal cargo build runs exactly as before.
 | whole-bundle release (old layout): archive size and sha256, then every file's size and sha256 | older releases keep working |
 | `glibc`/`libstdc++` of the set ≤ the rootfs | a newer library requirement would fail at start |
 | `ldd` finds no missing library on the device | the only place where every library exists |
-| `jetlinkd-rs` embeds all three signed Jetson pins of the commit its set is for | a stale pin is refused (exit 4) |
+| `jetlinkd-rs` embeds both signed Jetson pins of the commit its set is for | a stale pin is refused (exit 4) |
 | the `rust/` tree has no local changes, HEAD still matches | a dirty checkout is not this commit |
-| if this commit has no set, the last 30 ancestors whose difference to it is only `docs/` or the three signed Jetson pin files | a docs-only or `[skip ci]` pin commit cannot change a binary |
+| if this commit has no set, the last 30 ancestors whose difference to it is only `docs/` or the two signed Jetson pin files | a docs-only or `[skip ci]` pin commit cannot change a binary |
 | free space for the unpacked binaries | never fill `/data` |
 
 Offline, a missing release or a hash mismatch cost a few seconds. When the
