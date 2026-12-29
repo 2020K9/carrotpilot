@@ -1,9 +1,9 @@
 name: K9 JetLink host release
 # 젯슨 호스트 파이썬 본류(carrot-wip)의 커밋된 트리를 그대로 묶어 K9 키로 서명하고,
 # GitHub Release에 불변 자산으로 올린 뒤, 콤마가 읽는 핀(rust/crates/jetlink/data/host_release.json,
-# noo-release.json, springbok_host_release.json)을 갱신한다.
-# host_release.json과 noo-release.json은 같은 서명 매니페스트를 바이트 동일하게 한 커밋으로 함께 갱신하고,
-# 마지막 verify-pins 작업이 세 핀이 같은 공용 호스트 묶음과 유효한 서명을 갖는지 검증한다.
+# springbok_host_release.json)을 갱신한다.
+# host_release.json은 default 경로와 springbock-noo-v8의 단일 핀이다(2026-12-30 noo-release.json 제거).
+# 마지막 verify-pins 작업이 두 핀이 같은 공용 호스트 묶음과 유효한 서명을 갖고 noo-release.json이 없는지 검증한다.
 # 핀 파일은 트리거 경로 밖이고 커밋 메시지도 [skip ci]라 이 워크플로를 다시 부르지 않는다.
 on:
   push:
@@ -27,7 +27,7 @@ on:
         required: false
         default: ''
       target:
-        description: 'both = 호스트+NOO 핀 + Springbok 핀(3핀 동시), host = 호스트+NOO 핀만, springbok = Springbok 핀만'
+        description: 'both = 호스트 핀 + Springbok 핀, host = 호스트 핀만, springbok = Springbok 핀만'
         type: choice
         options: ['both', 'host', 'springbok']
         default: 'both'
@@ -171,9 +171,9 @@ jobs:
           expected_url = ('https://github.com/2020K9/carrotpilot/releases/download/k9-springbock-s2b-'
                           + spec['sha256'][:16] + '/springbock_noo_v8_S2b.onnx')
           if (manifest['model']['sha256'], manifest['model']['size']) != (spec['sha256'], spec['nbytes']):
-            raise SystemExit('::error::host_release.json 모델이 NOO S2b 스펙과 다릅니다. noo-release.json 동기화를 거부합니다.')
+            raise SystemExit('::error::host_release.json 모델이 NOO S2b 스펙과 다릅니다. 서명을 거부합니다.')
           if manifest['model']['url'] != expected_url:
-            raise SystemExit('::error::host_release.json 모델 URL이 K9 NOO S2b 자산이 아닙니다. noo-release.json 동기화를 거부합니다.')
+            raise SystemExit('::error::host_release.json 모델 URL이 K9 NOO S2b 자산이 아닙니다. 서명을 거부합니다.')
           print('NOO S2b model identity ok', spec['sha256'][:12], spec['nbytes'])
           PY
       - name: Create the immutable release
@@ -245,9 +245,9 @@ jobs:
           print('canonical release manifest ok', canonical['source_commit'][:12],
                 canonical['bundle']['sha256'][:12], canonical['signature'][:12])
           PY
-      - name: Point the comma host and NOO pins at the new release
+      - name: Point the comma host pin at the new release
         # git push 대신 Git Data API로 커밋을 만들어 rust 참조를 옮긴다(체크아웃 자격증명 문제 회피).
-        # host_release.json과 noo-release.json은 같은 서명 매니페스트를 바이트 동일하게 한 커밋으로 갱신한다.
+        # host_release.json 단일 핀이 default 경로와 springbock-noo-v8에 함께 쓰인다.
         if: inputs.publish != 'no'
         env:
           REL: ${{ runner.temp }}/rel
@@ -255,13 +255,12 @@ jobs:
           python3 - <<'PY'
           import base64, json, os, subprocess, sys, time
           repo, branch = '2020K9/carrotpilot', 'rust'
-          paths = ['rust/crates/jetlink/data/host_release.json',
-                   'rust/crates/jetlink/data/noo-release.json']
+          paths = ['rust/crates/jetlink/data/host_release.json']
           content = open(os.environ['REL'] + '/host_release.json', 'rb').read()
           manifest = json.loads(content)
-          message = ('chore(jetlink): %s 젯슨 호스트 묶음 자동 서명 핀(host+noo 동시) [skip ci]\n\n'
+          message = ('chore(jetlink): %s 젯슨 호스트 묶음 자동 서명 핀 [skip ci]\n\n'
                      '- source_commit %s, precompiled-runtime.tar.gz %d bytes\n'
-                     '- host_release.json과 noo-release.json을 같은 서명 매니페스트로 바이트 동일하게 동시에 갱신합니다.\n'
+                     '- host_release.json 단일 핀(default·springbock-noo-v8 공용)으로 갱신합니다.\n'
                      '- GitHub Actions k9-jetlink-release 실행이 만든 서명 매니페스트입니다.' %
                      (manifest['source_commit'][:7], manifest['source_commit'], manifest['bundle']['size']))
           def gh(*args, stdin=None):
@@ -276,7 +275,7 @@ jobs:
             tip = json.loads(gh('api', 'repos/%s/git/ref/heads/%s' % (repo, branch)))['object']['sha']
             current = [remote_content(path) for path in paths]
             if all(value == content for value in current):
-              print('host·noo 핀이 이미 최신입니다:', tip[:12])
+              print('호스트 핀이 이미 최신입니다:', tip[:12])
               sys.exit(0)
             base_tree = json.loads(gh('api', 'repos/%s/git/commits/%s' % (repo, tip)))['tree']['sha']
             blob = json.loads(gh('api', '--method', 'POST', 'repos/%s/git/blobs' % repo, '--input', '-',
@@ -294,11 +293,11 @@ jobs:
                                   input=json.dumps({'sha': commit, 'force': False}),
                                   capture_output=True, text=True)
             if move.returncode == 0:
-              print('host·noo 핀을 rust에 올렸습니다:', commit[:12], '←', manifest['source_commit'][:12])
+              print('호스트 핀을 rust에 올렸습니다:', commit[:12], '←', manifest['source_commit'][:12])
               sys.exit(0)
             print('참조 갱신 재시도 %d/4: %s' % (attempt + 1, (move.stderr or '').strip()[:160]))
             time.sleep(5)
-          sys.exit('::error::host·noo 핀 커밋을 rust에 올리지 못했습니다.')
+          sys.exit('::error::호스트 핀 커밋을 rust에 올리지 못했습니다.')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
@@ -414,7 +413,7 @@ jobs:
           content = open(os.environ['OUT'] + '/springbok_host_release.json', 'rb').read()
           manifest = json.loads(content)
           message = ('chore(jetlink): %s Springbok 모델 핀(공용 호스트 묶음) 자동 서명 [skip ci]\n\n'
-                     '- source_commit %s, precompiled-runtime.tar.gz %d bytes (host_release.json·noo-release.json과 동일)\n'
+                     '- source_commit %s, precompiled-runtime.tar.gz %d bytes (host_release.json과 동일)\n'
                      '- model %s %d bytes\n'
                      '- GitHub Actions k9-jetlink-release(springbok) 실행이 만든 서명 매니페스트입니다.' %
                      (manifest['source_commit'][:7], manifest['source_commit'], manifest['bundle']['size'],
@@ -479,7 +478,7 @@ jobs:
           import update_host
           data = 'rust/crates/jetlink/data/'
           raw = {name: open(data + name, 'rb').read() for name in
-                 ('host_release.json', 'noo-release.json', 'springbok_host_release.json')}
+                 ('host_release.json', 'springbok_host_release.json')}
           pins = {name: json.loads(value) for name, value in raw.items()}
           for name, manifest in pins.items():
             update_host.verify_signature(manifest)
@@ -488,15 +487,15 @@ jobs:
               raise SystemExit('::error::%s has an unsupported format' % name)
           host = pins['host_release.json']
           spring = pins['springbok_host_release.json']
-          if raw['host_release.json'] != raw['noo-release.json']:
-            raise SystemExit('::error::noo-release.json must be byte-identical to host_release.json')
+          if os.path.exists(data + 'noo-release.json'):
+            raise SystemExit('::error::noo-release.json must not exist; host_release.json is the single Jetson pin')
           s2b = json.load(open(data + 's2b.json'))
           sb = json.load(open(data + 'springbok_onnx_v1.json'))
           prefix = 'https://github.com/2020K9/carrotpilot/releases/download/'
           noo_url = prefix + 'k9-springbock-s2b-' + s2b['sha256'][:16] + '/springbock_noo_v8_S2b.onnx'
           sb_url = prefix + 'k9-springbok-' + sb['sha256'][:16] + '/big_driving_supercombo.onnx'
           if host['model'] != {'url': noo_url, 'sha256': s2b['sha256'], 'size': s2b['nbytes']}:
-            raise SystemExit('::error::host/noo pin does not name the NOO S2b model')
+            raise SystemExit('::error::host pin does not name the NOO S2b model')
           target = os.environ.get('TARGET', '') or 'both'
           if target != 'host':
             if (spring['source_commit'], spring['bundle'], spring['runtime']) != (host['source_commit'], host['bundle'], host['runtime']):
@@ -506,10 +505,10 @@ jobs:
             if spring['signature'] == host['signature']:
               raise SystemExit('::error::springbok pin signature must differ from host pin')
           if target == 'host':
-            print('host·noo pins verified (target=host; springbok unchanged):',
+            print('host pin verified (target=host; springbok unchanged):',
                   host['source_commit'][:12], host['bundle']['size'])
           else:
-            print('3 pins verified:', host['source_commit'][:12], host['bundle']['size'],
-                  'bytes / host·noo model', host['model']['sha256'][:12],
+            print('2 pins verified:', host['source_commit'][:12], host['bundle']['size'],
+                  'bytes / host model', host['model']['sha256'][:12],
                   '/ springbok model', spring['model']['sha256'][:12])
           PY
