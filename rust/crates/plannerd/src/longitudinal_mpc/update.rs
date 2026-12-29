@@ -128,6 +128,7 @@ impl LongitudinalMpc {
             &physical,
             &obstacles,
             input.rolling_relief,
+            input.moving_lead_enabled,
         );
         for (index, row) in self.reference.iter_mut().enumerate() {
             row[1] = input.reference.x[index];
@@ -231,7 +232,7 @@ impl LongitudinalMpc {
                     .map(|(i, _)| {
                         physical[i][0]
                             - self.x[i][0]
-                            - self.danger_factor
+                            - self.parameters[i][5]
                                 * trajectory::safe_distance(self.x[i][1], following, brake, stop)
                     })
                     .collect();

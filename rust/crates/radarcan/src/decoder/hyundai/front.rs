@@ -46,6 +46,7 @@ impl Hyundai {
             }
             return Ok(());
         }
+        let mando = !self.radar_group1 && !self.canfd && !self.radar_group4;
         for bank in 0..if self.radar_group1 { 2 } else { 1 } {
             for index in 0..self.radar_msg_count {
                 let address = self.radar_start_addr + index;
@@ -72,15 +73,17 @@ impl Hyundai {
                         && reader.signal(address, "LONG_DIST")? < 325.
                         && reader.signal(address, "LAT_DIST")?.abs() <= 6.
                 } else {
+                    // Only report measurements from this scan, including on a
+                    // Mando tail timeout (ajouatom 2295889e66).
                     let state = reader.signal(address, "STATE")?;
-                    state == 3. || state == 4.
+                    self.updated_tracks.contains(address) && (state == 3. || state == 4.)
                 };
                 let id = u64::from(32 + bank * self.radar_msg_count + index);
                 let point = base
                     .pts
                     .get_mut(&id)
                     .ok_or(Error::Contract("Hyundai front point absent"))?;
-                point.measured = valid && !optional_stale;
+                point.measured = if mando { valid } else { valid && !optional_stale };
                 if !point.measured {
                     clear_front(point, base.v_ego);
                 } else if self.radar_group1 {

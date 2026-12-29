@@ -1,8 +1,37 @@
 use super::{obstacles::Obstacles, trajectory, Input, LongitudinalMpc, MpcSource, PlannerMode, TIMES};
 use crate::gap_recovery::{GapForecast, GapSample};
-use openpilot_control_policy::math::maximum;
+use openpilot_control_policy::math::{interp, maximum};
+
+pub(super) const LEAD_DANGER_FACTOR: f64 = 0.8;
+pub(super) const MOVING_LEAD_DANGER_MAX: f64 = 0.9;
+
+/// ajouatom b28a989aa: the solver compares gap + E with factor * S; protect
+/// 80% of the physical following distance S - E by adding (1 - factor) * E / S
+/// per prediction node, capped at MOVING_LEAD_DANGER_MAX. Fades in with the
+/// measured closing speed between 0.1 and 0.8 m/s.
+pub(super) fn moving_lead_danger_factors(
+    lead_speeds: &[f64; 13],
+    safe_distances: &[f64; 13],
+    v_rel: f64,
+) -> [f64; 13] {
+    let closing = interp(-v_rel, &[0.1, 0.8], &[0., 1.]).unwrap_or(0.);
+    std::array::from_fn(|i| {
+        let speed = lead_speeds[i];
+        let safe = safe_distances[i];
+        let equivalent = trajectory::stopped_equivalence(speed);
+        let valid = speed > 0.
+            && equivalent.is_finite()
+            && safe > 0.
+            && safe.is_finite();
+        let ratio = if valid { equivalent / safe } else { 0. };
+        let increase = ((1. - LEAD_DANGER_FACTOR) * ratio)
+            .min(MOVING_LEAD_DANGER_MAX - LEAD_DANGER_FACTOR);
+        LEAD_DANGER_FACTOR + closing * increase
+    })
+}
 
 impl LongitudinalMpc {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn gaps(
         &mut self,
         input: &Input<'_>,
@@ -12,6 +41,7 @@ impl LongitudinalMpc {
         physical: &[[f64; 2]; 13],
         obstacles: &Obstacles,
         rolling_relief: f64,
+        moving_lead_enabled: bool,
     ) -> ([[f64; 2]; 13], bool) {
         let speed = self.initial[1];
         let predicted_speed = self
@@ -37,6 +67,47 @@ impl LongitudinalMpc {
         let tesla_stop_active = input
             .tesla_stop_distance
             .is_some_and(|d| !input.reset && d.is_finite() && (0. ..255.).contains(&d));
+        let gap_safe_distance: [f64; 13] = std::array::from_fn(|i| {
+            trajectory::safe_distance(
+                predicted_speed[i],
+                following,
+                input.carrot.comfort_brake,
+                stop_distance,
+            )
+        });
+        let lead_one = &input.radar.lead_one;
+        if moving_lead_enabled
+            && mode == PlannerMode::Acc
+            && !input.reset
+            && !tesla_stop_active
+            && self.source == MpcSource::Lead0
+            && input.track_frames[0] >= 3
+            && lead_one.status
+            && lead_one.radar
+            && lead_one.radar_track_id >= 0
+            && lead_one.v_lead > 0.
+            && lead_one.v_lead.is_finite()
+            && lead_one.v_rel.is_finite()
+            && lead_one.v_rel < 0.
+            && !input.carrot.lane_change_active
+            && !input.carrot.lane_change_gap.active
+        {
+            // Never tighten a cruise, signal, secondary lead or relieved
+            // cutout constraint when the limiting obstacle changes within the
+            // horizon.
+            let factors =
+                moving_lead_danger_factors(&trajectories[0].map(|row| row[1]), &gap_safe_distance, lead_one.v_rel);
+            for i in 0..13 {
+                let lead_0_follow_obstacle = obstacles.rows[i][0];
+                let primary = lead_0_follow_obstacle == physical[i][0]
+                    && physical[i][0]
+                        < obstacles.rows[i][1].min(obstacles.rows[i][2]).min(obstacles.rows[i][3]);
+                if primary {
+                    self.parameters[i][5] = factors[i];
+                }
+            }
+        }
+        self.danger_factor = self.parameters[0][5];
         for (index, lead) in [&input.radar.lead_one, &input.radar.lead_two]
             .into_iter()
             .enumerate()
@@ -86,7 +157,7 @@ impl LongitudinalMpc {
             let danger = std::array::from_fn(|i| {
                 physical[i][index]
                     - predicted_distance[i]
-                    - self.parameters[0][5]
+                    - self.parameters[i][5]
                         * trajectory::safe_distance(
                             predicted_speed[i],
                             following,
@@ -201,5 +272,37 @@ impl LongitudinalMpc {
                 - trajectory::numpy_min(&preferred[..obstacles.columns]);
             self.reference[i][0] = shift / (trajectory::numpy_max_zero(*speed) + 10.);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{moving_lead_danger_factors, LEAD_DANGER_FACTOR, MOVING_LEAD_DANGER_MAX};
+
+    #[test]
+    fn moving_lead_danger_factors_fade_in_and_cap_at_090() {
+        let speeds = [10.0; 13];
+        let safe = [20.0; 13];
+        let stopped = moving_lead_danger_factors(&speeds, &safe, 0.0);
+        assert!(stopped.iter().all(|f| (*f - LEAD_DANGER_FACTOR).abs() < 1e-12));
+        let half = moving_lead_danger_factors(&speeds, &safe, -0.45);
+        let full = moving_lead_danger_factors(&speeds, &safe, -0.8);
+        assert!(half.iter().all(|f| *f > LEAD_DANGER_FACTOR && *f < *full.first().unwrap()));
+        // E = 10^2/(2*2.5) = 20, S = 20 -> ratio 1 -> increase capped at 0.1.
+        assert!(full.iter().all(|f| (*f - MOVING_LEAD_DANGER_MAX).abs() < 1e-12));
+    }
+
+    #[test]
+    fn moving_lead_danger_factors_ignore_nonpositive_or_invalid_nodes() {
+        let mut speeds = [10.0; 13];
+        let mut safe = [20.0; 13];
+        speeds[0] = 0.0;
+        safe[1] = f64::NAN;
+        safe[2] = 0.0;
+        let factors = moving_lead_danger_factors(&speeds, &safe, -1.0);
+        assert_eq!(factors[0], LEAD_DANGER_FACTOR);
+        assert!(factors[1].is_nan() || factors[1] == LEAD_DANGER_FACTOR);
+        assert_eq!(factors[2], LEAD_DANGER_FACTOR);
+        assert!((factors[3] - MOVING_LEAD_DANGER_MAX).abs() < 1e-12);
     }
 }

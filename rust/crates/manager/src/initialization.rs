@@ -98,6 +98,16 @@ pub fn initialize(
         set_environment(&mut environment, "CLEAN", "1".into())?;
     }
     startup.initialize_logging(&metadata, &dongle)?;
+    // Hold the startup lock until cleanup finishes, before deleter or loggerd
+    // can start (ajouatom 8a0dc87d1d).
+    if openpilot_hardware_info::paths::Platform::detect().agnos
+        && std::env::var_os("PREPAREONLY").is_none()
+    {
+        let cleared = crate::recording_locks::clear_recording_locks(paths.log_root, paths.shm);
+        if cleared > 0 {
+            println!("Cleared {cleared} stale recording locks");
+        }
+    }
     startup.prepare_processes()?;
     Ok(environment)
 }
@@ -121,6 +131,7 @@ fn string(value: &JsonValue) -> Result<String, Error> {
 pub struct InitPaths<'a> {
     pub shm: &'a Path,
     pub params: &'a Path,
+    pub log_root: &'a Path,
 }
 
 pub const SUPPORTED_CARS: &[(&str, &str)] = &[

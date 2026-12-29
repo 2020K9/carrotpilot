@@ -188,6 +188,9 @@ impl Parser {
                     .messages
                     .get(&frame.address)
                     .ok_or_else(|| Error::Message(frame.address.to_string()))?;
+                if state.enforce_size && frame.data.len() != message.size {
+                    continue;
+                }
                 if state.parse(
                     message,
                     (packet.mono_time, &frame.data),

@@ -52,6 +52,10 @@ pub struct Input<'a> {
     /// carControl.longActive, all checks of the six topics and the radarState /
     /// carState timestamp spread within 150 ms (queue follow admission).
     pub queue_checks: bool,
+    /// carControl.longActive, all checks of carState / carControl / radarState
+    /// and the radarState / carState timestamp spread within 150 ms
+    /// (ajouatom b28a989aa `moving_lead_enabled`).
+    pub moving_lead_checks: bool,
 }
 
 pub struct LongitudinalPlanner {

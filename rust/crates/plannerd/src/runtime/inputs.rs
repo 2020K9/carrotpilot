@@ -112,6 +112,16 @@ impl Decoded {
                     .log_mono_time
                     .abs_diff(views.0.topic("carState")?.log_mono_time)
                     <= 150_000_000,
+            moving_lead_checks: views.control()?.get_long_active()
+                && views
+                    .0
+                    .all_checks(&["carControl", "carState", "radarState"])?
+                && views
+                    .0
+                    .topic("radarState")?
+                    .log_mono_time
+                    .abs_diff(views.0.topic("carState")?.log_mono_time)
+                    <= 150_000_000,
         })
     }
 }

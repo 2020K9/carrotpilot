@@ -43,6 +43,9 @@ pub struct Input<'a> {
     pub tesla_stop_distance: Option<f64>,
     /// QueueFollow rolling comfort distance adjustment in metres.
     pub rolling_relief: f64,
+    /// Scale the lead danger factor towards MOVING_LEAD_DANGER_MAX while
+    /// closing on a moving primary radar lead (ajouatom b28a989aa).
+    pub moving_lead_enabled: bool,
 }
 
 pub struct LongitudinalMpc {

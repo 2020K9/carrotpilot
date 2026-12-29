@@ -77,6 +77,14 @@ pub const LEAD_GO_PATH_LOST_NS: i64 = 1_000_000_000;
 pub const LEAD_GO_ALERT_MODEL_SPEED: f64 = 5.0;
 /// kova_jamfix_1223: the standing release confirm while following the lead off.
 pub const LEAD_GO_STAND_RELEASE_CONFIRM_NS: i64 = 0;
+/// kova_startsoft_1228 (12-28): behind a radar lead the go cap starts at this.
+pub const GO_SOFT_ACCEL: f64 = 0.15;
+/// The wheels roll from this speed (0.3 km/h) and the second step starts.
+pub const GO_SOFT_MOVE_SPEED: f64 = 0.3 / 3.6;
+/// Not rolling this long since the stop went off: up to the go cap anyway.
+pub const GO_SOFT_WAIT_NS: i64 = 1_000_000_000;
+/// The rise to the go cap (m/s³).
+pub const GO_SOFT_JERK: f64 = 0.5;
 
 /// The acceleration rise (m/s³) and cap (m/s² below 20 km/h) in a turn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -296,6 +304,9 @@ pub struct LaunchProfile {
     go_cap_since: Option<i64>,
     go_cap_shadow: Option<f64>,
     go_cap_last_stop: bool,
+    /// kova_startsoft_1228: the go cap's first step behind a radar lead.
+    go_soft: Option<f64>,
+    go_soft_rising: bool,
 }
 
 impl LaunchProfile {
@@ -351,6 +362,8 @@ impl LaunchProfile {
             go_cap_since: None,
             go_cap_shadow: None,
             go_cap_last_stop: false,
+            go_soft: None,
+            go_soft_rising: false,
         };
         profile.reset();
         profile
@@ -403,6 +416,8 @@ impl LaunchProfile {
         self.go_cap_since = None;
         self.go_cap_shadow = None;
         self.go_cap_last_stop = false;
+        self.go_soft = None;
+        self.go_soft_rising = false;
     }
 
     fn lead_go_end(&mut self) {
@@ -826,6 +841,29 @@ impl LaunchProfile {
     fn go_cap_end(&mut self) {
         self.go_cap_since = None;
         self.go_cap_shadow = None;
+        self.go_soft = None;
+        self.go_soft_rising = false;
+    }
+
+    fn go_soft_step(&mut self, v_ego: f64, now_ns: i64, dt: f64) -> Option<f64> {
+        let mut soft = self.go_soft?;
+        if v_ego > GO_SOFT_MOVE_SPEED
+            || self
+                .go_cap_since
+                .is_some_and(|since| now_ns - since >= GO_SOFT_WAIT_NS)
+        {
+            self.go_soft_rising = true;
+        }
+        if self.go_soft_rising {
+            soft = (soft + GO_SOFT_JERK * dt).min(GO_CAP_ACCEL);
+        }
+        if soft >= GO_CAP_ACCEL - 1e-9 {
+            self.go_soft = None;
+            self.go_soft_rising = false;
+            return None;
+        }
+        self.go_soft = Some(soft);
+        Some(soft)
     }
 
     fn go_cap_apply(&mut self, input: LaunchInputs) -> (f64, bool) {
@@ -841,7 +879,8 @@ impl LaunchProfile {
                 self.go_cap_last_stop = stop && input.allowed;
                 return (out, stop);
             }
-            if input.v_ego > GO_CAP_ROLL_SPEED {
+            let soft = self.go_soft_step(input.v_ego, input.now_ns, input.dt);
+            if soft.is_none() && input.v_ego > GO_CAP_ROLL_SPEED {
                 // The wheels roll: from the value sent at the personality's rise.
                 self.go_cap_end();
                 if self.reaction.stand_release_jerk.is_some() {
@@ -861,7 +900,7 @@ impl LaunchProfile {
             }
             self.go_cap_shadow = Some(out);
             self.go_cap_last_stop = false;
-            return (out.min(GO_CAP_ACCEL), stop);
+            return (out.min(soft.unwrap_or(GO_CAP_ACCEL)), stop);
         }
         let (mut out, stop) = self.constrain_launch(input);
         if self.go_cap_last_stop
@@ -873,7 +912,11 @@ impl LaunchProfile {
         {
             self.go_cap_since = Some(input.now_ns);
             self.go_cap_shadow = Some(out);
-            out = out.min(GO_CAP_ACCEL);
+            // kova_startsoft_1228: behind a radar lead (an observation; none on
+            // a car without a radar) the first step is GO_SOFT_ACCEL.
+            self.go_soft = input.lead.map(|_| GO_SOFT_ACCEL);
+            self.go_soft_rising = false;
+            out = out.min(self.go_soft.unwrap_or(GO_CAP_ACCEL));
         }
         self.go_cap_last_stop = stop && input.allowed;
         (out, stop)
@@ -1397,6 +1440,51 @@ mod tests {
             prev = out;
         }
         assert!(out > GO_CAP_ACCEL + 0.3, "no cap on an uphill: {out}");
+    }
+
+    #[test]
+    fn the_go_cap_starts_at_0_15_behind_a_radar_lead_then_rises() {
+        let mut l = profile(Personality::Standard);
+        l.set_go_cap(true);
+        let mut now = 0_i64;
+        let mut prev = 0.;
+        let mut first_capped = None;
+        for _ in 0..30 {
+            now += 50_000_000;
+            let mut input = LaunchInputs::plain(true, true, 0., false, 1.5, prev, now, DT, 0., 0.);
+            input.lead = Some(LeadObservation {
+                track_id: 1,
+                distance_m: 10.0,
+                speed_mps: 0.0,
+                sample_ns: now,
+            });
+            let (value, _stop) = l.constrain_inputs(input);
+            prev = value;
+            if l.go_cap_since.is_some() {
+                first_capped.get_or_insert(value);
+                if first_capped.is_some() && l.go_soft_rising {
+                    break;
+                }
+            }
+        }
+        let first = first_capped.expect("go cap armed");
+        assert!(first <= GO_SOFT_ACCEL + 1e-9, "{first}");
+        // After GO_SOFT_WAIT_NS standing it rises at 0.5 m/s³ to 0.3.
+        let mut last = 0.;
+        for _ in 0..10 {
+            now += 50_000_000;
+            let mut input = LaunchInputs::plain(true, true, 0., false, 1.5, prev, now, DT, 0., 0.);
+            input.lead = Some(LeadObservation {
+                track_id: 1,
+                distance_m: 10.0,
+                speed_mps: 0.0,
+                sample_ns: now,
+            });
+            let (value, _stop) = l.constrain_inputs(input);
+            prev = value;
+            last = value;
+        }
+        assert!(last > GO_SOFT_ACCEL && last <= GO_CAP_ACCEL + 1e-9, "{last}");
     }
 
     #[test]

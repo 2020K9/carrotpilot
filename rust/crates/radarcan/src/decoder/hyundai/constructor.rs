@@ -130,7 +130,7 @@ impl Hyundai {
             && environment.settings.integer("EnableCornerRadar")? > 0;
         let corner180 = config.ext_flags & (1 << 13) != 0
             && environment.settings.integer("EnableCornerRadar")? > 0;
-        let rcp_tracks = if tracks && bosch.is_none() {
+        let mut rcp_tracks = if tracks && bosch.is_none() {
             (environment.emit)("RadarInterface: RadarTracks...\n");
             let (name, bus) = if canfd {
                 let (bus, _, _) = environment.buses(config)?;
@@ -144,6 +144,15 @@ impl Hyundai {
         } else {
             None
         };
+        // Legacy Mando radars expose either 32 or 64 consecutive slots.
+        // Malformed (short) slots must not count as measurements.
+        if !canfd && !group4 {
+            if let Some(reader) = &mut rcp_tracks {
+                for state in reader.parser.states.values_mut() {
+                    state.enforce_size = true;
+                }
+            }
+        }
         let rcp_corner_objects = environment.corner(
             config,
             corner235,
@@ -248,6 +257,7 @@ impl Hyundai {
             corner_object_track_ids: identity::TrackIds::default(),
             group3_track_ids: group3::TrackIds::default(),
             trigger_msg_tracks: first + required - 1,
+            mando: super::update::MandoScan::default(),
             trigger_msg_scc: if canfd { 416 } else { 0x420 },
             trigger_msg_corner_objects: 0x248,
             trigger_msg_corner_objects_180: 0x184,

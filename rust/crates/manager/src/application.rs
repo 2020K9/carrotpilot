@@ -92,6 +92,10 @@ pub fn run(installation: &Installation) -> Result<(), Error> {
     let persist = paths
         .persist_root()
         .map_err(|error| Error::Io(std::io::Error::other(error)))?;
+    let log_root = paths
+        .log_root()
+        .map(std::path::PathBuf::from)
+        .map_err(|error| Error::Io(std::io::Error::other(error)))?;
     let mut spinner = crate::startup_display::Display::new(windows.clone());
     let api_host = crate::startup_api::host(std::env::var_os("API_HOST"))?;
     let mut startup = NativeStartup {
@@ -116,6 +120,7 @@ pub fn run(installation: &Installation) -> Result<(), Error> {
         &InitPaths {
             shm: Path::new(paths.shm_path()),
             params: params.directory(),
+            log_root: &log_root,
         },
     );
     let update_status = startup.update_status.take();

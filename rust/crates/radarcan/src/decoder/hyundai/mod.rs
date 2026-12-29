@@ -39,6 +39,9 @@ pub struct Hyundai {
     pub corner_object_track_ids: identity::TrackIds,
     pub group3_track_ids: group3::TrackIds,
     pub trigger_msg_tracks: u32,
+    /// Legacy Mando radar: detect a complete 64-slot scan before enabling the
+    /// upper bank's timing and liveness.
+    pub mando: update::MandoScan,
     pub trigger_msg_scc: u32,
     pub trigger_msg_corner_objects: u32,
     pub trigger_msg_corner_objects_180: u32,

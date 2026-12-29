@@ -799,6 +799,7 @@ mod tests {
             long_active_checks: true,
             boot_ns: 1_000_000_000,
             queue_checks: false,
+            moving_lead_checks: false,
         }
     }
 

@@ -11,6 +11,9 @@ pub struct MessageState {
     pub ignore_alive: bool,
     pub ignore_checksum: bool,
     pub ignore_counter: bool,
+    /// Reject frames whose data length differs from the DBC message size
+    /// (Python CANParser `MessageState.enforce_size`).
+    pub enforce_size: bool,
     pub frequency: f64,
     pub timeout_threshold: f64,
     pub values: Vec<f64>,
@@ -30,6 +33,7 @@ impl MessageState {
             ignore_alive: frequency.is_some_and(f64::is_nan),
             ignore_checksum: false,
             ignore_counter: false,
+            enforce_size: false,
             frequency: frequency.filter(|f| *f > 0.).unwrap_or(0.),
             timeout_threshold: (1e9 / frequency.filter(|f| *f > 0.).unwrap_or(1.)) * 10.,
             values: Vec::new(),
