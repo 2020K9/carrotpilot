@@ -101,6 +101,10 @@ pub struct Log {
     pub output: f64,
     pub actual_accel: f64,
     pub desired_accel: f64,
+    /// `LateralTorqueState.effectiveLatAccelFactor`: the acceleration factor
+    /// the torque model divided by this frame (after the
+    /// K9HighTorqueNonlinearLaf ramp; the applied factor while inactive).
+    pub effective_lat_accel_factor: f64,
     pub saturated: bool,
 }
 pub struct Lateral {

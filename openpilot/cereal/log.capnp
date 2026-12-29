@@ -944,6 +944,11 @@ struct ControlsState @0x97ff69c53601abf1 {
     desiredLateralJerk @11 :Float32;
     version @12 :Int32;
     nnLog @13 :List(Float32);
+    # 2026-12-29 (준이님 "실시간 토크게인 횡가속으로 바꿔라"): the acceleration factor the torque model actually
+    # divided by this frame - lateralTuning.latAccelFactor after the K9HighTorqueNonlinearLaf ramp (the same value
+    # when the ramp is off; the applied factor while lateral control is inactive). Appended at @14 identically in
+    # this branch and carrot-wip (LateralTorqueState is shared, unlike LateralTuning which collides at @69).
+    effectiveLatAccelFactor @14 :Float32;
    }
 
   struct LateralAngleState {

@@ -39,10 +39,26 @@ impl Lateral {
         // The learner's gains (LateralPifApply, custom table off) slew in here.
         self.apply_pif(pif_enabled, pif_target);
         let cs = &input.car;
+        // The applied acceleration factor in hand right now (menu value under
+        // LateralTorqueCustom, else the live estimate); the high-torque ramp
+        // scales it below. Published every frame as
+        // LateralTorqueState.effectiveLatAccelFactor, inactive frames too.
+        let base_factor = self
+            .torque
+            .as_ref()
+            .map(|torque| f64::from(torque.factor))
+            .unwrap_or(f64::NAN);
         if !active {
             self.have_error_prev = false;
             self.error_rate = 0.;
-            return Ok((-0., cs.steer_angle, Log::default()));
+            return Ok((
+                -0.,
+                cs.steer_angle,
+                Log {
+                    effective_lat_accel_factor: base_factor,
+                    ..Log::default()
+                },
+            ));
         }
         let angle = vm.steer(-curvature, cs.speed, live.roll)?.to_degrees() + live.offset;
         let torque = self
@@ -84,8 +100,7 @@ impl Lateral {
         // scaled copy keeps both terms consistent. Modes 1 and 2 ramp the
         // factor; mode 0, or below the ramp, keeps the stored torque untouched.
         let mode = self.high_torque_laf;
-        let base_factor = f64::from(torque.factor);
-        let factor = crate::high_torque_laf::effective_factor(base_factor, desired_accel, mode);
+        let factor = effective_lat_accel_factor(base_factor, desired_accel, mode, true);
         let scaled = (factor != base_factor).then(|| Torque {
             factor: factor as f32,
             ..torque.clone()
@@ -133,6 +148,7 @@ impl Lateral {
             output: -output,
             actual_accel,
             desired_accel,
+            effective_lat_accel_factor: factor,
             ..Log::default()
         };
         log.saturated = self.saturation(
@@ -143,6 +159,24 @@ impl Lateral {
             10.,
         );
         Ok((-output, angle, log))
+    }
+}
+
+/// `LateralTorqueState.effectiveLatAccelFactor` for a frame: the acceleration
+/// factor the torque model divides by. While steering (active) the
+/// K9HighTorqueNonlinearLaf ramp scales the applied factor with the desired
+/// lateral acceleration (mode 0, or at/below 2.0 m/s², keeps it as is); an
+/// inactive frame publishes the applied factor unchanged.
+fn effective_lat_accel_factor(
+    base_factor: f64,
+    desired_accel: f64,
+    mode: Mode,
+    active: bool,
+) -> f64 {
+    if active {
+        crate::high_torque_laf::effective_factor(base_factor, desired_accel, mode)
+    } else {
+        base_factor
     }
 }
 
@@ -192,6 +226,29 @@ mod tests {
         let mut step = Step::new(error, 20., feedforward);
         step.freeze = integral_frozen(mode, pid, error, 0., feedforward, 20.).unwrap();
         (pid.update(step).unwrap(), step.freeze)
+    }
+
+    #[test]
+    fn published_effective_factor_is_the_applied_factor_after_the_nonlinear_ramp() {
+        // Inactive: the applied factor as is, whatever the ramp mode / accel.
+        for mode in [Mode::Off, Mode::Existing, Mode::Integrated] {
+            assert_eq!(effective_lat_accel_factor(2.1, 3.2, mode, false), 2.1);
+        }
+        // Mode 0: always the applied factor.
+        assert_eq!(effective_lat_accel_factor(2.1, 3.2, Mode::Off, true), 2.1);
+        // Modes 1 and 2: 1 below 2.0 m/s², the ramp in between, 1.35x at 3.2 m/s² and above.
+        for mode in [Mode::Existing, Mode::Integrated] {
+            assert_eq!(effective_lat_accel_factor(2.1, 1.9, mode, true), 2.1);
+            assert!((effective_lat_accel_factor(2.1, 2.6, mode, true) - 2.1 * 1.175).abs() < 1e-12);
+            assert!((effective_lat_accel_factor(2.1, 3.2, mode, true) - 2.1 * 1.35).abs() < 1e-12);
+            assert!((effective_lat_accel_factor(2.5, -4.0, mode, true) - 2.5 * 1.35).abs() < 1e-12);
+        }
+        // A non-finite base or accel never turns into a finite bogus factor.
+        assert!(effective_lat_accel_factor(f64::NAN, 3.2, Mode::Existing, true).is_nan());
+        assert_eq!(
+            effective_lat_accel_factor(2.1, f64::NAN, Mode::Integrated, true),
+            2.1
+        );
     }
 
     #[test]
