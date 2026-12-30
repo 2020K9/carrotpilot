@@ -1,15 +1,15 @@
 {
   "format": 1,
-  "source_commit": "cb924bedc282cd5e33c8b1f65a98194edc392841",
+  "source_commit": "402ab69dfe58e51c4b1c10fe0631d094c4031b1a",
   "runtime": {
     "arch": "aarch64",
     "l4t": "36.4.7",
     "tensorrt": "10.3.0"
   },
   "bundle": {
-    "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-jetlink-host-cb924bedc282cd5e33c8b1f65a98194edc392841/precompiled-runtime.tar.gz",
-    "sha256": "4dafde0d25d5789b399f0840e5c51c4e000e278fb0a7dd3a0d444f254b0a26ed",
-    "size": 75454624
+    "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-jetlink-host-402ab69dfe58e51c4b1c10fe0631d094c4031b1a/precompiled-runtime.tar.gz",
+    "sha256": "d1075cd3b219cac8defe41423d610cd6f6278687916a567da7a1bbd29ce445f0",
+    "size": 75454740
   },
   "model": {
     "url": "https://github.com/2020K9/carrotpilot/releases/download/k9-springbock-s2b-7bd6da6408e75526/springbock_noo_v8_S2b.onnx",
@@ -17,5 +17,5 @@
     "size": 841148567
   },
   "storage_format": 1,
-  "signature": "SKCeW3d1AWrJVRuWKhR5Ge8jgjVqI0yMXGP5s0D1tI3yVy6MTeyasWeYaY/eRdIpievhumk9C8ISb63vy0jHAQ=="
+  "signature": "5DBxsKeKE6v/U204jhWHKIZayku2gtIGCwjqArcOa9mcIWA/oTAE3PruNQCrE6Sm/r5Owndsyb8yregDtLLeDA=="
 }
