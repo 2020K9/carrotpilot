@@ -1,14 +1,15 @@
-"""2026-12-30 (준이님 '3D는 조건없이'): the 3D 주행화면 (K9 3-panel whose centre is the cv4 3D video) shows whenever
-the 3D app is streaming, in every gear.
+"""2026-12-30 (준이님 "p.r일땐 기존화면나와야지 주행화면 d드라이브시 3d나와야하고"): the 3D 주행화면 (K9 3-panel
+whose centre is the cv4 3D video) belongs to the driving gears only. In P the K9 park screen and in R the reverse
+reference screen stay exactly as before, even while the 3D app is streaming.
 
 Spec:
   - `_cv3d_app_live()` = the CenterStream attached by tools/jetlink/cv3d_center.py (`_cv3d_stream`) holds a decoded
     frame within its stale window (latest() is not None).
-  - `_k9_turzx_active()`: gear P / R no longer disables the K9 3-panel while the 3D app is live; without the app
-    P / R still fall back to the parked / reverse reference screens (unchanged).
-  - render(): the P parked screen and R reverse screen no longer take over when k9_road is active (3D app live);
-    onroad, camera view modes 2/3/4 and the other screen modes keep their existing behaviour.
-  - hud_health `_strip_reached()` follows the same branch (K9 3-panel active = not a park/reverse screen).
+  - `_k9_turzx_active()`: P / R are always False (the park / reverse reference screens win, live 3D app or not);
+    D (and any other driving gear, e.g. N / 3) is True with no extra 3D-app gate. The other gates are unchanged:
+    KIA_K9, onroad, camera view modes 2/3/4 (upstream camera UI), default screen mode.
+  - render(): the P parked screen and R reverse screen are checked BEFORE k9_road again (no `and not k9_road`).
+  - hud_health `_strip_reached()` matches: park / reverse screens count as reached; only the K9 3-panel returns early.
 """
 import sys
 from pathlib import Path
@@ -50,52 +51,67 @@ def _state(**kw):
   return SimpleNamespace(**base)
 
 
-def test_without_the_3d_app_p_and_r_still_use_the_park_and_reverse_screens(monkeypatch):
+def test_p_and_r_keep_the_park_and_reverse_screens_even_with_the_3d_app_live(monkeypatch):
+  monkeypatch.setattr(cr.ClusterUiRenderer, "_cv3d_stream", _Stream(live=True), raising=False)
+  r = _renderer()
+  assert r._cv3d_app_live() is True
+  assert r._k9_turzx_active(_state(gear_text="P")) is False
+  assert r._k9_turzx_active(_state(gear_text="R")) is False
+  # driving gears show the K9 3D 주행화면 right away
+  for gear in ("D", "N", "3"):
+    assert r._k9_turzx_active(_state(gear_text=gear)) is True, gear
+
+
+def test_without_the_3d_app_p_and_r_stay_false_and_driving_gears_true(monkeypatch):
   monkeypatch.delattr(cr.ClusterUiRenderer, "_cv3d_stream", raising=False)
   r = _renderer()
   assert r._cv3d_app_live() is False
   assert r._k9_turzx_active(_state(gear_text="P")) is False
   assert r._k9_turzx_active(_state(gear_text="R")) is False
   assert r._k9_turzx_active(_state(gear_text="D")) is True
+  assert r._k9_turzx_active(_state(gear_text="N")) is True
 
 
-def test_with_the_3d_app_streaming_p_and_r_show_the_3d_driving_screen(monkeypatch):
+def test_the_other_gates_are_unchanged(monkeypatch):
   monkeypatch.setattr(cr.ClusterUiRenderer, "_cv3d_stream", _Stream(live=True), raising=False)
   r = _renderer()
-  assert r._cv3d_app_live() is True
-  for gear in ("P", "R", "N", "D", "3"):
-    assert r._k9_turzx_active(_state(gear_text=gear)) is True, gear
-  # the other gates are untouched: offroad, camera view modes 2/3/4, other screen modes, other cars
+  assert r._k9_turzx_active(_state(gear_text="D", onroad=False)) is False
   assert r._k9_turzx_active(_state(gear_text="P", onroad=False)) is False
   for cam in (2, 3, 4):
-    assert r._k9_turzx_active(_state(gear_text="P", camera_view_mode=cam)) is False, cam
-  assert r._k9_turzx_active(_state(gear_text="P", car_fingerprint="HYUNDAI_IONIQ_5")) is False
+    assert r._k9_turzx_active(_state(gear_text="D", camera_view_mode=cam)) is False, cam
+  for cam in (0, 1):
+    assert r._k9_turzx_active(_state(gear_text="D", camera_view_mode=cam)) is True, cam
+  assert r._k9_turzx_active(_state(gear_text="D", car_fingerprint="HYUNDAI_IONIQ_5")) is False
   r.screen_mode = cr.CLUSTER_SCREEN_MODE_NAVI
-  assert r._k9_turzx_active(_state(gear_text="P")) is False
+  assert r._k9_turzx_active(_state(gear_text="D")) is False
   r.screen_mode = cr.CLUSTER_SCREEN_MODE_DEFAULT
-  assert r._k9_turzx_active(_state(gear_text="P")) is True
+  assert r._k9_turzx_active(_state(gear_text="D")) is True
 
 
 def test_a_stale_or_failing_3d_stream_is_not_live(monkeypatch):
-  monkeypatch.setattr(cr.ClusterUiRenderer, "_cv3d_stream", _Stream(live=False), raising=False)
   r = _renderer()
+  monkeypatch.setattr(cr.ClusterUiRenderer, "_cv3d_stream", _Stream(live=False), raising=False)
   assert r._cv3d_app_live() is False
   assert r._k9_turzx_active(_state(gear_text="P")) is False
+  assert r._k9_turzx_active(_state(gear_text="D")) is True
   monkeypatch.setattr(cr.ClusterUiRenderer, "_cv3d_stream", _Stream(fail=True), raising=False)
   assert r._cv3d_app_live() is False
   assert r._k9_turzx_active(_state(gear_text="P")) is False
+  assert r._k9_turzx_active(_state(gear_text="D")) is True
 
 
-def test_render_lets_the_3d_driving_screen_win_over_the_park_and_reverse_screens_only_when_k9_road():
+def test_render_checks_the_park_and_reverse_screens_before_k9_road():
   src = RENDERER.read_text(encoding="utf-8")
   body = src[src.index("        k9_road = self._k9_turzx_active(state)"):]
   body = body[:body.index("        elif k9_road:")]
-  assert "if self._ev6_park_screen_active(state) and not k9_road:" in body
-  assert "elif self._ev6_reverse_screen_active(state) and not k9_road:" in body
+  assert "if self._ev6_park_screen_active(state):" in body
+  assert "elif self._ev6_reverse_screen_active(state):" in body
+  assert "and not k9_road" not in body
 
 
-def test_strip_reached_follows_the_k9_turzx_branch():
+def test_strip_reached_follows_the_park_reverse_and_k9_turzx_branches():
   src = (JETLINK / "hud_health.py").read_text(encoding="utf-8")
   body = src[src.index("  def _strip_reached(self, state):"):]
   body = body[:body.index("  def _strip_outer(self):")]
-  assert "return not self._k9_turzx_active(state)" in body
+  assert "self._ev6_park_screen_active(state) or self._ev6_reverse_screen_active(state)" in body
+  assert "not self._k9_turzx_active(state)" in body

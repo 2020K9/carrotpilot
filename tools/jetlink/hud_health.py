@@ -450,9 +450,11 @@ class HealthRenderer(ClusterUiRenderer):
 
   def _strip_reached(self, state):
     # Same branches as ClusterUiRenderer.render: the K9 road boards return before _draw_alert_overlay.
-    # 2026-12-30: render() skips the P/R park/reverse reference screens while the 3D app is live (k9_turzx_active
-    # true in P/R), so the K9 3-panel branch is the one that matters now.
-    return not self._k9_turzx_active(state)
+    # 2026-12-30 (준이님 "p.r일땐 기존화면나와야지 주행화면 d드라이브시 3d나와야하고"): render() checks the P parked
+    # screen and R reverse screen before k9_road again (k9_turzx_active is False in P/R), so both count as
+    # reached; only the K9 3D 주행화면 (D driving gears) returns early.
+    return (self._ev6_park_screen_active(state) or self._ev6_reverse_screen_active(state)
+            or not self._k9_turzx_active(state))
 
   def _strip_outer(self):
     """0 = screen, the capture target, or None when the active target is unknown (then draw as before)."""

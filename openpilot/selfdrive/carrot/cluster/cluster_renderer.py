@@ -2623,11 +2623,13 @@ class ClusterUiRenderer:
             self._k9_road_hold = None  # back in D later / smoothing off: start fresh, nothing held from before
             self._k9_alpha = {}
         alert_slot = {}
-        # 2026-12-30 (준이님 "3D는 조건없이"): when the 3D app (cv4) is sending frames, k9_road is true in P/R too
-        # (_cv3d_app_live) and the 3D 주행화면 wins over the P parked / R reverse reference screens.
-        if self._ev6_park_screen_active(state) and not k9_road:  # EV6 HUD patch v13: parked screen replaces the road view in P
+        # 2026-12-30 (준이님 "p.r일땐 기존화면나와야지 주행화면 d드라이브시 3d나와야하고"): P keeps the K9 park
+        # screen (_ev6_park_screen_active) and R keeps the reverse reference screen, even while the 3D app is
+        # streaming; _k9_turzx_active is False in P/R, so the K9 3D 주행화면 (k9_road) only takes over in the
+        # driving gears.
+        if self._ev6_park_screen_active(state):  # EV6 HUD patch v13: parked screen replaces the road view in P
             self._ev6_draw_park_screen(state)
-        elif self._ev6_reverse_screen_active(state) and not k9_road:
+        elif self._ev6_reverse_screen_active(state):
             self._ev6_draw_reverse_screen(state)
             if ego_model_name(str(getattr(state, "car_fingerprint", "") or "")) == "k9":
                 alert_slot = {"center": K9_REVERSE_ALERT_CENTER, "max_w": K9_REVERSE_ALERT_MAX_W}
@@ -6844,10 +6846,12 @@ class ClusterUiRenderer:
     def _cv3d_app_live(self) -> bool:
         """카링킷 3D 앱(cv4)이 지금 이 HUD 로 3D 영상을 보내고 있는가 (display check only).
 
-        2026-12-30 (준이님 '3D는 조건없이'): tools/jetlink/cv3d_center.py attach() hangs its CenterStream on the
-        renderer class as `_cv3d_stream`; latest() returns a frame only while a decoded frame newer than the
-        stream's stale window (3 s) is held. Any failure reads as 'not live'. Without this module (unit tests,
-        replay) there is no stream -> False -> the old gear behaviour stays.
+        2026-12-30 (준이님 "p.r일땐 기존화면나와야지 주행화면 d드라이브시 3d나와야하고"): tools/jetlink/cv3d_center.py
+        attach() hangs its CenterStream on the renderer class as `_cv3d_stream`; latest() returns a frame only while
+        a decoded frame newer than the stream's stale window (3 s) is held. Any failure reads as 'not live'. The
+        K9 3D 주행화면's centre (_k9l_draw_road) draws these frames in the driving gears; P/R keep the park /
+        reverse reference screens whether or not the app is live. Without this module (unit tests, replay) there is
+        no stream -> False.
         """
         stream = getattr(type(self), "_cv3d_stream", None)
         if stream is None:
@@ -6868,10 +6872,13 @@ class ClusterUiRenderer:
             return False
         if getattr(self, "screen_mode", CLUSTER_SCREEN_MODE_DEFAULT) != CLUSTER_SCREEN_MODE_DEFAULT:
             return False
-        if str(getattr(state, "gear_text", "") or "").strip().upper() in ("P", "R"):
-            # 2026-12-30 (준이님 '3D는 조건없이'): the 3D app streaming shows the 3D 주행화면 in every gear; only
-            # without the app does P/R fall back to the parked / reverse reference screens.
-            return self._cv3d_app_live()
+        gear = str(getattr(state, "gear_text", "") or "").strip().upper()
+        if gear in ("P", "R"):
+            # 2026-12-30 (준이님 "p.r일땐 기존화면나와야지 주행화면 d드라이브시 3d나와야하고"): P = the K9 park screen
+            # (_ev6_park_screen_active), R = the reverse reference screen — even while the 3D app (cv4) is live.
+            return False
+        # D and any other driving gear: the K9 3D 주행화면 shows straight away with no extra gear gate; its
+        # centre draws the 3D app video while _cv3d_app_live() is true and the built-in road when the app is off.
         return True
 
     @staticmethod
