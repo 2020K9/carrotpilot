@@ -603,3 +603,196 @@ def test_rust_upstream_partial_success_saves_only_delivered_and_retries_the_rest
     assert store["posts"][0][0]["title"] == f"report {changed[1]}"
     assert store["doc"]["upstream"] == new_shas
     assert len(store["puts"]) == 2
+
+
+# --------------------------------------------------------------------------- #
+# 4. Easy Korean summary: Gemini key auto-detection, LLM call, sentence fallback
+# --------------------------------------------------------------------------- #
+import urllib.error  # noqa: E402
+
+import watch_common as wc  # noqa: E402
+
+
+def _clear_llm_env(monkeypatch):
+    for name in (
+        "SUMMARY_LLM_API_KEY",
+        "OPENAI_API_KEY",
+        "SUMMARY_LLM_BASE_URL",
+        "SUMMARY_LLM_MODEL",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GITHUB_MODELS_MODEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    wc.reset_llm_state()
+
+
+class _FakeResp:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def read(self):
+        return self._payload.encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+@pytest.mark.parametrize("key", ["AIzaSyFakeKey123", "AQ.AbFakeGeminiKey"])
+def test_gemini_key_autoconfig_endpoint_and_model(monkeypatch, key):
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("SUMMARY_LLM_API_KEY", key)
+    plan = wc.summary_llm_plan()
+    assert len(plan) == 1
+    assert plan[0]["url"] == wc.GEMINI_OPENAI_BASE + "/chat/completions"
+    assert plan[0]["models"][0] == "gemini-3.5-flash-lite"
+    assert plan[0]["gemini"] is True
+
+
+def test_summary_llm_plan_respects_explicit_base_and_model(monkeypatch):
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("SUMMARY_LLM_API_KEY", "AQ.fake")
+    monkeypatch.setenv("SUMMARY_LLM_BASE_URL", "https://example.test/v1/")
+    monkeypatch.setenv("SUMMARY_LLM_MODEL", "gemini-3.5-flash")
+    plan = wc.summary_llm_plan()
+    assert plan[0]["url"] == "https://example.test/v1/chat/completions"
+    assert plan[0]["models"] == ["gemini-3.5-flash"]
+
+
+def test_summary_llm_plan_non_gemini_key_uses_openai_default(monkeypatch):
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("SUMMARY_LLM_API_KEY", "sk-test")
+    plan = wc.summary_llm_plan()
+    assert plan[0]["url"] == wc.OPENAI_DEFAULT_BASE + "/chat/completions"
+    assert plan[0]["models"] == [wc.OPENAI_DEFAULT_MODEL]
+
+
+def test_summary_llm_plan_without_key_tries_github_models_then_fallback(monkeypatch):
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("GH_TOKEN", "ghs_fake")
+    plan = wc.summary_llm_plan()
+    assert plan[0]["name"] == "GitHub Models"
+    assert plan[0]["url"] == wc.GITHUB_MODELS_URL
+
+
+def test_llm_summarize_commits_parses_response_and_sends_commit_details(monkeypatch):
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("SUMMARY_LLM_API_KEY", "AQ.fake")
+    seen = {}
+
+    def fake_urlopen(request, timeout=60):
+        seen["url"] = request.full_url
+        seen["body"] = json.loads(request.data.decode("utf-8"))
+        content = (
+            "```\n"
+            "- **d85d312**: 아반떼 CN7의 크루즈 버튼 문제를 수정했습니다.\n"
+            "- fbb612f: 현대차에서 HDA 국가를 기다렸다가 시간대를 미리 불러옵니다.\n"
+            "```"
+        )
+        payload = json.dumps({"choices": [{"message": {"content": content}}]})
+        return _FakeResp(payload)
+
+    monkeypatch.setattr(wc.urllib.request, "urlopen", fake_urlopen)
+    items = [
+        {"sha7": "d85d312", "subject": "Hyundai: fix cruise buttons on CN7", "body": "body1", "files": ["a.py"], "facts": []},
+        {"sha7": "fbb612f", "subject": "Hyundai: wait for a usable HDA country", "body": "", "files": [], "facts": []},
+        {"sha7": "9999999", "subject": "missing from answer", "body": "", "files": [], "facts": []},
+    ]
+    out = wc.llm_summarize_commits(items)
+    assert out["d85d312"].startswith("아반떼 CN7")
+    assert out["fbb612f"].startswith("현대차")
+    assert "9999999" not in out
+    assert seen["url"].startswith(wc.GEMINI_OPENAI_BASE)
+    assert seen["body"]["model"] == "gemini-3.5-flash-lite"
+    system = seen["body"]["messages"][0]["content"]
+    user = seen["body"]["messages"][1]["content"]
+    assert "초등학생" in system
+    assert "d85d312" in user and "Hyundai: fix cruise buttons on CN7" in user
+
+
+def test_llm_summarize_commits_returns_empty_on_http_error(monkeypatch):
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("SUMMARY_LLM_API_KEY", "AQ.fake")
+
+    def fake_urlopen(request, timeout=60):
+        raise urllib.error.HTTPError(
+            request.full_url, 404, "Not Found", {}, None
+        )
+
+    monkeypatch.setattr(wc.urllib.request, "urlopen", fake_urlopen)
+    items = [{"sha7": "d85d312", "subject": "x", "body": "", "files": [], "facts": []}]
+    assert wc.llm_summarize_commits(items) == {}
+
+
+def test_parse_llm_summaries_variants():
+    text = "- **abc1234**: 첫째 문장입니다.\n2) def5678 — 둘째 문장입니다.\n* fab9012: 셋째 문장입니다."
+    out = wc.parse_llm_summaries(text, ["abc1234", "def5678", "fab9012"])
+    assert out == {
+        "abc1234": "첫째 문장입니다.",
+        "def5678": "둘째 문장입니다.",
+        "fab9012": "셋째 문장입니다.",
+    }
+
+
+def test_format_commit_bullet_is_clean_sentence_without_file_listing():
+    insight = {
+        "sha7": "abc1234",
+        "type_label": "버그 수정",
+        "author": "someone",
+        "kst": "12-30 08:00",
+        "subject": "fix(card): something",
+        "display": "something",
+        "notes": ["note"],
+        "files_line": "`a.py`(+1/-2)",
+        "facts": ["추가 함수 `foo`"],
+        "sentence": "아반떼 CN7의 크루즈 버튼 문제를 수정했습니다",
+    }
+    line = wc.format_commit_bullet(insight)
+    assert line == "- `abc1234` 아반떼 CN7의 크루즈 버튼 문제를 수정했습니다."
+    assert "변경:" not in line and "추가 함수" not in line and "`a.py`" not in line
+
+    line2 = wc.format_commit_bullet(
+        insight, prefix="✅ ", suffix_facts=["판정: 체리픽 가능"], sentence="LLM 요약입니다."
+    )
+    assert line2 == "- ✅ `abc1234` LLM 요약입니다. · 판정: 체리픽 가능"
+
+
+def test_ko_commit_sentence_korean_and_english():
+    ko = wc.ko_commit_sentence(
+        "feat(controlsd): 외부 HUD 2번째 줄 전 구간 실시간 토크게인 횡가속 표시 필드 (준이님 12/30)"
+    )
+    assert "추가했습니다" in ko and "(준이님 12/30)" in ko
+
+    en = wc.ko_commit_sentence("fix(card): fix cruise buttons on CN7")
+    assert "수정했습니다" in en
+
+
+def test_summarize_highlights_uses_llm_sentences(monkeypatch):
+    entry = {
+        "sha": "a" * 40,
+        "commit": {
+            "message": "fix(card): fix cruise buttons on CN7",
+            "author": {"name": "upstream"},
+            "committer": {"date": "2026-12-30T01:00:00Z"},
+        },
+    }
+    monkeypatch.setattr(wc, "commit_detail", lambda repo, sha: {"files": [], "commit": {"message": entry["commit"]["message"]}})
+    monkeypatch.setattr(
+        wc, "llm_summarize_commits", lambda items, context="": {"aaaaaaa": "아반떼 CN7 크루즈 버튼 문제를 수정했습니다."}
+    )
+    lines = wc.summarize_highlights("ajouatom/openpilot", [entry], limit=4)
+    assert lines[0] == "- `aaaaaaa` 아반떼 CN7 크루즈 버튼 문제를 수정했습니다."
+
+
+def test_discord_watch_dry_run_sample_changes(monkeypatch):
+    def fake_recent(repo, sha, limit=10):
+        return [{"sha": "b" * 40}, {"sha": "a" * 40}]
+
+    monkeypatch.setattr(dw, "recent_commits", fake_recent)
+    samples = dw.dry_run_sample_changes(limit=2)
+    assert len(samples) == 2
+    assert samples[0]["kind"] == "updated"
+    assert samples[0]["old"] == "a" * 40 and samples[0]["new"] == "b" * 40

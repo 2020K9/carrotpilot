@@ -42,6 +42,7 @@ from watch_common import (
     state_get,
     state_put,
     truncate,
+    llm_summarize_commits,
 )
 
 RUST_REPO = os.environ.get("WATCH_STATE_REPO") or os.environ.get("GITHUB_REPOSITORY") or "2020K9/carrotpilot"
@@ -464,11 +465,31 @@ def build_embeds(rust_head, report_targets, now):
 
         lines.append("**🇰🇷 요약**")
         highlight = newest_entries if len(newest_entries) <= 5 else newest_entries[:5]
-        for entry in highlight:
-            insight = _entry_insight(repo, entry)
+        highlight_insights = [(entry, _entry_insight(repo, entry)) for entry in highlight]
+        llm_map = {}
+        if highlight_insights:
+            llm_map = llm_summarize_commits(
+                [
+                    {
+                        "sha7": insight["sha7"],
+                        "subject": insight["subject"],
+                        "body": insight.get("body") or "",
+                        "files": insight.get("files") or [],
+                        "facts": insight.get("facts") or [],
+                    }
+                    for _, insight in highlight_insights
+                ],
+                context=f"{repo} {branch}",
+            )
+        for entry, insight in highlight_insights:
             emoji = CATEGORY_EMOJI.get(entry["category"], "•")
             lines.append(
-                format_commit_bullet(insight, prefix=emoji + " ", suffix_facts=[_verdict_text(entry)])
+                format_commit_bullet(
+                    insight,
+                    prefix=emoji + " ",
+                    suffix_facts=[_verdict_text(entry)],
+                    sentence=llm_map.get(insight["sha7"]),
+                )
             )
         if len(newest_entries) > len(highlight):
             rest = newest_entries[len(highlight):]

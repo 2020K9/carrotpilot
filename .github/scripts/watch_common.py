@@ -1781,6 +1781,103 @@ _GLOSSARY.update({
     "an app": "앱",
     "its": "그",
 })
+
+# Extra vocabulary for the commit messages seen in the watched upstream repos
+# (openpilot / carrot-rust / kovapilot). Kept as one more update block so the
+# longest-key regex below picks these phrases up automatically.
+_GLOSSARY.update({
+    # car makes / models
+    "hyundai": "현대차", "kia": "기아", "genesis": "제네시스", "honda": "혼다",
+    "toyota": "토요타", "lexus": "렉서스", "ford": "포드", "chevrolet": "쉐보레",
+    "tesla": "테슬라", "subaru": "스바루", "mazda": "마즈다", "volkswagen": "폭스바겐",
+    "chrysler": "크라이슬러", "rivian": "리비안", "nissan": "닛산",
+    "elantra": "아반떼", "avante": "아반떼", "sonata": "쏘나타", "grandeur": "그랜저",
+    "carnival": "카니발", "sorento": "쏘렌토", "sportage": "스포티지", "ioniq 5": "아이오닉 5",
+    "ioniq": "아이오닉", "kona": "코나", "tucson": "투싼", "santa fe": "싼타페",
+    "palisade": "팰리세이드", "casper": "캐스퍼",
+    "hda": "HDA(고속도로 주행 보조)", "sla": "SLA(속도 제한 보조)",
+    "fca": "FCA(전방 충돌 방지)", "bvm": "BVM(사각지대 영상)", "acc": "ACC(차간거리 유지)",
+    "atc": "ATC(교차로·회전 보조)", "scc": "SCC(스마트 크루즈 컨트롤)",
+    "panda": "판다(Panda)", "comma 3x": "콤마 3X", "comma 3": "콤마 3",
+    "comma four": "콤마 4", "c3x": "콤마 3X", "c4": "콤마 4", "c3": "콤마 3",
+    "egpu": "외장 GPU(eGPU)", "jetson": "젯슨(Jetson)", "onroad": "주행 화면(onroad)",
+    "springbock": "Springbock", "scarab": "Scarab", "parallax": "Parallax",
+    "carstate": "CarState(차량 상태)", "controlsstate": "controlsState(제어 상태)",
+    "carrot-man": "carrot-man", "carrot-server": "carrot-server", "carrot-recovery": "carrot-recovery",
+    "carrot-navi": "carrot-navi", "carrotassist": "CarrotAssist", "ccnc": "CCNC(현대 내비·계기판)",
+    "modeld": "modeld(모델 프로세스)", "drivingd": "drivingd(주행)", "plannerd": "plannerd(플래너)",
+    "selfdrived": "selfdrived(감독)", "pandad": "pandad(판다 프로세스)",
+    # words common in upstream commit titles
+    "shallow": "얕은", "depth": "깊이", "tip": "최신 끝", "deliver": "전달",
+    "indicator": "방향지시등", "indicators": "방향지시등", "approach": "접근",
+    "turn pocket": "회전 차로", "pocket": "회전 차로", "override": "운전자 개입",
+    "history": "이력", "polling": "주기적 확인", "strength": "세기",
+    "gap": "차간 거리", "gaps": "차간 거리", "explain": "설명", "monitoring": "감시",
+    "automatically": "자동으로", "refinement": "정밀 조정", "accepted": "받아들인",
+    "policies": "정책", "edge": "경계", "edges": "경계", "sustained": "지속되는",
+    "sharp": "급한", "arrival": "도착", "arrivals": "도착", "instruction": "안내",
+    "age": "경과 시간", "succeed": "성공", "formatter": "코드 정리 도구", "touched": "건드린",
+    "needed": "필요한", "abandoned": "남아 있던", "actions": "동작", "tools": "도구",
+    "foreign": "외부", "add-ons": "추가 기능", "extrapolation": "예측 연장",
+    "forecast": "예측", "effect": "효과", "seventh": "일곱 번째", "compiler": "컴파일러",
+    "warnings": "경고", "warning": "경고", "indices": "인덱스", "index": "인덱스",
+    "phone": "폰", "connected": "연결된", "factor": "계수", "probe": "시험",
+    "distance": "거리", "distances": "거리", "warm": "미리 준비", "stall": "멈춤",
+    "stalls": "멈춤", "moving": "움직이는", "bounded": "범위가 정해진",
+    "precompute": "미리 계산", "native": "네이티브", "layout": "배치", "layouts": "배치",
+    "reuse": "재사용", "handoff": "넘김", "traffic": "교통", "standby": "대기",
+    "big": "큰", "action": "동작", "package": "패키지", "packages": "패키지",
+    "bring": "들여오기", "modern": "모던", "closely": "더 가깝게",
+    "queues": "대기열", "limiter": "속도 제한", "sync": "동기화", "zones": "대역", "zone": "대역",
+    "loading": "불러오기", "picture": "사진", "drawn": "그린", "unresponsive": "응답 없는",
+    "long": "긴", "commands": "명령", "command": "명령", "centring": "차선 중앙 유지",
+    "centering": "차선 중앙 유지", "gradually": "점차", "learns": "학습",
+    "standalone": "독립형", "convention": "규약", "wire": "연결", "direct": "직접",
+    "diagnostic": "진단", "response": "응답", "handling": "처리", "front-relative": "앞차 기준",
+    "merger": "병합기", "testing": "시험", "beside": "옆에", "guidance": "길안내",
+    "same-speed": "동일 속도", "needs": "필요", "ramp": "램프", "extras": "추가 항목",
+    "popup": "팝업", "zoom": "확대", "parser": "해석기", "jerk": "가속도 변화",
+    "boost": "보강", "passes": "전달", "prepared": "준비된", "plot": "그래프",
+    "clearance": "간격", "centered": "가운데 정렬", "offset": "치우친",
+    "whole-metre": "1미터 단위", "signs": "표지", "consistent": "일관된",
+    "communication": "통신", "alerts": "경고", "alert": "경고", "clone": "복제본",
+    "speed camera": "속도위반 단속 카메라", "speed cameras": "속도위반 단속 카메라",
+    "speed sign": "속도 표지", "speed signs": "속도 표지", "remaining": "남은",
+    "tenths": "0.1 단위", "meter": "미터", "meters": "미터", "metre": "미터", "metres": "미터",
+    "pycapnp": "pycapnp", "actuator": "액추에이터", "timestamp": "타임스탬프",
+    "time zone": "시간대", "time zones": "시간대", "packing": "묶음 처리",
+    "metadata": "부가 정보", "hot paths": "자주 실행되는 경로", "hot path": "자주 실행되는 경로",
+    "msgq": "msgq(프로세스 간 메시지 큐)", "socket": "소켓", "header": "헤더",
+    "gil": "GIL(파이썬 전역 잠금)", "polled": "미리 확인해 둔", "redundant": "불필요한",
+    "scans": "검사", "scan": "검사", "bluetooth": "블루투스", "daemon": "데몬",
+    "delivery": "전달", "withdrawal": "철회", "cereal": "cereal(내부 메시지 형식)",
+    "assistant": "어시스턴트", "vision": "카메라 인식", "appended": "덧붙인",
+    "fields": "필드", "read-only": "읽기 전용", "schema": "스키마(구조표)",
+    "fresh": "새로 받은", "cached": "캐시된", "revoke": "취소", "pending": "대기 중인",
+    "maneuvers": "기동", "promptly": "즉시", "verified": "검증된", "link": "연결",
+    "research": "연구", "snapshot": "스냅샷(현재 값 사본)", "retired": "더 이상 쓰지 않는",
+    "summary": "요약", "extractor": "추출기", "retire": "없애기", "personal": "개인",
+    "comparison": "비교", "weights": "가중치", "participation": "참여", "alongside": "함께",
+    "synchronous": "동기식", "cover": "포함", "overlapped": "겹친", "integration": "통합",
+    "logging": "기록", "overlap": "겹쳐 실행", "preparation": "준비", "navigation": "길안내",
+    "reconnects": "재연결", "engaged": "켜진", "green": "초록색", "above": "위", "row": "줄",
+    "panel": "패널", "training": "학습", "limitations": "한계", "lab": "실험", "study": "연구",
+    "reject": "거부", "peers": "상대 기기", "scale": "조정", "danger": "위험",
+    "closing": "가까워질 때", "blind spot": "사각지대", "colors": "색", "alignment": "정렬",
+    "connection": "연결", "sessions": "세션", "isolate": "분리", "i/o": "입출력",
+    "transfer": "전송", "browsers": "브라우저", "dependencies": "의존성", "unrelated": "관련 없는",
+    "feature": "기능", "imports": "불러오기", "spec": "규격 문서", "oom": "메모리 부족(OOM)",
+    "guard": "보호 장치", "capture": "캡처", "source": "원본", "bridged": "끊긴 구간을 건넌",
+    "entry": "진입", "sensor": "센서", "fixtures": "시험 재료", "re-entry": "재진입",
+    "slowing": "느려지는", "refine": "다듬기", "following": "뒤따르기",
+    "geometry": "형상 정보", "bundles": "묶음", "frames": "프레임", "crashes": "비정상 종료",
+    "outlast": "더 오래 이어지면", "initialize": "초기화", "selection": "선택",
+    "lateral": "횡방향(조향)", "yield": "양보", "exits": "종료", "runtime": "런타임",
+    "retraining": "재학습", "profiles": "프로필", "dismiss": "닫기", "visible": "보이는",
+    "dialogs": "대화상자", "android": "안드로이드", "optimized": "최적화된",
+    "sign": "서명", "signed": "서명된", "pin": "고정", "pinned": "고정된",
+    "can-fd": "CAN-FD", "canfd": "CAN-FD", "arm64": "ARM64",
+})
 _GLOSS_KEYS = sorted(_GLOSSARY, key=len, reverse=True)
 _GLOSS_RE = re.compile(
     r"(?<![A-Za-z0-9_])(" + "|".join(re.escape(k) for k in _GLOSS_KEYS) + r")(?![A-Za-z0-9_])",
@@ -2666,6 +2763,10 @@ def build_commit_insight(repo, entry, detail=None, extra_facts=None):
             facts.append(f"이름 변경 `{short_path(old_name, 34)}` → `{short_path(new_name, 34)}`")
     if extra_facts:
         facts.extend([f for f in extra_facts if f])
+    file_names = [
+        f.get("filename") for f in ((detail or {}).get("files") or []) if isinstance(f, dict) and f.get("filename")
+    ]
+    body_text = "\n".join(_body_text_lines(message))
     return {
         "sha": sha,
         "sha7": sha7,
@@ -2677,30 +2778,39 @@ def build_commit_insight(repo, entry, detail=None, extra_facts=None):
         "notes": notes,
         "files_line": files_line,
         "facts": facts,
+        "body": body_text,
+        "files": file_names[:8],
+        "sentence": ko_commit_sentence(message, file_names),
     }
 
 
-def format_commit_bullet(insight, prefix="", suffix_facts=None, notes_override=None):
-    """Render one Discord markdown bullet from an insight dict."""
-    head = f"- {prefix}`{insight['sha7']}` **{insight['type_label']}**"
-    meta = [part for part in (insight.get("author"), f"{insight['kst']} KST" if insight.get("kst") else "") if part]
-    if meta:
-        head += " · " + " · ".join(meta)
-    if insight.get("display"):
-        head += f" — {insight['display']}"
-    lines = [head]
-    notes = notes_override if notes_override is not None else insight.get("notes") or []
-    if notes:
-        lines.append("  " + " ".join(notes))
-    facts = []
-    if insight.get("files_line"):
-        facts.append(f"변경: {insight['files_line']}")
-    facts.extend(insight.get("facts") or [])
-    if suffix_facts:
-        facts.extend(suffix_facts)
+def _body_text_lines(message):
+    """Commit body text with trailers stripped (input for the LLM prompt)."""
+    _, bullets, paragraphs = _body_lines(message)
+    lines = []
+    if paragraphs:
+        lines.append(" ".join(paragraphs))
+    lines.extend(bullets)
+    return lines
+
+
+def format_commit_bullet(insight, prefix="", suffix_facts=None, notes_override=None, sentence=None):
+    """Render one clean Discord bullet: `- <sha7> <쉬운 한국어 문장>`.
+
+    No file path / function name listing: the sentence says what changed and why.
+    `sentence` (LLM summary) overrides the deterministic insight sentence.
+    """
+    text = (sentence or "").strip() or str(insight.get("sentence") or "").strip()
+    if not text:
+        text = one_line(insight.get("display") or insight.get("subject") or "", 300)
+    text = one_line(text, 380)
+    if text and not text.endswith((".", "!", "?", "…", ")")):
+        text += "."
+    head = f"- {prefix}`{insight['sha7']}` {text}"
+    facts = [f for f in (suffix_facts or []) if f]
     if facts:
-        lines.append("  " + " · ".join(facts))
-    return "\n".join(lines)
+        head += " · " + " · ".join(facts)
+    return head
 
 
 def select_highlights(ordered, limit=4):
@@ -2759,29 +2869,46 @@ def build_rest_line(rest):
     return f"- 그 외 {len(rest)}건 — " + " · ".join(items) + more
 
 
+def _cached_detail(repo, sha, cache):
+    detail = cache.get(sha)
+    if detail is None:
+        detail = commit_detail(repo, sha)
+        cache[sha] = detail
+    return detail
+
+
 def summarize_highlights(repo, ordered, limit=4, detail_cache=None):
-    """Return (summary_lines, detail_fetcher) for the 🇰🇷 요약 section."""
+    """Return summary lines for the 🇰🇷 요약 section (LLM first, sentence fallback)."""
     picked, rest, pins = select_highlights(ordered, limit=limit)
     cache = detail_cache if detail_cache is not None else {}
-    lines = []
+    insights = []
     for entry in picked:
         sha = entry.get("sha") or ""
-        detail = cache.get(sha)
-        if detail is None:
-            detail = commit_detail(repo, sha)
-            cache[sha] = detail
-        insight = build_commit_insight(repo, entry, detail)
-        lines.append(format_commit_bullet(insight))
+        detail = _cached_detail(repo, sha, cache)
+        insights.append(build_commit_insight(repo, entry, detail))
+    llm_map = {}
+    if insights:
+        llm_map = llm_summarize_commits(
+            [
+                {
+                    "sha7": ins["sha7"],
+                    "subject": ins["subject"],
+                    "body": ins.get("body") or "",
+                    "files": ins.get("files") or [],
+                    "facts": ins.get("facts") or [],
+                }
+                for ins in insights
+            ],
+            context=repo,
+        )
+    lines = [format_commit_bullet(ins, sentence=llm_map.get(ins["sha7"])) for ins in insights]
     if pins:
         if len(pins) > 1:
             lines.append(build_pin_bullet(repo, pins))
         else:
             entry = pins[0]
             sha = entry.get("sha") or ""
-            detail = cache.get(sha)
-            if detail is None:
-                detail = commit_detail(repo, sha)
-                cache[sha] = detail
+            detail = _cached_detail(repo, sha, cache)
             insight = build_commit_insight(repo, entry, detail)
             lines.append(format_commit_bullet(insight))
     rest_line = build_rest_line(rest)
@@ -2837,12 +2964,639 @@ _SCOPE_WORDS = {
 }
 
 
+_SCOPE_WORDS.update({
+    "hyundai": "현대차", "card": "차량 카드(card)", "pandad": "판다(pandad)",
+    "panda": "판다(Panda)", "selfdrived": "감독(selfdrived)", "drivingd": "주행(drivingd)",
+    "driving-modeld": "주행 모델", "modeld": "모델(modeld)", "parsingd": "해석(parsingd)",
+    "sensord": "센서(sensord)", "controls": "제어", "controlsd": "제어(controlsd)",
+    "longitudinal": "종방향(가감속)", "navigation": "길안내", "desire": "주행 의도(desire)",
+    "noo": "NOO", "parallax": "Parallax", "settings": "설정", "build": "빌드",
+    "prebuilt": "프리빌드", "tools": "도구", "web": "웹", "usb": "USB",
+    "usb hud": "USB HUD", "web logs": "웹 로그", "screen recording": "화면 녹화",
+    "shallow pull": "얕은 복제판 pull", "merge": "병합", "carrot-navi": "당근 내비",
+    "carrot-server": "당근웹(carrot-server)", "carrot-recovery": "당근 복구(carrot-recovery)",
+    "carrot-man": "carrot-man", "carrotassist": "CarrotAssist", "jetlink orin": "젯슨 Orin JetLink",
+    "jetlink": "젯슨 JetLink", "manager": "관리자(manager)", "docs": "문서",
+})
+
+
 def translate_scope(scope):
     parts = [p.strip() for p in str(scope or "").split(",") if p.strip()]
     words = [_SCOPE_WORDS.get(p.lower(), p) for p in parts]
     if len(words) > 1:
-        return ",".join(words)
+        return "·".join(words)
     return words[0] if words else ""
+
+
+# --------------------------------------------------------------------------- #
+# Easy Korean sentence summaries (LLM first, deterministic sentence fallback)
+# --------------------------------------------------------------------------- #
+# GitHub Models was retired on 2026-07-30, so the LLM provider is an
+# OpenAI-compatible endpoint keyed by SUMMARY_LLM_API_KEY. A Gemini API key
+# (starts with "AIza" or "AQ.") automatically uses Google's OpenAI-compatible
+# endpoint and the free-tier gemini-3.5-flash-lite model when no explicit
+# SUMMARY_LLM_BASE_URL / SUMMARY_LLM_MODEL is given. With no key at all, one
+# GitHub Models attempt is still made with the workflow token (harmless, it
+# just logs the retirement error) and the deterministic sentence builder below
+# is used. Secrets are only ever read from the environment.
+GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
+GEMINI_KEY_PREFIXES = ("AIza", "AQ.")
+GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODELS = ("gemini-3.5-flash-lite", "gemini-2.5-flash")
+OPENAI_DEFAULT_BASE = "https://api.openai.com/v1"
+OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
+GITHUB_MODELS_URL = "https://models.github.ai/inference/chat/completions"
+GITHUB_MODELS_DEFAULT_MODEL = "openai/gpt-4o-mini"
+
+_LLM_FAILED_PROVIDERS = set()
+
+
+class LLMError(RuntimeError):
+    def __init__(self, provider, status, detail):
+        self.provider = provider
+        self.status = status
+        self.detail = detail
+        super().__init__(f"{provider} status={status} {detail}")
+
+
+def _llm_log(message):
+    print(f"[summary] {message}", flush=True)
+
+
+def reset_llm_state():
+    """Clear the per-process LLM provider cache (used by tests)."""
+    _LLM_FAILED_PROVIDERS.clear()
+
+
+def is_gemini_key(key):
+    return str(key or "").strip().startswith(GEMINI_KEY_PREFIXES)
+
+
+def summary_llm_plan():
+    """Return the ordered list of LLM provider attempts for this process."""
+    plan = []
+    key = (os.environ.get("SUMMARY_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
+    if key:
+        base = (os.environ.get("SUMMARY_LLM_BASE_URL") or "").strip()
+        gemini = is_gemini_key(key) or "generativelanguage.googleapis.com" in base
+        if not base:
+            base = GEMINI_OPENAI_BASE if gemini else OPENAI_DEFAULT_BASE
+        model_env = (os.environ.get("SUMMARY_LLM_MODEL") or "").strip()
+        if model_env:
+            models = [model_env]
+        elif gemini:
+            models = list(GEMINI_FALLBACK_MODELS)
+        else:
+            models = [OPENAI_DEFAULT_MODEL]
+        plan.append(
+            {
+                "name": "SUMMARY_LLM_API_KEY",
+                "url": base.rstrip("/") + "/chat/completions",
+                "models": models,
+                "token": key,
+                "gemini": gemini,
+            }
+        )
+        return plan
+    token = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    if token:
+        plan.append(
+            {
+                "name": "GitHub Models",
+                "url": GITHUB_MODELS_URL,
+                "models": [(os.environ.get("GITHUB_MODELS_MODEL") or GITHUB_MODELS_DEFAULT_MODEL).strip()],
+                "token": token,
+                "gemini": False,
+            }
+        )
+    return plan
+
+
+def _llm_http_error_detail(exc):
+    status = getattr(exc, "code", None)
+    try:
+        raw = exc.read().decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        raw = ""
+    detail = raw
+    try:
+        data = json.loads(raw)
+        err = data.get("error")
+        if isinstance(err, dict):
+            detail = err.get("message") or raw
+        elif isinstance(err, str):
+            detail = err
+    except Exception:  # noqa: BLE001
+        pass
+    return status, one_line(detail or f"HTTP {status}", 200)
+
+
+def _call_chat(provider, model, messages, timeout=60, max_tokens=2500):
+    body = json.dumps(
+        {
+            "model": model,
+            "messages": messages,
+            "temperature": 0.2,
+            "max_tokens": max_tokens,
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        provider["url"],
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Authorization": f"Bearer {provider['token']}",
+            "User-Agent": "carrotpilot-gha-watch/3.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        status, detail = _llm_http_error_detail(exc)
+        raise LLMError(provider["name"], status, detail) from None
+    except Exception as exc:  # noqa: BLE001
+        raise LLMError(provider["name"], None, one_line(str(exc), 200)) from None
+    try:
+        data = json.loads(raw)
+    except Exception:  # noqa: BLE001
+        raise LLMError(provider["name"], 200, f"JSON 응답 아님: {one_line(raw, 120)}") from None
+    try:
+        content = data["choices"][0]["message"]["content"]
+    except Exception:  # noqa: BLE001
+        raise LLMError(provider["name"], 200, f"응답 형식 이상: {one_line(raw, 160)}") from None
+    if isinstance(content, list):
+        content = "".join(
+            str(part.get("text") or "") if isinstance(part, dict) else str(part) for part in content
+        )
+    content = str(content or "").strip()
+    if not content:
+        raise LLMError(provider["name"], 200, "빈 응답")
+    return content
+
+
+def llm_chat_completion(messages, timeout=60, max_tokens=2500):
+    """Call the configured LLM once; None when no provider works."""
+    plan = summary_llm_plan()
+    if not plan:
+        _llm_log("LLM 설정 없음(SUMMARY_LLM_API_KEY 없음) — 규칙 기반 문장 요약을 사용합니다.")
+        return None
+    for provider in plan:
+        name = provider["name"]
+        if name in _LLM_FAILED_PROVIDERS:
+            continue
+        errors = []
+        for model in provider["models"]:
+            try:
+                text = _call_chat(provider, model, messages, timeout=timeout, max_tokens=max_tokens)
+                _llm_log(f"LLM 요약 성공 — provider={name} model={model}")
+                return text
+            except LLMError as exc:
+                errors.append(f"{model}: {exc.detail}")
+                if exc.status in (400, 404) and model != provider["models"][-1]:
+                    continue
+                break
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{model}: {one_line(str(exc), 160)}")
+                break
+        _LLM_FAILED_PROVIDERS.add(name)
+        _llm_log(f"LLM 요약 실패 — {name}: {' | '.join(errors)} — 규칙 기반 문장 요약으로 대체합니다.")
+    return None
+
+
+SUMMARY_LLM_SYSTEM_PROMPT = """너는 2020 기아 K9에 설치한 오픈파일럿(운전 보조·자율주행 보조 장치) 저장소의 새 커밋을 차주에게 설명하는 한국어 요약가다.
+차주는 개발자가 아니므로, 초등학생도 바로 이해할 수 있을 만큼 쉽고 자세한 한국어로 설명하라.
+
+규칙:
+1. 입력된 커밋마다 정확히 한 줄로 "- <7자리 SHA>: <요약>" 형식으로 답한다. 다른 말·머리말·빈 줄을 넣지 않는다.
+2. 각 요약은 "어떤 차/모듈에서 무엇을 고쳤거나 개선했거나 추가했는지"가 한눈에 들어오는 자연스러운 한국어 문장 1~2개로 쓴다. "~했습니다. / ~개선했습니다. / ~추가했습니다."로 끝낸다.
+3. 어려운 영어 약어·기술 용어는 쉬운 말로 풀어서 설명하고, 꼭 필요한 이름만 괄호 안에 원래 이름을 함께 쓴다. (예: "CAN-FD(더 빠르게 주고받는 차량용 CAN 버스)", "SubMaster(화면에 띄울 값을 모아 두는 곳)")
+4. 파일 경로·함수명·변수명은 나열하지 않는다. 어색한 직역투("사용 CLU11 크루즈 버튼 CN7" 같은 말) 금지.
+5. 중요한 차종/모듈명(2020 기아 K9, 아반떼 CN7, 콤마(comma 3X/4), 젯슨(Jetson), Springbok, Scarab, Parallax, JetLink, NOO 등)과 주의사항(펌웨어 업데이트 필요, 재부팅 필요, 호환성/위험 주의 등)은 정확히 그대로 포함한다.
+6. 2020 K9 / 구형 현대차 CAN / 콤마 / 젯슨과 직접 관련된 변경이면 문장 맨 앞에 [K9]·[콤마]·[젯슨] 중 해당 표시를 붙여 눈에 띄게 한다(여러 개면 "[K9][젯슨]"처럼).
+7. 입력에 없는 내용을 지어내지 않는다. 확실하지 않은 내용은 쓰지 않는다.
+8. 이미 한국어인 제목도 차주가 이해하기 쉬운 말로 풀어서 다시 쓴다."""
+
+_COMMON_NOTE = (
+    "참고: 이 저장소는 2020 기아 K9에 오픈파일럿(콤마 3X/4)과 젯슨(Jetson) 보조 컴퓨터를 붙여 쓰는 개인 포크다. "
+    "커밋 메시지에 나오는 Jetson/젯슨은 차 안에 붙인 보조 컴퓨터, 콤마(comma)는 운전 보조 본체, "
+    "K9은 차종, 현대차 CAN은 차 안 통신선이다."
+)
+
+
+def _summary_prompt(commits, context=""):
+    lines = [_COMMON_NOTE]
+    if context:
+        lines.append(f"저장소/브랜치: {context}")
+    lines.append("")
+    lines.append("아래 커밋들을 요약하라:")
+    for idx, item in enumerate(commits, 1):
+        lines.append(f"[{idx}] sha: {item.get('sha7', '')}")
+        lines.append(f"제목: {one_line(item.get('subject') or '', 240)}")
+        body = one_line(item.get("body") or "", 700)
+        if body:
+            lines.append(f"본문: {body}")
+        files = item.get("files") or []
+        if files:
+            lines.append("바뀐 파일: " + ", ".join(str(f) for f in files[:8]))
+        facts = item.get("facts") or []
+        if facts:
+            lines.append("특징: " + " / ".join(one_line(f, 120) for f in facts[:4]))
+        lines.append("")
+    return "\n".join(lines).strip()
+
+
+_LLM_LINE_RE = re.compile(
+    r"^(?:\d+[.)]\s*)?(?:[-*•]\s*)?\[?`?([0-9a-fA-F]{7,40})`?\]?\s*[:：\-–—]\s*(.+?)\s*$"
+)
+
+
+def parse_llm_summaries(text, shas):
+    """Parse "- <sha7>: <summary>" lines into {sha7: summary}."""
+    wanted = {str(s).lower()[:7]: str(s)[:7] for s in shas if s}
+    out = {}
+    for raw in str(text or "").splitlines():
+        line = raw.replace("**", "").strip()
+        if not line:
+            continue
+        match = _LLM_LINE_RE.match(line)
+        if not match:
+            continue
+        sha = match.group(1).lower()[:7]
+        body = one_line(match.group(2), 380)
+        body = body.lstrip("-–—:• ").strip()
+        if sha in wanted and body:
+            out[wanted[sha]] = body
+    return out
+
+
+def llm_summarize_commits(items, context=""):
+    """Summarize commit items in one LLM batch; {} when unavailable/failed.
+
+    Each item: {"sha7", "subject", "body", "files", "facts"}. Returns
+    {sha7: natural Korean summary sentence} only for commits the model answered.
+    """
+    cleaned = [it for it in (items or []) if str(it.get("sha7") or "").strip()]
+    if not cleaned:
+        return {}
+    cleaned = cleaned[:12]
+    messages = [
+        {"role": "system", "content": SUMMARY_LLM_SYSTEM_PROMPT},
+        {"role": "user", "content": _summary_prompt(cleaned, context=context)},
+    ]
+    text = llm_chat_completion(messages)
+    if not text:
+        return {}
+    result = parse_llm_summaries(text, [it["sha7"] for it in cleaned])
+    missing = [str(it["sha7"]) for it in cleaned if it["sha7"] not in result]
+    if missing:
+        _llm_log(f"LLM 응답에 빠진 커밋 {len(missing)}건({', '.join(missing)}) — 해당 커밋은 규칙 기반 문장을 사용합니다.")
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# Deterministic fallback: sentence-style Korean without an LLM
+# --------------------------------------------------------------------------- #
+_KO_TYPE_PAST = {
+    "새 기능": "추가했습니다",
+    "버그 수정": "수정했습니다",
+    "구조 정리": "정리했습니다",
+    "성능 개선": "개선했습니다",
+    "문서": "정리했습니다",
+    "시험": "추가했습니다",
+    "CI": "정리했습니다",
+    "정리": "정리했습니다",
+    "빌드": "빌드했습니다",
+    "프리빌드": "빌드했습니다",
+    "되돌리기": "되돌렸습니다",
+    "병합": "병합했습니다",
+    "릴리스": "릴리스했습니다",
+    "서식": "정리했습니다",
+}
+
+_KO_END_PAST = [
+    ("했음", "했습니다"),
+    ("끔", "껐습니다"),
+    ("켬", "켰습니다"),
+    ("담음", "담았습니다"),
+    ("채움", "채웠습니다"),
+    ("비움", "비웠습니다"),
+    ("맞춤", "맞췄습니다"),
+    ("지킴", "지켰습니다"),
+    ("나눔", "나눴습니다"),
+    ("세움", "세웠습니다"),
+    ("모음", "모았습니다"),
+    ("되었음", "되었습니다"),
+    ("됨", "되었습니다"),
+    ("함", "했습니다"),
+    ("올림", "올렸습니다"),
+    ("줌", "줬습니다"),
+    ("고침", "고쳤습니다"),
+    ("없앰", "없앴습니다"),
+    ("막음", "막았습니다"),
+    ("넣음", "넣었습니다"),
+    ("뺌", "뺐습니다"),
+    ("바꿈", "바꿨습니다"),
+    ("줄임", "줄였습니다"),
+    ("높임", "높였습니다"),
+    ("낮춤", "낮췄습니다"),
+    ("지움", "지웠습니다"),
+    ("추가", "추가했습니다"),
+    ("제거", "제거했습니다"),
+    ("삭제", "삭제했습니다"),
+    ("수정", "수정했습니다"),
+    ("변경", "변경했습니다"),
+    ("개선", "개선했습니다"),
+    ("적용", "적용했습니다"),
+    ("반영", "반영했습니다"),
+    ("복원", "복원했습니다"),
+    ("복구", "복구했습니다"),
+    ("통일", "통일했습니다"),
+    ("교체", "교체했습니다"),
+    ("정리", "정리했습니다"),
+    ("갱신", "갱신했습니다"),
+    ("도입", "도입했습니다"),
+    ("확장", "확장했습니다"),
+    ("보완", "보완했습니다"),
+    ("강화", "강화했습니다"),
+    ("완화", "완화했습니다"),
+    ("연결", "연결했습니다"),
+    ("해제", "해제했습니다"),
+    ("설정", "설정했습니다"),
+    ("고정", "고정했습니다"),
+    ("이식", "이식했습니다"),
+    ("병합", "병합했습니다"),
+    ("분리", "분리했습니다"),
+    ("표시", "표시했습니다"),
+    ("숨김", "숨겼습니다"),
+    ("활성화", "활성화했습니다"),
+    ("비활성화", "비활성화했습니다"),
+    ("저장", "저장했습니다"),
+    ("해석", "해석했습니다"),
+    ("검증", "검증했습니다"),
+    ("확인", "확인했습니다"),
+    ("서명", "서명했습니다"),
+    ("게시", "게시했습니다"),
+    ("배포", "배포했습니다"),
+    ("업로드", "업로드했습니다"),
+    ("다운로드", "다운로드했습니다"),
+    ("설치", "설치했습니다"),
+    ("실행", "실행했습니다"),
+    ("종료", "종료했습니다"),
+    ("시작", "시작했습니다"),
+    ("재시작", "재시작했습니다"),
+    ("초기화", "초기화했습니다"),
+    ("빌드", "빌드했습니다"),
+    ("릴리스", "릴리스했습니다"),
+    ("완료", "완료했습니다"),
+    ("이동", "이동했습니다"),
+    ("처리", "처리했습니다"),
+]
+
+_KO_PARTICLE_ENDINGS = set("을를에선로와과의도만은는이가로써서")
+
+
+def _has_batchim(word):
+    text = str(word or "").strip()
+    if not text:
+        return False
+    last = text[-1]
+    code = ord(last)
+    if 0xAC00 <= code <= 0xD7A3:
+        return (code - 0xAC00) % 28 != 0
+    if last.isdigit():
+        return last in "013678"
+    if last.isalpha() and ord(last) < 128:
+        return last.lower() not in "aeiouyw"
+    return False
+
+
+def ko_josa(word, with_batchim, without_batchim):
+    """Pick the Korean particle form that matches the last syllable."""
+    return with_batchim if _has_batchim(word) else without_batchim
+
+
+def _ko_finish_verb(core, type_ko):
+    """Turn a Korean noun/verb phrase into a "~했습니다" sentence predicate."""
+    core = core.strip().rstrip(".。")
+    for ending, past in _KO_END_PAST:
+        if core.endswith(ending):
+            return core[: -len(ending)] + past
+    verb = _KO_TYPE_PAST.get(type_ko, "변경했습니다")
+    if core and core[-1] in _KO_PARTICLE_ENDINGS:
+        return f"{core} {verb}"
+    return f"{core}{ko_josa(core, '을', '를')} {verb}"
+
+
+def _ko_korean_rest_sentence(rest, type_ko):
+    text = str(rest or "").strip()
+    tail = ""
+    match = re.search(r"\s*(\([^()]*\))\s*$", text)
+    if match:
+        tail = " " + match.group(1).strip()
+        text = text[: match.start()].strip()
+    text = re.sub(r"\s*[—–]\s*", ", ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s*·\s*", ", ", text)
+    return _ko_finish_verb(text, type_ko) + f"{tail}."
+
+
+_EN_VERB_PAST = {
+    "add": "추가했습니다", "adds": "추가했습니다", "added": "추가했습니다",
+    "fix": "수정했습니다", "fixes": "수정했습니다", "fixed": "수정했습니다",
+    "remove": "제거했습니다", "removes": "제거했습니다", "removed": "제거했습니다",
+    "drop": "제거했습니다", "drops": "제거했습니다", "dropped": "제거했습니다",
+    "delete": "삭제했습니다", "deletes": "삭제했습니다", "deleted": "삭제했습니다",
+    "update": "업데이트했습니다", "updates": "업데이트했습니다", "updated": "업데이트했습니다",
+    "refresh": "최신 상태로 갱신했습니다", "refreshes": "최신 상태로 갱신했습니다",
+    "refreshed": "최신 상태로 갱신했습니다",
+    "keep": "유지했습니다", "keeps": "유지했습니다", "kept": "유지했습니다",
+    "retain": "유지했습니다", "retains": "유지했습니다", "preserve": "보존했습니다",
+    "show": "표시했습니다", "shows": "표시했습니다", "display": "표시했습니다",
+    "displays": "표시했습니다", "hide": "숨겼습니다", "hides": "숨겼습니다",
+    "wait": "기다리도록 했습니다", "waits": "기다리도록 했습니다",
+    "preload": "미리 준비했습니다", "preloads": "미리 준비했습니다",
+    "prefault": "미리 준비했습니다", "warm": "미리 준비했습니다",
+    "precompute": "미리 계산했습니다", "reuse": "재사용했습니다",
+    "cache": "캐시했습니다", "caches": "캐시했습니다",
+    "select": "선택했습니다", "selects": "선택했습니다", "choose": "선택했습니다",
+    "use": "사용했습니다", "uses": "사용했습니다",
+    "run": "실행했습니다", "runs": "실행했습니다",
+    "ship": "배포했습니다", "ships": "배포했습니다", "shipped": "배포했습니다",
+    "deliver": "전달했습니다", "delivers": "전달했습니다", "delivered": "전달했습니다",
+    "port": "이식했습니다", "ports": "이식했습니다", "ported": "이식했습니다",
+    "sign": "서명했습니다", "signs": "서명했습니다", "signed": "서명했습니다",
+    "pin": "고정했습니다", "pins": "고정했습니다", "pinned": "고정했습니다",
+    "revert": "되돌렸습니다", "reverts": "되돌렸습니다",
+    "disable": "껐습니다", "disables": "껐습니다", "disabled": "껐습니다",
+    "enable": "켰습니다", "enables": "켰습니다", "enabled": "켰습니다",
+    "allow": "허용했습니다", "allows": "허용했습니다",
+    "support": "지원하도록 했습니다", "supports": "지원하도록 했습니다",
+    "include": "포함했습니다", "includes": "포함했습니다",
+    "test": "시험했습니다", "tests": "시험했습니다",
+    "exercise": "시험했습니다", "exercises": "시험했습니다",
+    "cover": "다뤘습니다", "covers": "다뤘습니다",
+    "match": "맞췄습니다", "matches": "맞췄습니다",
+    "move": "옮겼습니다", "moves": "옮겼습니다",
+    "isolate": "분리했습니다", "isolates": "분리했습니다",
+    "render": "표시했습니다", "renders": "표시했습니다",
+    "explain": "설명했습니다", "explains": "설명했습니다",
+    "wire": "연결했습니다", "wires": "연결했습니다",
+    "connect": "연결했습니다", "connects": "연결했습니다",
+    "feed": "전달했습니다", "feeds": "전달했습니다",
+    "track": "추적했습니다", "tracks": "추적했습니다",
+    "initialize": "초기화했습니다", "initializes": "초기화했습니다",
+    "yield": "양보했습니다", "yields": "양보했습니다",
+    "dismiss": "닫았습니다", "dismisses": "닫았습니다",
+    "smooth": "부드럽게 다듬었습니다", "smooths": "부드럽게 다듬었습니다",
+    "supply": "제공했습니다", "supplies": "제공했습니다",
+    "bring": "들여왔습니다", "brings": "들여왔습니다",
+    "follow": "따르도록 했습니다", "follows": "따르도록 했습니다",
+    "integrate": "반영했습니다", "integrates": "반영했습니다",
+    "share": "공유했습니다", "shares": "공유했습니다",
+    "publish": "게시했습니다", "publishes": "게시했습니다",
+    "guard": "막았습니다", "guards": "막았습니다",
+    "skip": "건너뛰었습니다", "skips": "건너뛰었습니다",
+    "measure": "측정했습니다", "measures": "측정했습니다",
+    "remember": "기억했습니다", "remembers": "기억했습니다",
+    "reduce": "줄였습니다", "reduces": "줄였습니다",
+    "improve": "개선했습니다", "improves": "개선했습니다",
+    "align": "맞췄습니다", "aligns": "맞췄습니다",
+    "overlap": "겹쳐 실행했습니다", "overlaps": "겹쳐 실행했습니다",
+    "defer": "뒤로 미뤘습니다", "defers": "뒤로 미뤘습니다",
+    "retire": "없앴습니다", "retires": "없앴습니다",
+    "distinguish": "구별했습니다", "distinguishes": "구별했습니다",
+    "compare": "비교했습니다", "compares": "비교했습니다",
+    "replay": "다시 실행했습니다", "replays": "다시 실행했습니다",
+    "replace": "교체했습니다", "replaces": "교체했습니다",
+    "build": "빌드했습니다", "builds": "빌드했습니다",
+    "install": "설치했습니다", "installs": "설치했습니다",
+    "download": "다운로드했습니다", "downloads": "다운로드했습니다",
+    "recover": "복구했습니다", "recovers": "복구했습니다",
+    "receive": "받았습니다", "receives": "받았습니다",
+    "scale": "조정했습니다", "scales": "조정했습니다",
+    "stop": "막았습니다", "stops": "막았습니다",
+    "prevent": "막았습니다", "prevents": "막았습니다", "block": "막았습니다",
+    "stamp": "찍었습니다", "stamps": "찍었습니다",
+    "send": "보냈습니다", "sends": "보냈습니다", "pass": "전달했습니다",
+    "set": "설정했습니다", "sets": "설정했습니다",
+    "put": "넣었습니다", "puts": "넣었습니다",
+    "lower": "낮췄습니다", "lowers": "낮췄습니다",
+    "raise": "높였습니다", "raises": "높였습니다", "increase": "높였습니다",
+    "clear": "정리했습니다", "clears": "정리했습니다", "clean": "정리했습니다",
+    "split": "분리했습니다", "rename": "이름을 바꿨습니다", "merge": "병합했습니다",
+    "release": "해제했습니다", "revoke": "취소했습니다", "revokes": "취소했습니다",
+    "delay": "미뤘습니다", "hold": "유지했습니다",
+}
+
+
+def _split_en_clauses(text):
+    words = re.findall(r"\S+", str(text or "").strip())
+    clauses = []
+    cur = []
+    for word in words:
+        clean = word.strip(",;.").lower()
+        if cur:
+            prev = cur[-1].strip(",;.").lower()
+            if cur[-1].endswith(";") or (
+                cur[-1].endswith(",") and clean in _EN_VERB_PAST
+            ) or (prev == "and" and clean in _EN_VERB_PAST):
+                if prev == "and":
+                    cur = cur[:-1]
+                clauses.append(" ".join(cur))
+                cur = []
+        cur.append(word)
+    if cur:
+        clauses.append(" ".join(cur))
+    out = []
+    for clause in clauses:
+        clause = re.sub(r"^[,;]\s*", "", " ".join(clause.split())).strip().strip(",;").strip()
+        if clause:
+            out.append(clause)
+    return out
+
+
+def _en_obj_to_ko(text):
+    value = re.sub(r"^(?:a|an|the)\s+", "", str(text or "").strip(), flags=re.I)
+    value = re.sub(r"\s+", " ", value).strip(" ,.;:")
+    return gloss_phrase(value, 200) if value else ""
+
+
+def _en_clause_to_ko(clause):
+    text = re.sub(r"\s+", " ", str(clause or "").strip()).strip(" ,.;:")
+    if not text:
+        return ""
+    m = re.match(r"^keep\s+(.+?)\s+out of\s+(.+)$", text, re.I)
+    if m:
+        obj = _en_obj_to_ko(m.group(1))
+        place = _en_obj_to_ko(m.group(2))
+        return f"{obj}{ko_josa(obj, '을', '를')} {place}에서 빼냈습니다"
+    m = re.match(r"^wait\s+(for|until)\s+(.+)$", text, re.I)
+    if m:
+        obj = _en_obj_to_ko(m.group(2))
+        if m.group(1).lower() == "until":
+            return f"{obj}{ko_josa(obj, '을', '를')} 때까지 기다리도록 했습니다"
+        return f"{obj}{ko_josa(obj, '을', '를')} 기다리도록 했습니다"
+    m = re.match(r"^(.+?)\s+as\s+(?:a|an|the)\s+(.+)$", text, re.I)
+    if m:
+        obj = _en_obj_to_ko(m.group(1))
+        role = _en_obj_to_ko(m.group(2))
+        return f"{obj}{ko_josa(obj, '을', '를')} {role}로 추가했습니다"
+    words = text.split()
+    first = words[0].lower()
+    if first in _EN_VERB_PAST and len(words) > 1:
+        verb = _EN_VERB_PAST[first]
+        obj = _en_obj_to_ko(" ".join(words[1:]))
+        if obj:
+            if obj[-1] in _KO_PARTICLE_ENDINGS:
+                return f"{obj} {verb}"
+            return f"{obj}{ko_josa(obj, '을', '를')} {verb}"
+        return verb
+    obj = _en_obj_to_ko(text)
+    return f"{obj} 반영했습니다" if obj else ""
+
+
+def _ko_english_rest_sentence(rest, type_ko, where=""):
+    clauses = _split_en_clauses(rest)
+    pieces = [piece for piece in (_en_clause_to_ko(c) for c in clauses) if piece]
+    if not pieces:
+        pieces = [f"{_en_obj_to_ko(rest)} {_KO_TYPE_PAST.get(type_ko, '변경했습니다')}".strip()]
+    sentence = ", ".join(pieces).rstrip(".") + "."
+    if where:
+        sentence = f"{where}에서 {sentence}"
+    return sentence
+
+
+def _split_scope_prefix(subject):
+    """Split "scope: rest" including multi-module scopes such as "a, b: rest"."""
+    match = re.match(r"^([A-Za-z][A-Za-z0-9 ,_+/\.-]{1,42}?):\s+(.+)$", str(subject or "").strip(), re.S)
+    if not match:
+        return "", str(subject or "").strip()
+    prefix = match.group(1).strip()
+    if prefix.lower() in _TYPE_KO:
+        return "", str(subject or "").strip()
+    return prefix, match.group(2).strip()
+
+
+def ko_commit_sentence(message, files=None):
+    """Return a readable Korean sentence for a commit (no LLM needed)."""
+    raw = str(message or "").strip()
+    subject_raw = raw.splitlines()[0] if raw else ""
+    subject = re.sub(r"\s*\[(?:skip ci|ci skip|no ci)\]\s*", " ", subject_raw, flags=re.I).strip()
+    if not subject:
+        return "변경 내용을 확인했습니다."
+    type_ko, scope, rest = split_conventional(subject)
+    if not scope and not type_ko:
+        scope, rest = _split_scope_prefix(subject)
+    where = translate_scope(scope) if scope else ""
+    if has_hangul(rest):
+        sentence = _ko_korean_rest_sentence(rest, type_ko)
+        if where and not sentence.startswith(where):
+            sentence = f"{where}에서 {sentence}"
+        return one_line(sentence, 380)
+    return one_line(_ko_english_rest_sentence(rest, type_ko, where=where), 380)
 
 
 def branch_target_label(repo, branch):

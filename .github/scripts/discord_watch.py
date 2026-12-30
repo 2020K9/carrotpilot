@@ -49,6 +49,7 @@ from watch_common import (
     gh_api,
     now_kst,
     post_discord_embeds,
+    recent_commits,
     split_embed,
     state_get,
     state_put,
@@ -485,6 +486,42 @@ def run_test_notify(dry_run):
 # --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
+DRY_RUN_SAMPLE_TARGETS = (
+    ("2020K9/carrotpilot", "rust"),
+    ("ajouatom/openpilot", "carrot-wip"),
+    ("bin9208/openpilot-rust", "codex/md-upstream-sync"),
+    ("janpoo6427/kovapilot", "master"),
+)
+
+
+def dry_run_sample_changes(limit=4):
+    """Build sample changes from the latest commits so DRY_RUN always shows a 🇰🇷 요약."""
+    samples = []
+    for repo, branch in DRY_RUN_SAMPLE_TARGETS[:limit]:
+        try:
+            recent = recent_commits(repo, branch, 6)
+        except Exception as exc:  # noqa: BLE001
+            print(f"dry_run sample fetch failed for {repo} {branch}: {exc}", file=sys.stderr)
+            continue
+        if not isinstance(recent, list) or len(recent) < 2:
+            continue
+        new = recent[0].get("sha") or ""
+        old = recent[-1].get("sha") or ""
+        if not new or not old or new == old:
+            continue
+        samples.append(
+            {
+                "repo": repo,
+                "branch": branch,
+                "target": route_target(repo, branch),
+                "kind": "updated",
+                "old": old,
+                "new": new,
+            }
+        )
+    return samples
+
+
 def _state_changed(prev_doc, doc):
     """Compare stored content, ignoring the heartbeat updated_at stamps."""
     def content(value):
@@ -601,6 +638,11 @@ def main(argv):
             for branch, sha in previous_branches.items()
             if branch in branches
         }
+
+    if not changes and dry_run:
+        changes = dry_run_sample_changes()
+        if changes:
+            print("DRY_RUN: no repository changes — 최신 커밋으로 요약 샘플을 생성합니다.")
 
     failed = False
     if changes:
