@@ -697,7 +697,7 @@ def test_llm_summarize_commits_parses_response_and_sends_commit_details(monkeypa
 
     monkeypatch.setattr(wc.urllib.request, "urlopen", fake_urlopen)
     items = [
-        {"sha7": "d85d312", "subject": "Hyundai: fix cruise buttons on CN7", "body": "body1", "files": ["a.py"], "facts": []},
+        {"sha7": "d85d312", "subject": "Hyundai: fix cruise buttons on CN7", "body": "body1", "files": ["a.py"], "facts": [], "diff": "+ cruise_button = True"},
         {"sha7": "fbb612f", "subject": "Hyundai: wait for a usable HDA country", "body": "", "files": [], "facts": []},
         {"sha7": "9999999", "subject": "missing from answer", "body": "", "files": [], "facts": []},
     ]
@@ -711,6 +711,7 @@ def test_llm_summarize_commits_parses_response_and_sends_commit_details(monkeypa
     user = seen["body"]["messages"][1]["content"]
     assert "초등학생" in system
     assert "d85d312" in user and "Hyundai: fix cruise buttons on CN7" in user
+    assert "diff 발췌" in user and "+ cruise_button = True" in user
 
 
 def test_llm_summarize_commits_returns_empty_on_http_error(monkeypatch):

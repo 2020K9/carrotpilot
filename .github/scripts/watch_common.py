@@ -2474,6 +2474,39 @@ def short_path(path, limit=46):
     return "…" + tail[-(limit - 1):]
 
 
+def diff_excerpt(detail, max_files=5, max_lines=24, limit=1000):
+    """Short added/removed diff lines for the LLM prompt (grounding)."""
+    lines = []
+    used_lines = 0
+    used_files = 0
+    for item in (detail or {}).get("files") or []:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("filename") or ""
+        if not name or _is_test_path(name):
+            continue
+        patch = item.get("patch") or ""
+        if not patch:
+            continue
+        picked = []
+        for pl in patch.splitlines():
+            if pl.startswith(("+++", "---", "@@", "diff ", "index ")):
+                continue
+            if pl.startswith(("+", "-")):
+                picked.append(pl[0] + " " + one_line(pl[1:], 140))
+            if len(picked) >= 10:
+                break
+        if not picked:
+            continue
+        lines.append(f"{short_path(name, 60)}:")
+        lines.extend("  " + p for p in picked)
+        used_lines += len(picked)
+        used_files += 1
+        if used_lines >= max_lines or used_files >= max_files:
+            break
+    return "\n".join(lines)[:limit]
+
+
 def file_change_brief(files, limit=3):
     cleaned = []
     for item in files or []:
@@ -2767,6 +2800,7 @@ def build_commit_insight(repo, entry, detail=None, extra_facts=None):
         f.get("filename") for f in ((detail or {}).get("files") or []) if isinstance(f, dict) and f.get("filename")
     ]
     body_text = "\n".join(_body_text_lines(message))
+    excerpt = diff_excerpt(detail) if detail else ""
     return {
         "sha": sha,
         "sha7": sha7,
@@ -2780,6 +2814,7 @@ def build_commit_insight(repo, entry, detail=None, extra_facts=None):
         "facts": facts,
         "body": body_text,
         "files": file_names[:8],
+        "diff": excerpt,
         "sentence": ko_commit_sentence(message, file_names),
     }
 
@@ -2877,7 +2912,7 @@ def _cached_detail(repo, sha, cache):
     return detail
 
 
-def summarize_highlights(repo, ordered, limit=4, detail_cache=None):
+def summarize_highlights(repo, ordered, limit=4, detail_cache=None, context=""):
     """Return summary lines for the 🇰🇷 요약 section (LLM first, sentence fallback)."""
     picked, rest, pins = select_highlights(ordered, limit=limit)
     cache = detail_cache if detail_cache is not None else {}
@@ -2896,10 +2931,11 @@ def summarize_highlights(repo, ordered, limit=4, detail_cache=None):
                     "body": ins.get("body") or "",
                     "files": ins.get("files") or [],
                     "facts": ins.get("facts") or [],
+                    "diff": ins.get("diff") or "",
                 }
                 for ins in insights
             ],
-            context=repo,
+            context=context or repo,
         )
     lines = [format_commit_bullet(ins, sentence=llm_map.get(ins["sha7"])) for ins in insights]
     if pins:
@@ -3175,8 +3211,8 @@ SUMMARY_LLM_SYSTEM_PROMPT = """너는 2020 기아 K9에 설치한 오픈파일�
 3. 어려운 영어 약어·기술 용어는 쉬운 말로 풀어서 설명하고, 꼭 필요한 이름만 괄호 안에 원래 이름을 함께 쓴다. (예: "CAN-FD(더 빠르게 주고받는 차량용 CAN 버스)", "SubMaster(화면에 띄울 값을 모아 두는 곳)")
 4. 파일 경로·함수명·변수명은 나열하지 않는다. 어색한 직역투("사용 CLU11 크루즈 버튼 CN7" 같은 말) 금지.
 5. 중요한 차종/모듈명(2020 기아 K9, 아반떼 CN7, 콤마(comma 3X/4), 젯슨(Jetson), Springbok, Scarab, Parallax, JetLink, NOO 등)과 주의사항(펌웨어 업데이트 필요, 재부팅 필요, 호환성/위험 주의 등)은 정확히 그대로 포함한다.
-6. 2020 K9 / 구형 현대차 CAN / 콤마 / 젯슨과 직접 관련된 변경이면 문장 맨 앞에 [K9]·[콤마]·[젯슨] 중 해당 표시를 붙여 눈에 띄게 한다(여러 개면 "[K9][젯슨]"처럼).
-7. 입력에 없는 내용을 지어내지 않는다. 확실하지 않은 내용은 쓰지 않는다.
+6. 2020 K9 / 구형 현대차 CAN / 콤마 / 젯슨에서 실제 주행·동작이 바뀌는 변경이면 문장 맨 앞에 [K9]·[콤마]·[젯슨] 중 해당 표시를 붙인다(여러 개면 "[K9][젯슨]"처럼). GitHub 워크플로·CI·문서만 바뀐 커밋에는 붙이지 않는다.
+7. 반드시 제공된 제목·본문·바뀐 파일·diff 발췌에 실제로 나온 내용만 근거로 쓴다. 제목이 짧거나 정보가 없으면 짐작으로 기능을 지어내지 말고, diff에서 보이는 사실만 간단히 설명한다(예: "워크플로에 환경변수 3줄을 추가했습니다").
 8. 이미 한국어인 제목도 차주가 이해하기 쉬운 말로 풀어서 다시 쓴다."""
 
 _COMMON_NOTE = (
@@ -3204,6 +3240,10 @@ def _summary_prompt(commits, context=""):
         facts = item.get("facts") or []
         if facts:
             lines.append("특징: " + " / ".join(one_line(f, 120) for f in facts[:4]))
+        diff = item.get("diff") or ""
+        if diff:
+            lines.append("diff 발췌:")
+            lines.append(diff)
         lines.append("")
     return "\n".join(lines).strip()
 
@@ -3711,7 +3751,7 @@ def build_change_embed(change, highlight_limit=None):
     description.append("**🇰🇷 요약**")
     if highlight_limit is None:
         highlight_limit = 4 if total_commits <= 8 else 5
-    summary_lines = summarize_highlights(repo, ordered, limit=highlight_limit)
+    summary_lines = summarize_highlights(repo, ordered, limit=highlight_limit, context=f"{repo} {branch}")
     description.extend(summary_lines)
 
     owner = repo.split("/", 1)[0]

@@ -476,6 +476,7 @@ def build_embeds(rust_head, report_targets, now):
                         "body": insight.get("body") or "",
                         "files": insight.get("files") or [],
                         "facts": insight.get("facts") or [],
+                        "diff": insight.get("diff") or "",
                     }
                     for _, insight in highlight_insights
                 ],
