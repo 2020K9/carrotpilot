@@ -1,10 +1,10 @@
 {
  "version": 1,
- "updated_at": "2026-12-30T09:09:28+09:00",
+ "updated_at": "2026-12-30T10:25:51+09:00",
  "repos": {
   "2020K9/carrotpilot": {
-   "carrot-wip": "cb924bedc282cd5e33c8b1f65a98194edc392841",
-   "rust": "4fdcf8b9f7694e7dae9eceb320660e2f68ca1fa8"
+   "carrot-wip": "402ab69dfe58e51c4b1c10fe0631d094c4031b1a",
+   "rust": "d592ce1ab1480b749d27f0dba3e4773f7a62a9ff"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
@@ -17,7 +17,7 @@
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "joongyu01/carrot-wip-dev": "4585d2c864f9bdd25b25e891481f4f33bf9f6635",
+   "joongyu01/carrot-wip-dev": "904d0f65e3a711dfd591af23a1955c07340373df",
    "joongyu01/carrot-wip-optimized": "227e8e2437b6fcc442ba5d91e06b916f2a851742",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
@@ -149,7 +149,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "b455d767272809aa0bd8130125cc6b11dde758cf",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "78c4c508d26f3bf99c9df90284b73e00d1029008",
+   "master-jh": "eb97f3b4a06834399497156f0aba4ab20bc64200",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "61001fc8453672fcce3237257f5b8bf1199a619b",
@@ -185,7 +185,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-30T09:09:28+09:00",
+  "updated_at": "2026-12-30T10:25:51+09:00",
   "runs": {
    "52639731229": {
     "notified": "completed",
