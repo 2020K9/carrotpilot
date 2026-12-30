@@ -94,6 +94,8 @@ pub fn run(config: Config) -> Result<(), Error> {
         gps,
         "navInstruction",
         "carrotNavi",
+        // SpeedSync/HeadingSync beacon: yaw rate for the 7705 broadcast.
+        "livePose",
     ];
     let mut sub = SubMaster::for_runtime(&topics, Options::default())?;
     let mut publisher = PubMaster::for_runtime(&["carrotMan", "navRoute", "navInstructionCarrot"])?;

@@ -32,6 +32,14 @@ pub struct Inputs {
     pub network_connected: bool,
     /// preLaneChange side from modelV2.meta: 1 left, 2 right, 0 not waiting.
     pub lane_change_wait: u8,
+    /// SpeedSync beacon (UDP 7705): carState.gearShifter as the raw
+    /// lowercase name ("drive", "reverse", ...), empty when carState is dead.
+    pub gear_raw: String,
+    /// SpeedSync beacon: carState.steeringRateDeg (left positive).
+    pub steering_rate_deg: f64,
+    /// HeadingSync beacon: livePose yaw rate in deg/s (right positive
+    /// candidate convention), None when livePose is dead or invalid.
+    pub live_pose_yaw_rate_deg_s: Option<f64>,
 }
 
 macro_rules! topic {
@@ -112,14 +120,59 @@ pub fn fallback(state: &State) -> Result<Option<nav_instruction::Reader<'_>>, Er
     Ok(Some(topic!(state, "navInstruction", NavInstruction)))
 }
 
+fn gear_raw_name(gear: car_state::GearShifter) -> &'static str {
+    match gear {
+        car_state::GearShifter::Park => "park",
+        car_state::GearShifter::Reverse => "reverse",
+        car_state::GearShifter::Neutral => "neutral",
+        car_state::GearShifter::Drive => "drive",
+        car_state::GearShifter::Sport => "sport",
+        car_state::GearShifter::Low => "low",
+        car_state::GearShifter::Brake => "brake",
+        car_state::GearShifter::Eco => "eco",
+        car_state::GearShifter::Manumatic => "manumatic",
+        car_state::GearShifter::Unknown => "unknown",
+    }
+}
+
+/// HeadingSync: livePose angularVelocityDevice.z as a right-positive
+/// deg/s yaw rate. The sign is a candidate convention; the app verifies
+/// it against the steering angle sign and flips if needed. (The Python
+/// carrot_man.py read angularVelocityCalibrated, which LivePose does not
+/// carry, so it always fell back to the steering model.)
+fn live_pose_yaw_rate(state: &State) -> Option<f64> {
+    let topic = state.topic("livePose").ok()?;
+    if !topic.alive {
+        return None;
+    }
+    let event::LivePose(pose) = topic.event().ok()?.which().ok()? else {
+        return None;
+    };
+    let pose = pose.ok()?;
+    let angular = pose.get_angular_velocity_device().ok()?;
+    if !angular.get_valid() || !pose.get_inputs_o_k() || !pose.get_sensors_o_k() {
+        return None;
+    }
+    let rate = f64::from(angular.get_z()).to_degrees();
+    (rate.is_finite() && rate.abs() <= 60.0).then_some(rate)
+}
+
 pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
     let car_topic = state.topic("carState")?;
-    let car = if car_topic.alive {
-        let mut sample = car(topic!(state, "carState", CarState))?;
+    let (car, gear_raw, steering_rate_deg) = if car_topic.alive {
+        let reader = topic!(state, "carState", CarState);
+        let gear_raw = gear_raw_name(
+            reader
+                .get_gear_shifter()
+                .unwrap_or(car_state::GearShifter::Unknown),
+        )
+        .to_owned();
+        let steering_rate_deg = f64::from(reader.get_steering_rate_deg());
+        let mut sample = car(reader)?;
         sample.can_valid &= car_topic.valid;
-        Some(sample)
+        (Some(sample), gear_raw, steering_rate_deg)
     } else {
-        None
+        (None, String::new(), 0.0)
     };
     let selfdrive_topic = state.topic("selfdriveState")?;
     let selfdrive_alive = selfdrive_topic.alive && selfdrive_topic.valid;
@@ -233,5 +286,8 @@ pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
         network_connected: device.get_network_type()?
             != openpilot_cereal::log_capnp::device_state::NetworkType::None,
         lane_change_wait,
+        gear_raw,
+        steering_rate_deg,
+        live_pose_yaw_rate_deg_s: live_pose_yaw_rate(state),
     })
 }
