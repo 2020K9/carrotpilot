@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-30T17:53:49+09:00",
+ "updated_at": "2026-12-31T01:00:01+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "c6a23a5b35e193b30a289dc9956b4cfa2c3f219c",
@@ -117,7 +117,7 @@
    "codex/fix-689-user-startup": "a3d3a03e3fc1ac3dbe241f9f77225f39d6ceb25b",
    "codex/lite-loggerd": "a2ba6a92c48ff24a95210f562f357576cf0be5d0",
    "codex/md-preserve-reset-origin": "09438fd08e7ae19fb4d8a8a3b95c9178758bd9d8",
-   "codex/md-upstream-sync": "8fa1483ad55eaef00a0e2483fb64194416aad1dd",
+   "codex/md-upstream-sync": "6c030dfb7f38aee71ee0b4239c4e5a535577e2fc",
    "dev": "482215f882ddb3c6ee702ba2bf883e7a2569bb09",
    "dev-md": "102caa849c2afe7eef08ea50c604555032a74680",
    "prebuilt/carrot-rust-dev": "f1341e953c5dfcc3c3dd0d557286db4b94d7b187",
@@ -127,7 +127,7 @@
    "prebuilt/rust-dev-extra-inputs": "6d1c70b1f90d6c4857b628d9adede201b42a6ec5",
    "claude/jetlink-test-padding": "1f3591a6d1c1a4bea4e53ef78e425f46b8dbac26",
    "claude/md-agnos-20-8": "bcd8d3b8deb6328dbaa95fcffccae6833e37d955",
-   "prebuilt/md-agnos-20-8": "8fa1483ad55eaef00a0e2483fb64194416aad1dd",
+   "prebuilt/md-agnos-20-8": "6c030dfb7f38aee71ee0b4239c4e5a535577e2fc",
    "claude/prebuilt-no-compiler": "dd6770ac4e4753dc1a7bf74292d882eff36b8800",
    "claude/model-action-long": "80659911f008ca2b7c90b62deec4dc6873d11ef4",
    "claude/parallax-test": "820ad813a721bb49d620aeb57eb03a0420725bcb",
@@ -149,7 +149,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "b455d767272809aa0bd8130125cc6b11dde758cf",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "eb3a08ba1ee14ef76dc650d1a0acca332685258b",
+   "master-jh": "29c2b17b98e95dcfc8e72511fc6ac980d3f10db1",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "61001fc8453672fcce3237257f5b8bf1199a619b",
@@ -185,7 +185,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-30T17:53:48+09:00",
+  "updated_at": "2026-12-31T01:00:01+09:00",
   "runs": {
    "52711114908": {
     "notified": "completed",
