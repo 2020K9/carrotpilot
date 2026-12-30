@@ -47,4 +47,7 @@ jobs:
           FORCE: ${{ inputs.force }}
           DISCORD_WEBHOOK_RUST: ${{ secrets.DISCORD_WEBHOOK_RUST }}
           DISCORD_WEBHOOK_MINE: ${{ secrets.DISCORD_WEBHOOK_MINE }}
+          SUMMARY_LLM_API_KEY: ${{ secrets.SUMMARY_LLM_API_KEY }}
+          SUMMARY_LLM_BASE_URL: ${{ secrets.SUMMARY_LLM_BASE_URL }}
+          SUMMARY_LLM_MODEL: ${{ secrets.SUMMARY_LLM_MODEL }}
         run: python3 .github/scripts/rust_upstream_check.py
