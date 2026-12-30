@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-31T01:00:01+09:00",
+ "updated_at": "2026-12-31T06:52:05+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "c6a23a5b35e193b30a289dc9956b4cfa2c3f219c",
@@ -149,7 +149,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "b455d767272809aa0bd8130125cc6b11dde758cf",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "29c2b17b98e95dcfc8e72511fc6ac980d3f10db1",
+   "master-jh": "8555ecca423e4de95e186515078819ec93471f37",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "61001fc8453672fcce3237257f5b8bf1199a619b",
@@ -185,7 +185,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-31T01:00:01+09:00",
+  "updated_at": "2026-12-31T06:52:05+09:00",
   "runs": {
    "52711114908": {
     "notified": "completed",
