@@ -69,6 +69,11 @@ NAVI_ROUTE_SUMMARY_MAX_SCAN = 20000
 AUTO_ONROAD_DIAGNOSTICS = os.environ.get("CARROT_AUTO_ONROAD_DIAGNOSTICS", "1").strip().lower() in ("1", "true", "yes", "on")
 BROADCAST_INTERVAL = 1.0
 BROADCAST_REMOTE_INTERVAL = 0.2
+# SpeedSync: onroad에서는 원격 피어 등록 여부와 무관하게 10Hz로 보낸다.
+# 앱(네이버/루시웨이) 차속 신선도는 1.5초라 1Hz 송신은 UDP 손실 1회만으로
+# 신선도를 넘길 수 있다. 1Hz는 offroad(앱이 IsOnroad=false에서 샘플을
+# 비우는 구간)의 발견용 브로드캐스트에만 남긴다.
+BROADCAST_ONROAD_INTERVAL = 0.1
 BROADCAST_NETWORK_ERROR_RETRY_INTERVAL = 5.0
 BROADCAST_NETWORK_ERROR_LOG_INTERVAL = 30.0
 AUTO_ONROAD_TMUX_DELAY_SECONDS = float(os.environ.get("CARROT_AUTO_ONROAD_TMUX_DELAY_SECONDS", "60"))
@@ -135,6 +140,73 @@ def queue_carrot_exception_tmux_send(context: str = "", reason: str = "tmux_send
     except Exception as e:
       print(f"[carrot_man] failed to queue CarrotException {reason}: {e}")
       return False
+
+
+# SpeedSync gear 규격: 앱 파서는 네이버가 "R"만, 루시웨이가 "R"/"reverse"를
+# 인식한다. 양쪽 모두 맞는 한 글자 표기(P/R/N/D/...)로 정규화해 보낸다.
+_GEAR_SHIFTER_TO_LETTER = {
+  "park": "P",
+  "reverse": "R",
+  "neutral": "N",
+  "drive": "D",
+  "sport": "S",
+  "low": "L",
+  "brake": "B",
+  "eco": "E",
+  "manumatic": "M",
+  "unknown": "",
+}
+
+
+def normalize_gear_shifter(gear) -> tuple[str, str]:
+  """gearShifter 값을 (한 글자 표기, 원본 정규화 문자열)로 바꾼다."""
+  if gear is None:
+    return "", ""
+  raw = str(gear).split(".")[-1].strip().lower()
+  if raw in _GEAR_SHIFTER_TO_LETTER:
+    return _GEAR_SHIFTER_TO_LETTER[raw], raw
+  if len(raw) == 1 and raw.isalpha():
+    return raw.upper(), raw
+  return "", raw
+
+
+def broadcast_interval(is_onroad: bool, has_remote_peer: bool) -> float:
+  """비컨 송신 간격(초). onroad면 피어 등록과 무관하게 10Hz다."""
+  if is_onroad:
+    return BROADCAST_ONROAD_INTERVAL
+  return BROADCAST_REMOTE_INTERVAL if has_remote_peer else BROADCAST_INTERVAL
+
+
+# HeadingSync: 방향 규약은 오른쪽 회전 양수(방위각 증가), 조향각은
+# carState 원본대로 왼쪽 양수다. livePose 요레이트 부호는 후보이며
+# 앱이 조향각과의 부호 관계로 자동 검증/뒤집기를 한다.
+HEADING_WHEELBASE_M = 3.105   # K9 축거 실측값
+HEADING_STEER_RATIO = 14.5    # K9 조향비
+
+
+def steering_model_heading_rate_deg_s(steering_angle_deg, v_ego_ms):
+  """조향각 모델 요레이트(오른쪽 양수). livePose 무효 시 폴백 후보."""
+  try:
+    steer = float(steering_angle_deg); v = float(v_ego_ms)
+  except (TypeError, ValueError):
+    return None
+  if not (math.isfinite(steer) and math.isfinite(v)):
+    return None
+  road_wheel_rad = math.radians(steer) / HEADING_STEER_RATIO
+  # 왼쪽 조향(+)이면 방위각은 감소하므로 음수다.
+  return -math.degrees(v * math.tan(road_wheel_rad) / HEADING_WHEELBASE_M)
+
+
+def livepose_heading_rate_deg_s(pose):
+  """livePose 보정 각속도 z(rad/s)를 오른쪽 양수 도/초로. 부호는 후보."""
+  try:
+    angular = pose.angularVelocityCalibrated
+    if not angular.valid or not pose.inputsOK or not pose.sensorsOK:
+      return None
+    rate = math.degrees(float(angular.z))
+  except (AttributeError, TypeError, ValueError):
+    return None
+  return rate if math.isfinite(rate) and abs(rate) <= 60.0 else None
 
 
 def carrot_can_error_send_ready(detected_at: float | None, now: float, is_onroad: bool) -> bool:
@@ -323,7 +395,7 @@ class CarrotMan:
     self.sm = messaging.SubMaster([
       'deviceState', 'carState', 'controlsState', 'radarState', 'longitudinalPlan', 'modelV2',
       'selfdriveState', 'carControl', 'navRouteNavd', self.gps_location_service,
-      'navInstruction', 'carrotNavi',
+      'navInstruction', 'carrotNavi', 'livePose',
     ])
     self.pm = messaging.PubMaster(['carrotMan', "navRoute", "navInstructionCarrot"])
 
@@ -407,6 +479,7 @@ class CarrotMan:
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     frame = 0
     next_broadcast_time = 0.0
+    prev_is_onroad = False
     last_network_error_log_time = 0.0
     self.save_toggle_values()
 
@@ -430,8 +503,13 @@ class CarrotMan:
         self.carrot_serv.update_navi(remote_ip, self.sm, self.pm, vturn_speed, coords, distances, route_speed, self.gps_location_service, navigation_prepared=True)
 
         now = time.monotonic()
+        is_onroad = self.params.get_bool("IsOnroad")
+        if is_onroad and not prev_is_onroad:
+          # offroad 1Hz 대기 중 onroad로 바뀌면 첫 차속 샘플을 바로 보낸다.
+          next_broadcast_time = min(next_broadcast_time, now)
+        prev_is_onroad = is_onroad
         if now >= next_broadcast_time:
-          next_broadcast_time = now + (BROADCAST_REMOTE_INTERVAL if remote_addr is not None else BROADCAST_INTERVAL)
+          next_broadcast_time = now + broadcast_interval(is_onroad, remote_addr is not None)
           try:
             self.broadcast_ip = self.get_broadcast_address() if remote_addr is None else remote_addr[0]
             if not PC:
@@ -661,6 +739,17 @@ class CarrotMan:
     self.xState = 0
     self.trafficState = 0
     v_ego_kph = 0
+    # SpeedSync: carState가 살아 있을 때만 차속 샘플이 유효하다.
+    car_speed_valid = False
+    car_speed_invalid_reason = "offroad"
+    car_speed_kph = 0.0
+    car_gear = ""
+    car_gear_raw = ""
+    car_reverse = False
+    heading_rate = None
+    heading_source = ""
+    heading_steering_deg = 0.0
+    heading_steering_rate = 0.0
     log_carrot = ""
     v_cruise_kph = 0
     carcruiseSpeed = 0
@@ -671,9 +760,30 @@ class CarrotMan:
       if self.sm.alive['carState']:
         carState = self.sm['carState']
         v_ego_kph = int(carState.vEgoCluster * 3.6 + 0.5)
+        # SpeedSync: 차량 원본 차속(계기판 CAN값, 소수 유지)과 기어/후진.
+        # gear는 앱 파서 규격인 한 글자(P/R/N/D)로 보내고 원본은 gear_raw에 남긴다.
+        car_speed_valid = True
+        car_speed_invalid_reason = ""
+        car_speed_kph = float(carState.vEgoCluster * 3.6)
+        car_gear, car_gear_raw = normalize_gear_shifter(getattr(carState, 'gearShifter', None))
+        car_reverse = (car_gear == "R") or ("reverse" in car_gear_raw) or (getattr(carState, 'vEgo', 0.0) < -0.1)
+        heading_steering_deg = float(getattr(carState, 'steeringAngleDeg', 0.0))
+        heading_steering_rate = float(getattr(carState, 'steeringRateDeg', 0.0))
+        heading_rate = None
+        heading_source = ""
+        if self.sm.alive.get('livePose', False) if hasattr(self.sm.alive, 'get') else self.sm.alive['livePose']:
+          heading_rate = livepose_heading_rate_deg_s(self.sm['livePose'])
+          if heading_rate is not None:
+            heading_source = 'livePose_angularVelocityCalibrated'
+        if heading_rate is None:
+          heading_rate = steering_model_heading_rate_deg_s(
+            heading_steering_deg, getattr(carState, 'vEgo', 0.0))
+          heading_source = 'steering_model' if heading_rate is not None else ''
         log_carrot = carState.logCarrot
         v_cruise_kph = carState.vCruise
         carcruiseSpeed = carState.cruiseState.speed * 3.6
+      else:
+        car_speed_invalid_reason = "carState_not_alive"
       if self.sm.alive['selfdriveState']:
         selfdrive = self.sm['selfdriveState']
         self.controls_active = selfdrive.active
@@ -685,7 +795,42 @@ class CarrotMan:
     msg['log_carrot'] = log_carrot
     msg['v_cruise_kph'] = v_cruise_kph
     msg['carcruiseSpeed'] = carcruiseSpeed
-    msg['v_ego_kph'] = v_ego_kph
+    # SpeedSync 필드 (네이버/루시웨이 터널 가상주행 실제 차속 동기화)
+    msg['car_speed_valid'] = car_speed_valid
+    if car_speed_valid:
+      msg['v_ego_kph'] = v_ego_kph
+      self._speed_sync_seq = getattr(self, '_speed_sync_seq', 0) + 1
+      msg['car_speed_kph'] = round(car_speed_kph, 2)
+      msg['car_speed_source'] = 'can_cluster'
+      msg['gear'] = car_gear
+      if car_gear_raw:
+        msg['gear_raw'] = car_gear_raw
+      msg['reverse'] = bool(car_reverse)
+      msg['speed_seq'] = self._speed_sync_seq
+      msg['speed_t_mono_ms'] = int(time.monotonic() * 1000)
+      # HeadingSync 필드: 방향 변화 적분용. 누적값은 UDP 손실 구간을 메운다.
+      if heading_rate is not None:
+        now_mono = time.monotonic()
+        prev_t = getattr(self, '_heading_prev_mono', None)
+        cum = getattr(self, '_heading_cum_deg', 0.0)
+        if prev_t is not None and 0.0 < now_mono - prev_t <= 1.0:
+          cum += heading_rate * (now_mono - prev_t)
+        self._heading_prev_mono = now_mono
+        self._heading_cum_deg = cum
+        msg['heading_valid'] = True
+        msg['heading_rate_deg_s'] = round(float(heading_rate), 3)
+        msg['heading_cum_deg'] = round(float(cum), 3)
+        msg['heading_rate_source'] = heading_source
+        msg['steering_angle_deg'] = round(float(heading_steering_deg), 2)
+        msg['steering_rate_deg_s'] = round(float(heading_steering_rate), 2)
+      else:
+        msg['heading_valid'] = False
+    else:
+      # 유효하지 않은 차속은 0으로 보내지 않고 필드 자체를 생략한다.
+      # 앱은 car_speed_kph가 없으면 v_ego_kph로 폴백하므로 둘 다 생략해야
+      # carState 사망이 "신선한 정차 샘플"로 기록돼 정지 고정되는 것을 막는다.
+      # 샘플이 없으면 앱 신선도(1.5초) 만료 후 원래 속도로 폴백한다.
+      msg['car_speed_invalid_reason'] = car_speed_invalid_reason
     msg['tbt_dist'] = self.carrot_serv.xDistToTurn
     msg['sdi_dist'] = self.carrot_serv.xSpdDist
     msg['active'] = self.controls_active
