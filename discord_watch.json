@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2026-12-31T18:16:51+09:00",
+ "updated_at": "2027-01-01T02:16:02+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "c6a23a5b35e193b30a289dc9956b4cfa2c3f219c",
@@ -8,20 +8,18 @@
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
-   "bin9208/carrot-rust-dev": "f1341e953c5dfcc3c3dd0d557286db4b94d7b187",
+   "bin9208/carrot-rust-dev": "c949144234f59a7d64fb4c48ddf343489f62ea46",
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "0b04eefa7da4b55902a17c8edbee2ec217eab08f",
-   "happymaj11r/carrot-wip-model_selector": "dfea28a67ff6d1362e2d50a4e97751ceb68e456d",
+   "carrot-wip": "af620d102de5da31cd4bdf6bfac28e32e68e6c28",
+   "happymaj11r/carrot-wip-model_selector": "418758a9e716e2522a1f0be2f5bb41f1574088f1",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
-   "joongyu01/carrot-wip-dev": "d23728597933496d20111237f5044fb1b7ebe98e",
-   "joongyu01/carrot-wip-optimized": "12474bf8e78edd1930cdbe789ad226ba4143aeed",
+   "joongyu01/carrot-wip-dev": "5856e97c8d6305db62a02b1c9b4368f65302d016",
+   "joongyu01/carrot-wip-optimized": "6f29874d3cfce011336c8dae58127b2731f9f82e",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
-   "thftgr/carrot-wip": "c83fb083a0beabbed92a2938cb1c3ecb0b747ffa",
-   "thftgr/carrot-wip-cluster": "ef4db5ad2774e8f8be23cefad7defed6f4455f45",
    "jominki354/workspace": "06ef3832461f67950aefdfb8faad49bc81c45d44",
    "codex/carrot-assist-native-1228": "dfbe9b514d2cfb5958af264dd1b1563bd0b50bfd"
   },
@@ -117,17 +115,17 @@
    "codex/fix-689-user-startup": "a3d3a03e3fc1ac3dbe241f9f77225f39d6ceb25b",
    "codex/lite-loggerd": "a2ba6a92c48ff24a95210f562f357576cf0be5d0",
    "codex/md-preserve-reset-origin": "09438fd08e7ae19fb4d8a8a3b95c9178758bd9d8",
-   "codex/md-upstream-sync": "6c030dfb7f38aee71ee0b4239c4e5a535577e2fc",
+   "codex/md-upstream-sync": "ea4e07188c1805450b09e3a711df711dbece46f8",
    "dev": "482215f882ddb3c6ee702ba2bf883e7a2569bb09",
    "dev-md": "102caa849c2afe7eef08ea50c604555032a74680",
-   "prebuilt/carrot-rust-dev": "f1341e953c5dfcc3c3dd0d557286db4b94d7b187",
+   "prebuilt/carrot-rust-dev": "c949144234f59a7d64fb4c48ddf343489f62ea46",
    "prebuilt/md": "e86b7f66ac10d3810db270475e463ac8cbe68d73",
    "prebuilt/md-1219": "2c6728c653d457cdd2525a427f625346200a6f74",
    "prebuilt/md-extra-inputs": "1e0c1296cd5def8e1e6379635566c9b179a111ce",
    "prebuilt/rust-dev-extra-inputs": "6d1c70b1f90d6c4857b628d9adede201b42a6ec5",
    "claude/jetlink-test-padding": "1f3591a6d1c1a4bea4e53ef78e425f46b8dbac26",
    "claude/md-agnos-20-8": "bcd8d3b8deb6328dbaa95fcffccae6833e37d955",
-   "prebuilt/md-agnos-20-8": "6c030dfb7f38aee71ee0b4239c4e5a535577e2fc",
+   "prebuilt/md-agnos-20-8": "ea4e07188c1805450b09e3a711df711dbece46f8",
    "claude/prebuilt-no-compiler": "dd6770ac4e4753dc1a7bf74292d882eff36b8800",
    "claude/model-action-long": "80659911f008ca2b7c90b62deec4dc6873d11ef4",
    "claude/parallax-test": "820ad813a721bb49d620aeb57eb03a0420725bcb",
@@ -136,7 +134,8 @@
    "prebuilt/parallax-test": "7bc5a4a2d8d39c47981d90eb43e251217b123594",
    "claude/noo-v8-gather-fix": "05dd5fd8eee343b338fa58edd5281d0861f88c7e",
    "claude/parallax-v426": "e370a270fb39e0eba39ac6e148bca95c0ba4c252",
-   "bundle/carrot-wip-1227": "754f021e2bf03e4f8c25f72d2558f26f80119283"
+   "bundle/carrot-wip-1227": "754f021e2bf03e4f8c25f72d2558f26f80119283",
+   "bundle/upload-origin": "ec73f082513fd1f15f13ff39a963c84c21d73a4b"
   },
   "janpoo6427/kovapilot": {
    "checker/c4-installer-1201": "ead4ed834a0be948d0b9ce2dc969292516a4d889",
@@ -149,7 +148,7 @@
    "kovapilot": "2c5021e1cdadb18a5ebbd0bdc9031b05d79c3ddb",
    "master": "b455d767272809aa0bd8130125cc6b11dde758cf",
    "master-0.11.4": "be100bd56241075df229dfd1498cd48b1028467f",
-   "master-jh": "5b372daff789c813ee51574e951bf38b3acf289d",
+   "master-jh": "bb41071561abe9984e3e2eb47e56074f528230d7",
    "master-jh-v1.0": "c4119c05525fa5b5c98f6103e6fd6e55e152b685",
    "master-tesla-hw45": "be100bd56241075df229dfd1498cd48b1028467f",
    "release": "61001fc8453672fcce3237257f5b8bf1199a619b",
@@ -185,7 +184,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2026-12-31T18:16:51+09:00",
+  "updated_at": "2027-01-01T02:16:02+09:00",
   "runs": {
    "52879342588": {
     "notified": "completed",
