@@ -35,6 +35,7 @@ pub mod kick;
 pub mod lead;
 pub mod legacy_acc;
 mod legacy_buttons;
+pub mod legacy_navi_limit;
 mod legacy_powertrain;
 pub mod legacy_steering;
 pub mod limits;

@@ -205,6 +205,7 @@ pub fn lfa_mfc(
     active: [bool; 3],
     carrot: i16,
     dm_alert: u8,
+    hda_set_speed: i64,
 ) -> Result<Frame, Error> {
     writer.frame(
         "LFAHDA_MFC",
@@ -234,15 +235,17 @@ pub fn lfa_mfc(
             ),
             (
                 "HDA_Icon_State",
+                // Keep the existing camera blink even when the driver set speed matches the limit.
                 if carrot == 3 && active[2] {
                     0.
-                } else if carrot >= 1 {
+                } else if carrot >= 1 || hda_set_speed > 0 {
                     2.
                 } else {
                     0.
                 },
             ),
-            ("HDA_VSetReq", 0.),
+            ("HDA_Active", if hda_set_speed > 0 { 1. } else { 0. }),
+            ("HDA_VSetReq", hda_set_speed as f64),
             ("HDA_USM", 2.),
             ("HDA_Icon_Wheel", if active[0] { 1. } else { 0. }),
         ]),

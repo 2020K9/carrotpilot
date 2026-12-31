@@ -562,3 +562,40 @@ def test_jetson_hud_fps_setting_is_exposed_in_hud_perf(settings, params):
   hud = next(group for group in display["groups"] if group["id"] == "DISP_HUD")
   perf = next(group for group in hud["groups"] if group["id"] == "HUD_PERF")
   assert "JetsonHudFps" in perf["params"]
+
+
+def test_selected_upstream_settings_are_ported(settings, params):
+  # 2026-12-31 (준이님 12/31): carrot-wip ea9d0db1f273의 비테슬라 17개 중 rust에 실제로 연결한 5개.
+  by_name = {p["name"]: p for p in params}
+  keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for name, (kind, default) in {
+    "ShowPathEnd": ("INT", "1"),
+    "HotspotOnBoot": ("INT", "0"),
+    "ModeLimiterSync": ("INT", "0"),
+    "NaviLimitDisplay": ("INT", "0"),
+    "UseHiPass": ("BOOL", "0"),
+  }.items():
+    assert name in by_name, name
+    assert by_name[name]["default"] == int(default), name
+    assert f'{{"{name}", {{PERSISTENT, {kind}, "{default}"}}}}' in keys, name
+    assert by_name[name]["min"] == 0 and by_name[name]["max"] == 1, name
+
+  def group_params(category_id, group_id):
+    category = next(c for c in settings["menu"] if c["id"] == category_id)
+
+    def find(nodes):
+      for node in nodes:
+        if node.get("id") == group_id:
+          return node
+        found = find(node.get("groups", []))
+        if found:
+          return found
+      return None
+
+    return find(category["groups"])["params"]
+
+  assert "ShowPathEnd" in group_params("DISPLAY", "DISP_SCREEN")
+  assert "HotspotOnBoot" in group_params("SYSTEM", "SYS_NET")
+  assert "ModeLimiterSync" in group_params("DRIVING", "BUTTON_MODE")
+  assert "NaviLimitDisplay" in group_params("VEHICLE", "VEH_HYUNDAI")
+  assert "UseHiPass" in group_params("DRIVING", "STEER_LANECHANGE")

@@ -159,7 +159,7 @@ Select a section title for the code-based state machine, units, and application 
 
 | Section | Parameters | Purpose |
 |---|---|---|
-| [Button modes](buttons-presets.md#button-modes) | `CruiseButtonMode`, `CancelButtonMode`, `LfaButtonMode`, `PaddleMode` | Cruise, cancel, LFA, and paddle-button behavior |
+| [Button modes](buttons-presets.md#button-modes) | `CruiseButtonMode`, `ModeLimiterSync`, `CancelButtonMode`, `LfaButtonMode`, `PaddleMode` | Cruise, cancel, LFA, and paddle-button behavior |
 | [Speed units](buttons-presets.md#speed-units) | `CruiseSpeedUnit`, `CruiseSpeedUnitBasic`, `CruiseButtonLongDelay` | Short/long-press increments and long-press timing |
 | [Button-message tests](buttons-presets.md#button-spam) | `CruiseButtonTest1`, `CruiseButtonTest2`, `CruiseButtonTest3` | Values used to synchronize the stock SCC set speed |
 | [Speed presets](buttons-presets.md#speed-presets) | `CruiseSpeed1` through `CruiseSpeed5` | Speed table used by custom mode 3 |
@@ -167,6 +167,8 @@ Select a section title for the code-based state machine, units, and application 
 The result depends heavily on whether the car uses stock SCC and which button message the vehicle accepts. Diagnose unexpected behavior with the normal `CruiseButtonMode=0` behavior first.
 
 Volkswagen's separate `SET` button sets current speed and `RES` restores the previous set speed, while `+`/`-` follow the button mode, speed units, and long-press setting. Manual engagement with openpilot longitudinal control remains tied to the physical `SET`/`RES` buttons.
+
+`MODE limiter sync` (`ModeLimiterSync`) defaults to `0` (off). With `1`, on legacy CAN Hyundai/Kia vehicles with openpilot longitudinal control, choosing the stock limiter with the MODE button also turns cruise main off. Steering assistance may disengage as well; restart after changing.
 
 <a id="vehicle-steering"></a>
 ### Vehicle steering — 38 top-level + 6 ONNX detail + 1 search-only setting
@@ -177,7 +179,7 @@ Volkswagen's separate `SET` button sets current speed and `RES` restores the pre
 | Centering | `PathOffset`, `CameraYawTrimDeg` | Path position and camera-yaw trim |
 | Steering feel | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate`, `TurnCurvGain`, `CurveCurvGain` | Timing, smoothing, suspension angle, steering ratio, slow-turn boost and curve boost |
 | [Jetlink phone model](jetlink.md) | `JetlinkJoinDriving` | Whether a ready phone model also takes over while driving straight (default 1) |
-| [Lane change](lane-change.md) and automatic turn | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneChangeNoBsd`, `AtcLaneCount`, `AtcLaneChangeTime`, `AtcGapSeek`, `AtcTurnPointShift`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `MapCarHeading`, `NavModelCommand` | Lane-change entry conditions, ATC behavior, and the navigation-model map reference |
+| [Lane change](lane-change.md) and automatic turn | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneChangeNoBsd`, `AtcLaneCount`, `AtcLaneChangeTime`, `AtcGapSeek`, `UseHiPass`, `AtcTurnPointShift`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `MapCarHeading`, `NavModelCommand` | Lane-change entry conditions, ATC behavior, and the navigation-model map reference |
 | Laneless / Lane mode | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset`, `LanelessCentering`, `LanelessCenteringAuto`, `LanelessCenteringLearned`, `JetlinkLaneChangeBoost`, `PocketLaneHold` | Lane-mode MPC weights and lane-line conditions, laneless lane centring |
 | Advanced torque | `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | Custom torque-control gains |
 | Advanced torque, search only | `NNFF` | Neural-network feedforward for torque steering |
@@ -192,6 +194,8 @@ Volkswagen's separate `SET` button sets current speed and `RES` restores the pre
 `ATC turn point shift` (`AtcTurnPointShift`) defaults to `1`. ATC's turn phase, turn speed and turn end follow where the car turns rather than TMAP's turn point: a left turn's point 10 m earlier, a right turn's 7 m later. `0` keeps TMAP's point. See [the details](lane-change.md#atcturnpointshift--atc-turn-point-shift).
 
 `ATC ease off when blocked` (`AtcGapSeek`) defaults to `0` (off). With `1`, when an ATC lane change toward a turn has waited over 2 s for a car in that side's blind spot, the speed drops 12 km/h so that car passes first. See [the details](lane-change.md#atcgapseek--atc-ease-off-when-blocked).
+
+`Use Hi-Pass` (`UseHiPass`) defaults to `0` (off). Off slows to the road limit at a toll gate (turn type 6); on skips the forced ATC slowdown at toll gates.
 
 `ONNX Lane and BSD Detection` (`ShareData`) runs lane-type classification on the device. Camera BSD is separately controlled by `OnnxBsdEnabled` in the detail screen and defaults to off. When enabled, BSD alternates across configured sides whose model-estimated lane width is at least 2 m; speed and lane-change direction do not gate evaluation. The three-class model distinguishes a blind-spot threat from no nearby vehicle and a distant/rear vehicle. When camera BSD is off, its ONNX network is unloaded while lane classification continues; the visual service and camera subscription remain for lane detection and snapshots. Vehicle-provided BSD is unaffected. The detail screen keeps the feature toggle at the top and shows the BSD detection-area editor in a separate card directly below it, with only side selection, image refresh, point undo/reset, and area save in the primary view. The basic rectangular point picker at the image's upper left uses `1(L)` and `1(R)` labels; tapping empty space adds a point whenever none is selected. Zoom, viewport panning, and whole-area dragging are omitted so only the selected point moves. Two equal-width buttons directly below the four editing actions open the road- and wide-camera images in pop-up dialogs. Runtime state, confidence, performance, diagnostics, and six detail settings open from the lower-right **Expand/Collapse advanced settings** text and are collapsed by default. The editor retains one last camera frame and shows a dim default road example when no frame is available. An area can be saved only after receiving a real camera image in the current session. BSD defaults to off, and saved settings survive a service restart. The update includes OpenCV, prepared automatically during normal startup. When `ShareData` is enabled, the service starts after onroad initialization and model/CAN/Panda readiness have settled for 0.5 seconds. Engaging cruise is not required. It stops offroad and waits again at the next onroad start. See [conditions and detailed values](lane-change.md#sharedata--onnx-lane-and-bsd-detection).
 
@@ -323,7 +327,7 @@ These settings describe the car, harness, and device hardware configuration. Do 
 
 | Group | Parameters | Purpose |
 |---|---|---|
-| Hyundai/Kia | `HyundaiCameraSCC`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera` | SCC connection, LDWS behavior, and speed-event haptics |
+| Hyundai/Kia | `HyundaiCameraSCC`, `NaviLimitDisplay`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera` | SCC connection, LDWS behavior, and speed-event haptics |
 | CAN FD/HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse`, `CcncClusterDisplay`, `CcncTrafficBackground`, `CanfdBvmView`, `CanfdBvmAltTime`, `CanfdBvmReverse` | HDA2 selection, cluster direct send, lane-change auto blinker, CAN FD diagnostics, HDP, CCNC cluster display options, and the cluster blind-spot camera view |
 | Radar | `EnableRadarTracks`, `RadarTrackFlip`, `RadarCutInLoadShed`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity` | SCC/front radar (including supported Bosch passive reception), front-track orientation, corner radar, and Carrot Radar processing and cut-in sensitivity |
 | Driver monitoring | `DriverMonitoringEnabled` (search only), `DriverMonitoringMode`, `CarrotVisionEnabled`, `MuteDoor`, `MuteSeatbelt` | Driver monitoring and selected vehicle alerts |
@@ -334,6 +338,8 @@ These settings describe the car, harness, and device hardware configuration. Do 
 
 > [!CAUTION]
 > Incorrect `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity`, or `SpeedFromPCM` values can change vehicle identification, SCC, radar, or longitudinal behavior. Confirm the vehicle, model year, HDA generation, harness location, and whether stock ACC is retained.
+
+`Cluster AUTO green display` (`NaviLimitDisplay`) defaults to `0` (off). It colours the cluster after the stock navigation road limit: at a matching driver set speed AUTO and the number turn green, while held at the limit by a camera only AUTO turns green, keeping the existing slowdown blink. Classic CAN camera SCC with openpilot longitudinal and km/h only; restart to apply. It enables only when the fingerprint sizes match (Navi_HU 0x544 8 bytes, SCC11 0x420 8 bytes, LFAHDA_MFC 0x485 4 bytes).
 
 `DriverMonitoringEnabled` defaults to ON and is available only through Carrot Web setting search. Search for the parameter name to find it. The OFF option is intended for an absent or failed DM camera; leaving the default ON unchanged is recommended. Turning it off stops normal-driving driver-monitoring alerts, monitoring-triggered force deceleration, and lockout, and may violate applicable laws or driving requirements depending on where and how the vehicle is used. Driver View keeps face preview with neutral enforcement. A Web OFF persists across drives and restarts until you manually turn the setting back ON. File and QR backups, restores and setting profiles exclude this value, so a backup from another device cannot turn monitoring off.
 
@@ -415,7 +421,7 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 
 | Group | Parameters | Purpose |
 |---|---|---|
-| Information | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowPlotMode` | Debug, tire, time, lane, and radar information, diagnostic plots |
+| Information | `ShowDebugUI`, `ShowTpms`, `ShowPathEnd`, `ShowDateTime`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowPlotMode` | Debug, tire, time, lane, and radar information, diagnostic plots |
 | Path | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | Path shape and color by driving state |
 | Brightness/on-road view | `ShowCustomBrightness`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, camera/model composition, and the on-device camera while the external HUD is connected |
 | External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
@@ -431,7 +437,11 @@ Onroad, the main UI uses CPU 6 and the external HUD uses CPU 7 with low-priority
 
 `ShowNavMap` shows a Mapbox map at the right of the driving view, heading up: `0` off, `1` minimap (navigation night map), `2` satellite map, with the route drawn in blue when there is one. It needs a Mapbox Public key. mapsd downloads the tiles and keeps them on the device for 30 days (up to 256 MB); the screen decodes a tile only when it comes into view and moves and rotates it on the GPU.
 
+`Enable HotSpot` (`HotspotOnBoot`) is the setting for the automatic hotspot on a device with a SIM (default `0`). A value above zero shows tethering as on in Carrot Web's stock network status.
+
 `ShowPlotMode` selects an on-road diagnostic graph; `0` turns it off. Modes `4` and `5` both use the primary lead vehicle (`radarState.leadOne`), and the mici device display also updates these graphs when the lead message values change.
+
+`Show path end` (`ShowPathEnd`) defaults to `1`. `1` draws a white line and distance label at the end of the driving path (the driving target distance); `0` hides it.
 
 | Color | `4`: Lead acceleration/relative speed | `5`: Lead acceleration/jerk |
 |---|---|---|
@@ -491,7 +501,7 @@ The 12 system settings cover recording, power, network, maps, sound, and softwar
 | Group | Parameters | Purpose |
 |---|---|---|
 | Recording and power | `RecordRoadCam`, `MaxTimeOffroadMin` | Road-camera storage and delayed shutdown |
-| Network and map | `ShowNavMap` | Driving-view map and Mapbox key registration |
+| Network and map | `ShowNavMap`, `HotspotOnBoot` | Driving-view map and Mapbox key registration |
 | Sound | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | Prompt language and volume |
 | Software | `SoftwareMenu` | Carrot Web software-menu availability |
 

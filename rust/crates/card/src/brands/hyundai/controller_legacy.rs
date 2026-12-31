@@ -23,6 +23,34 @@ pub fn messages(
     let config = &state.config;
     let cs = state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
     let hud = cc.get_hud_control()?;
+    // NaviLimitDisplay: computed once for both the 50 Hz SCC11 and 20 Hz
+    // LFAHDA_MFC outputs (carrot carcontroller.py).
+    let navi_enabled = config.ext_flags & f::ext::NAVI_LIMIT_DISPLAY != 0
+        && config.flags & f::CAMERA_SCC != 0
+        && config.flags & f::SEND_LFA != 0
+        && config.longitudinal
+        && c.pedal.is_none();
+    let (hda_set_speed, camera_act) = if navi_enabled {
+        let input = super::legacy_navi_limit::DisplayInput {
+            enabled: cc.get_enabled(),
+            can_valid: cs.get_can_valid(),
+            can_timeout: cs.get_can_timeout(),
+            cruise_available: cs.get_cruise_state()?.get_available(),
+            camera_act: captures
+                .get("scc11")
+                .and_then(|values| values.get("Navi_SCC_Camera_Act").copied()),
+            is_metric: state.metric,
+            driver_set: state.speedcam_v_cruise,
+            shown: command.speed,
+            speed_limit: f64::from(cs.get_speed_limit()),
+            speed_limit_distance: f64::from(cs.get_speed_limit_distance()),
+            v_ego_cluster: f64::from(cs.get_v_ego_cluster()),
+            active_carrot: hud.get_active_carrot(),
+        };
+        state.navi_limit.display(&input)
+    } else {
+        (0, None)
+    };
     let mut result = Vec::new();
     if let Some(lkas) = captures.get("lkas11") {
         if c.lkas_active {
@@ -100,6 +128,7 @@ pub fn messages(
             use_fca: config.flags & f::USE_FCA != 0,
             flags: config.flags,
             casper_fca: config.candidate == "HYUNDAI_CASPER_EV",
+            camera_act,
         };
         let source = if config.flags & f::CAMERA_SCC != 0 {
             Some(LegacySccMessages {
@@ -119,6 +148,7 @@ pub fn messages(
             [cc.get_lat_active(), cc.get_enabled(), c.steering.blink],
             hud.get_active_carrot(),
             hud.get_driver_monitoring_alert(),
+            hda_set_speed,
         )?);
     }
     if c.frame.is_multiple_of(20)

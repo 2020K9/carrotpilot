@@ -63,6 +63,19 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
         radar_tracks: setting_int(input.settings, "EnableRadarTracks")?,
         alpha_long: input.alpha_long,
     });
+    // NaviLimitDisplay (carrot 17106c5a25): classic CAN camera SCC with
+    // openpilot longitudinal, the 8-byte 0x544 (Navi_HU) and 0x420 (SCC11)
+    // frames and the 4-byte 0x485 (LFAHDA_MFC). Read at fingerprint time.
+    if detection.longitudinal
+        && detection.flags & flags::CAMERA_SCC != 0
+        && detection.flags & flags::CANFD == 0
+        && super::bus::size(input.fingerprints, 0, 0x544) == Some(8)
+        && super::bus::size(input.fingerprints, 2, 0x420) == Some(8)
+        && super::bus::size(input.fingerprints, 2, 0x485) == Some(4)
+        && setting_int(input.settings, "NaviLimitDisplay")? == 1
+    {
+        detection.ext_flags |= flags::ext::NAVI_LIMIT_DISPLAY;
+    }
     if detection.flags & flags::CANFD != 0
         && detection.flags & flags::CAMERA_SCC != 0
         && input.settings.get_bool("HyundaiCanfdClusterDirectTx")?
@@ -253,6 +266,58 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
         },
     )?;
     Ok(message)
+}
+
+#[cfg(test)]
+mod navi_limit_display_tests {
+    use super::*;
+
+    fn classic(nav: usize, scc: Option<usize>, lfa: Option<usize>) -> Vec<(u8, Vec<(u32, usize)>)> {
+        let mut bus2 = Vec::new();
+        if let Some(size) = scc {
+            bus2.push((0x420, size));
+        }
+        if let Some(size) = lfa {
+            bus2.push((0x485, size));
+        }
+        vec![(0, vec![(0x544, nav)]), (1, Vec::new()), (2, bus2)]
+    }
+
+    fn run(fp: &[(u8, Vec<(u32, usize)>)], option: i32, camera: i32) -> bool {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = Params::open(temp.path(), "d").unwrap();
+        settings
+            .put("HyundaiCameraSCC", camera.to_string().as_bytes())
+            .unwrap();
+        settings
+            .put("NaviLimitDisplay", option.to_string().as_bytes())
+            .unwrap();
+        let message = parameters(ParamsInput {
+            candidate: "HYUNDAI_KONA_EV",
+            fingerprints: fp,
+            firmware: &[],
+            alpha_long: false,
+            is_release: false,
+            settings: &settings,
+        })
+        .unwrap();
+        let cp = message
+            .get_root_as_reader::<car_params::Reader<'_>>()
+            .unwrap();
+        cp.get_ext_flags() & flags::ext::NAVI_LIMIT_DISPLAY != 0
+    }
+
+    #[test]
+    fn classic_profile_needs_option_camera_and_frame_sizes() {
+        let fp = classic(8, Some(8), Some(4));
+        assert!(run(&fp, 1, 1));
+        assert!(!run(&fp, 0, 1));
+        assert!(!run(&fp, 1, 0));
+        assert!(!run(&classic(8, Some(8), Some(8)), 1, 1));
+        assert!(!run(&classic(4, Some(8), Some(4)), 1, 1));
+        assert!(!run(&classic(8, Some(4), Some(4)), 1, 1));
+        assert!(!run(&classic(8, Some(8), None), 1, 1));
+    }
 }
 
 #[cfg(test)]

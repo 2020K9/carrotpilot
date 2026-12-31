@@ -32,6 +32,8 @@ pub struct LegacyAccInput {
     pub use_fca: bool,
     pub flags: u32,
     pub casper_fca: bool,
+    /// `NaviLimitDisplay`: SCC11 Navi_SCC_Camera_Act (1 white, 2 AUTO green only).
+    pub camera_act: Option<i64>,
 }
 
 #[derive(Default)]
@@ -136,6 +138,9 @@ pub fn commands(
                 ("DriverAlertDisplay", 0.),
             ],
         );
+        if let Some(act) = i.camera_act {
+            set(&mut data, &[("Navi_SCC_Camera_Act", act as f64)]);
+        }
         result.push(writer.frame("SCC11", 0, &data, None)?);
     }
     if !camera || source.scc12.is_some() {

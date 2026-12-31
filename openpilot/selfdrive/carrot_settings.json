@@ -76,6 +76,7 @@
               "zh": "按钮模式",
               "params": [
                 "CruiseButtonMode",
+                "ModeLimiterSync",
                 "CancelButtonMode",
                 "LfaButtonMode",
                 "PaddleMode"
@@ -188,6 +189,7 @@
                 "AtcTurnPointShift",
                 "AtcMerge",
                 "AtcGapSeek",
+                "UseHiPass",
                 "MapCarHeading",
                 "NavModelCommand"
               ]
@@ -473,6 +475,7 @@
           "zh": "现代·起亚",
           "params": [
             "HyundaiCameraSCC",
+            "NaviLimitDisplay",
             "IsLdwsCar",
             "HapticFeedbackWhenSpeedCamera"
           ]
@@ -604,6 +607,7 @@
           "params": [
             "ShowDebugUI",
             "ShowTpms",
+            "ShowPathEnd",
             "ShowDateTime",
             "ShowDeviceState",
             "ShowLaneInfo",
@@ -735,7 +739,8 @@
           "en": "Network & Map",
           "zh": "网络与地图",
           "params": [
-            "ShowNavMap"
+            "ShowNavMap",
+            "HotspotOnBoot"
           ]
         },
         {
@@ -1945,6 +1950,23 @@
     },
     {
       "group": "버튼설정",
+      "name": "ModeLimiterSync",
+      "title": "MODE 리미트 동기화(0)",
+      "descr": "일반 CAN 현대·기아 롱컨 차량에서 MODE로 순정 리미트를 선택하면 크루즈 메인도 해제. 조향 보조도 해제될 수 있음. 변경 후 재시작 필요",
+      "egroup": "BUTN",
+      "etitle": "MODE Limiter Sync(0)",
+      "edescr": "On legacy CAN Hyundai/Kia with openpilot longitudinal control, selecting the stock limiter with MODE switches cruise main off. Steering assistance may also disengage. Restart after changing.",
+      "cgroup": "按键设置",
+      "ctitle": "MODE 限速器同步(0)",
+      "cdescr": "在使用 openpilot 纵向控制的传统 CAN 现代·起亚车辆上，用 MODE 选择原车限速器时同时关闭巡航主开关。转向辅助也可能退出。更改后需重启。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "버튼설정",
       "name": "CancelButtonMode",
       "title": "캔슬버튼작동모드(0)",
       "descr": "0:Long control, 1: Long + Lateral",
@@ -2912,6 +2934,22 @@
     },
     {
       "group": "화면",
+      "name": "ShowPathEnd",
+      "title": "패스끝표시",
+      "descr": "주행 경로의 끝 지점 표시 여부를 정함.",
+      "egroup": "DISP",
+      "etitle": "Show Path End",
+      "edescr": "Show the end of the driving path.",
+      "cgroup": "显示设置",
+      "ctitle": "显示路径终点",
+      "cdescr": "显示行驶路径终点。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "화면",
       "name": "ShowDateTime",
       "title": "시간정보표시",
       "descr": "0:표시안함\n 1:시간+날짜\n 2:시간\n 3:날짜",
@@ -3108,6 +3146,22 @@
       "default": 0,
       "unit": 1,
       "control": "select"
+    },
+    {
+      "group": "시작",
+      "name": "HotspotOnBoot",
+      "title": "부팅시 핫스팟켜기",
+      "descr": "USIM 장착 시 기기를 켜면 핫스팟을 자동으로 켬.",
+      "egroup": "START",
+      "etitle": "Enable HotSpot(0)",
+      "edescr": "Start the hotspot at boot when a SIM is installed.",
+      "cgroup": "启动设置",
+      "ctitle": "开启热点 (0)",
+      "cdescr": "插入 SIM 卡后，开机自动开启热点。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1
     },
     {
       "group": "레인리스/레인모드",
@@ -3543,6 +3597,23 @@
     },
     {
       "group": "조향일반",
+      "name": "UseHiPass",
+      "title": "하이패스 사용",
+      "descr": "끔: 톨게이트 제한속도에 맞춰 감속함.\n켬: 톨게이트에서 ATC 강제 감속을 생략함.",
+      "egroup": "LATSET",
+      "etitle": "Use Hi-Pass (skip tollgate ATC decel)",
+      "edescr": "Off: Slow to the toll gate speed limit\nOn: Skip forced ATC slowing at toll gates",
+      "cgroup": "转向设置",
+      "ctitle": "使用 ETC / Hi-Pass（跳过收费站 ATC 减速）",
+      "cdescr": "关闭: 按收费站限速减速\n开启: 取消收费站 ATC 强制减速",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "조향일반",
       "name": "ShareData",
       "title": "ONNX 차선·BSD 인식",
       "descr": "켜면 comma 장치에서 차선 종류를 인식합니다. 시각 BSD는 별도 OnnxBsdEnabled 설정을 켠 경우에만 실행되며 기본값은 꺼짐입니다. BSD는 모델이 추정한 차로 폭이 2m 이상인 설정된 좌우 영역을 번갈아 검사합니다. 끄면 비전 서비스가 중지되며 차량 자체 BSD는 유지됩니다. 켜져 있어도 onroad 초기화와 모델·CAN·Panda 준비가 완료되어 주행 준비 상태가 0.5초 유지된 뒤 시작합니다. 실제 크루즈 활성화는 필요하지 않습니다. Offroad에서는 종료하고 다음 onroad에서도 다시 기다립니다.",
@@ -3784,6 +3855,24 @@
       "max": 3,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "시작",
+      "name": "NaviLimitDisplay",
+      "title": "계기판 AUTO 녹색 표시(0)",
+      "descr": "순정 내비 제한속도에 맞춰 계기판 색상 변경.\n설정속도 일치 시 AUTO와 숫자 모두 녹색. 카메라 감속 시 AUTO만 녹색. 기존 감속 점멸 유지.\n순정 AUTO 표시를 지원하는 일반 CAN 카메라 SCC 롱컨(km/h) 전용. 재시작 필요.\n0: 끔\n1: 켬",
+      "related": ["HyundaiCameraSCC"],
+      "egroup": "START",
+      "etitle": "Cluster AUTO Green Display(0)",
+      "edescr": "Use the stock navigation limit for cluster colors.\nAt a matching set speed, AUTO and the number turn green. During camera slowdown, only AUTO turns green. Existing blinking stays active.\nRequires compatible stock AUTO, classic CAN, camera SCC, openpilot longitudinal and km/h. Restart required.\n0: Off\n1: On",
+      "cgroup": "启动设置",
+      "ctitle": "仪表 AUTO 绿色显示(0)",
+      "cdescr": "根据原车导航限速调整仪表颜色。\n设定速度与限速相同时，AUTO 和数字均为绿色。因测速摄像头减速时仅 AUTO 变绿。保留原有减速闪烁。\n仅适用于支持原车 AUTO 的传统 CAN 摄像头 SCC 车辆，需启用 openpilot 纵向控制并使用 km/h。需重启。\n0: 关闭\n1: 开启",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "시작",

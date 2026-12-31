@@ -62,8 +62,58 @@ pub fn update(state: &mut State, now: u64) -> Result<Vec<(bool, Type)>, Error> {
         .inputs
         .captures
         .insert("mdps12", (Channel::Pt, "MDPS12"));
+    // ModeLimiterSync (carrot 0eab2b9146): on legacy CAN with openpilot
+    // longitudinal, a MODE press that selects the stock limiter also turns
+    // cruise main off. Track the edge even when main wins, so a held switch
+    // cannot cancel on the next frame.
+    let mut limiter_pressed = false;
+    if state.mode_limiter_sync && state.config.longitudinal && !state.capabilities.alt_cruise_button
+    {
+        let values = state
+            .inputs
+            .all(Channel::Pt, "CLU11", "CF_Clu_SldMainSW", now)?;
+        let mut down = state.sld_main_down;
+        limiter_pressed = limiter_edge(&values, &mut down);
+        state.sld_main_down = down;
+    }
     if previous_main == 0 && current_main != 0 {
         state.main_enabled = !state.main_enabled;
+    } else if limiter_pressed {
+        state.main_enabled = false;
     }
     Ok(events)
+}
+
+/// `CF_Clu_SldMainSW` rising edge across every value in the frame (carrot's
+/// `for value in cp.vl_all["CLU11"]["CF_Clu_SldMainSW"]`).
+pub fn limiter_edge(values: &[f64], down: &mut bool) -> bool {
+    let mut pressed = false;
+    for value in values {
+        let now_down = *value != 0.;
+        pressed |= now_down && !*down;
+        *down = now_down;
+    }
+    pressed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::limiter_edge;
+
+    #[test]
+    fn a_rising_limiter_switch_presses_once() {
+        let mut down = false;
+        assert!(limiter_edge(&[1.], &mut down));
+        assert!(down);
+        // Held: no second press.
+        assert!(!limiter_edge(&[1., 1.], &mut down));
+        assert!(!limiter_edge(&[0.], &mut down));
+        assert!(!down);
+        // A release and press in one frame is a new press.
+        assert!(limiter_edge(&[0., 1.], &mut down));
+        // The last value wins for the next frame's state.
+        assert!(!limiter_edge(&[1., 0.], &mut down));
+        assert!(!down);
+        assert!(limiter_edge(&[1.], &mut down));
+    }
 }

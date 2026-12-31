@@ -198,8 +198,18 @@ impl CarrotServ {
             ),
             6 => (
                 "straight",
-                fork_speed,
-                self.settings.auto_turn_end * fork_speed / 3.6,
+                // UseHiPass (carrot_serv.py tg_speed): with a Hi-Pass the ATC
+                // tollgate slowdown is skipped; speed 0 leaves desired at 250.
+                if self.settings.use_hi_pass {
+                    0.
+                } else {
+                    fork_speed
+                },
+                if self.settings.use_hi_pass {
+                    0.
+                } else {
+                    self.settings.auto_turn_end * fork_speed / 3.6
+                },
                 fork_start,
             ),
             // U-turn: openpilot cannot steer one; the driver turns. carrot slowed
@@ -371,6 +381,22 @@ mod uturn_arrive_tests {
             assert!(result.kind.starts_with("none"), "{}", result.kind);
             assert_eq!(result.desired, 250.);
         }
+    }
+
+    #[test]
+    fn hi_pass_skips_the_tollgate_slowdown() {
+        let mut s = serv();
+        s.nav.road_limit = 50.;
+        let off = s.auto_turn((6, 100.), None, true);
+        assert_eq!(off.kind, "straight");
+        assert_eq!(off.speed, 50.);
+        assert!(off.desired < 250., "{}", off.desired);
+        s.settings.use_hi_pass = true;
+        let on = s.auto_turn((6, 100.), None, true);
+        assert_eq!(on.speed, 0.);
+        assert_eq!(on.desired, 250.);
+        // Other turn kinds keep their speed with Hi-Pass on.
+        assert_eq!(s.auto_turn((1, 50.), None, true).speed, 20.);
     }
 
     #[test]

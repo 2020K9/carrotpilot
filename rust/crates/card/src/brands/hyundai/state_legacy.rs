@@ -239,5 +239,12 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         ret.set_speed_limit_distance(0.);
         false
     };
+    // NaviLimitDisplay (carrot 17106c5a25): the road limit the cluster AUTO
+    // colour follows, with or without a speed camera.
+    if state.config.ext_flags & f::ext::NAVI_LIMIT_DISPLAY != 0 {
+        let limit = pt(state, ("Navi_HU", "SpeedLim_Nav_Clu"), now)?;
+        state.navi_limit.road_limit =
+            super::legacy_navi_limit::cluster_road_limit(&state.inputs, now, limit);
+    }
     super::state_navigation::update(state, ret, camera, false, false)
 }

@@ -62,6 +62,9 @@ pub struct Settings {
     /// ATC lane change toward a turn; see gap.rs.
     #[serde(default)]
     pub atc_gap_seek: bool,
+    /// UseHiPass (carrot 4bcd087aab era): skip the forced ATC tollgate slowdown.
+    #[serde(default)]
+    pub use_hi_pass: bool,
     pub curve_lower_limit: f64,
     /// AutoCurveSpeedTurnLowerLimit (km/h, 0 = off): the vision and route
     /// curve floor near an intersection turn, in place of curve_lower_limit.
@@ -162,6 +165,7 @@ impl Settings {
                 .unwrap_or(8.)
                 .clamp(3., 15.),
             atc_gap_seek: params.get("AtcGapSeek")?.is_some() && integer("AtcGapSeek")? == 1,
+            use_hi_pass: params.get_bool("UseHiPass")?,
             curve_lower_limit: num_traits::ToPrimitive::to_f64(&curve_lower)
                 .ok_or(crate::Error::Contract("curve lower limit conversion"))?,
             // Unset or unreadable means off: the ordinary floor everywhere.
