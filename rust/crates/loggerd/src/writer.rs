@@ -167,33 +167,118 @@ impl Logger {
     }
 }
 
-pub fn route_name(params: &Params) -> Result<String, Error> {
-    identifier(params, "RouteCount")
+pub fn route_name(params: &Params, root: &Path) -> Result<String, Error> {
+    identifier(params, "RouteCount", Some(root))
 }
 
-pub fn identifier(params: &Params, key: &str) -> Result<String, Error> {
+/// `next_route_count`: a settings restore or missing Params store can put the
+/// next counter behind realdata, so scan the segment folder names once per
+/// route (including routes missing segment zero).
+pub fn next_route_count(root: &Path, mut count: u32) -> u32 {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(entries) = fs::read_dir(root) else {
+        return count;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let raw = name.as_bytes();
+        if raw.len() < 23 || &raw[8..10] != b"--" || &raw[20..22] != b"--" {
+            continue;
+        }
+        if !raw[10..20].iter().all(u8::is_ascii_hexdigit) {
+            continue;
+        }
+        let Ok(route) = std::str::from_utf8(&raw[..8])
+            .ok()
+            .and_then(|text| u32::from_str_radix(text, 16).ok())
+            .ok_or(())
+        else {
+            continue;
+        };
+        if std::str::from_utf8(&raw[22..]).is_err() || !raw[22..].iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        if route < count {
+            continue;
+        }
+        let is_directory = entry
+            .path()
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_dir());
+        if is_directory {
+            count = if route == u32::MAX { route } else { route + 1 };
+        }
+    }
+    count
+}
+
+pub fn identifier(params: &Params, key: &str, root: Option<&Path>) -> Result<String, Error> {
     let count = match params.get(key) {
         Ok(value) => value.unwrap_or_default(),
         Err(openpilot_params::Error::Io(_)) => Vec::new(),
         Err(error) => return Err(error.into()),
     };
     let value = String::from_utf8_lossy(&count);
-    let value = value.trim_start_matches(|character: char| character.is_ascii_whitespace());
-    let negative = value.starts_with('-');
-    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-    let digits: String = digits.chars().take_while(char::is_ascii_digit).collect();
-    let magnitude = digits.parse::<u64>().unwrap_or(0);
-    let counter = if negative {
-        magnitude.wrapping_neg()
-    } else {
-        magnitude
+    let text = value.trim();
+    let parse = |text: &str| -> Option<u32> {
+        if let Some(rest) = text.strip_prefix('-') {
+            rest.parse::<u32>().ok().map(u32::wrapping_neg)
+        } else {
+            text.parse::<u32>().ok()
+        }
+    };
+    let mut counter = parse(text).unwrap_or(0);
+    if key == "RouteCount" {
+        if let Some(root) = root {
+            let next = next_route_count(root, counter);
+            if next != counter {
+                diagnostics::emit(
+                    log_site!(),
+                    Level::Warning,
+                    format!("Recovering RouteCount from {counter} to {next}"),
+                );
+            }
+            counter = next;
+        }
     }
-    .to_le_bytes();
-    let counter = u32::from_le_bytes([counter[0], counter[1], counter[2], counter[3]]);
+    let stored = if counter == u32::MAX {
+        counter
+    } else {
+        counter + 1
+    };
     // logger_get_identifier ignores Params::put's I/O return code.
-    let _ = params.put(key, counter.wrapping_add(1).to_string().as_bytes());
+    let _ = params.put(key, stored.to_string().as_bytes());
     let mut random = [0_u8; 5];
     getrandom::fill(&mut random)?;
     let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(format!("{counter:08x}--{suffix}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_route_count;
+    use std::fs;
+
+    #[test]
+    fn a_restored_route_counter_continues_after_the_highest_real_segment_folder() {
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "00000010--ABCDEF1234--0",
+            "00000010--abcdef1234--12",
+            "0000000a--0000000000--0",
+        ] {
+            fs::create_dir(root.path().join(name)).unwrap();
+        }
+        // A file, malformed name, or non-hex suffix is not a route folder.
+        fs::write(root.path().join("00000099--0000000000--0"), b"x").unwrap();
+        fs::create_dir(root.path().join("00000099--zzzzzzzzzz--0")).unwrap();
+        fs::create_dir(root.path().join("00000099--0000000000--x")).unwrap();
+        fs::create_dir(root.path().join("not-a-route")).unwrap();
+        assert_eq!(next_route_count(root.path(), 0), 0x11);
+        assert_eq!(next_route_count(root.path(), 0x10), 0x11);
+        assert_eq!(next_route_count(root.path(), 0x11), 0x11);
+        // Routes behind the stored count never move it; a missing root is safe.
+        assert_eq!(next_route_count(root.path(), 0x20), 0x20);
+        assert_eq!(next_route_count(&root.path().join("missing"), 5), 5);
+    }
 }

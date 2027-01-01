@@ -153,6 +153,21 @@ impl Catalog {
         }
         Ok(epoch)
     }
+    /// Recording bounds (end, optional corrected start) of one segment. Only
+    /// the immutable media end epoch is cached; the xattr correction is read
+    /// again so a clock sample arriving later still shows.
+    fn bounds(&self, segment: &Value) -> Result<(i64, Option<i64>), Failure> {
+        let end = self.end_epoch(segment)?;
+        if end <= 0 {
+            return Ok((0, None));
+        }
+        let points = paths::points(segment)?;
+        let directory = self.root.join(paths::value_path(&Value::Text(points))?);
+        Ok(match selectors::recording_clock(&directory) {
+            Some((start, corrected)) => (corrected, Some(start)),
+            None => (end, None),
+        })
+    }
     pub fn compute_segment_times(
         &self,
         segments: &[Value],
@@ -162,7 +177,7 @@ impl Catalog {
         let mut previous_index: Option<BigInt> = None;
         let mut previous_end = 0;
         if seed.truth() {
-            let end = self.end_epoch(seed)?;
+            let (end, _) = self.bounds(seed)?;
             if end > 0 {
                 previous_index = Some(paths::segment_index(seed));
                 previous_end = end;
@@ -170,7 +185,7 @@ impl Catalog {
         }
         for name in segments {
             let index = paths::segment_index(name);
-            let end = self.end_epoch(name)?;
+            let (end, recorded_start) = self.bounds(name)?;
             if end <= 0 {
                 previous_index = None;
                 previous_end = 0;
@@ -181,12 +196,15 @@ impl Catalog {
                 && previous_index
                     .as_ref()
                     .is_some_and(|previous| index == previous + 1);
-            let start = if contiguous {
-                previous_end
-            } else {
-                end.saturating_sub(60)
-            }
-            .clamp(0, end);
+            let start = recorded_start
+                .unwrap_or_else(|| {
+                    if contiguous {
+                        previous_end
+                    } else {
+                        end.saturating_sub(60)
+                    }
+                })
+                .clamp(0, end);
             let Value::Text(key) = name else {
                 return Err(Error::Source("unhashable segment name".into()).into());
             };
@@ -204,22 +222,22 @@ impl Catalog {
         Ok(Value::Object(times))
     }
     pub fn route_time_bounds(&self, segments: &[Value]) -> Result<(i64, i64), Failure> {
-        let Some(first) = segments.first() else {
-            return Ok((0, 0));
-        };
-        let first_end = self.end_epoch(first)?;
-        let last_end = if segments.last() == Some(first) {
-            first_end
-        } else {
-            self.end_epoch(&segments[segments.len() - 1])?
-        };
-        Ok((
-            if first_end > 0 {
-                first_end.saturating_sub(60).max(0)
-            } else {
-                0
-            },
-            last_end.max(0),
-        ))
+        for first in segments {
+            let (first_end, first_start) = self.bounds(first)?;
+            if first_end <= 0 {
+                continue;
+            }
+            let mut last_end = first_end;
+            for tail in segments.iter().rev() {
+                let (end, _) = self.bounds(tail)?;
+                if end > 0 {
+                    last_end = end;
+                    break;
+                }
+            }
+            let start = first_start.unwrap_or_else(|| first_end.saturating_sub(60).max(0));
+            return Ok((start.max(0), last_end.max(0)));
+        }
+        Ok((0, 0))
     }
 }

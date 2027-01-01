@@ -19,6 +19,10 @@ pub struct Paths {
     pub localtime: PathBuf,
     pub zoneinfo: PathBuf,
     pub systemd: PathBuf,
+    /// `/run/systemd/timesync/synchronized`: a network clock sync marker.
+    pub network_sync: PathBuf,
+    /// `/data/carrot/state/last_synced_epoch`: offline clock floor.
+    pub last_sync: PathBuf,
 }
 impl Default for Paths {
     fn default() -> Self {
@@ -26,6 +30,8 @@ impl Default for Paths {
             localtime: "/data/etc/localtime".into(),
             zoneinfo: "/usr/share/zoneinfo".into(),
             systemd: "/lib/systemd/systemd".into(),
+            network_sync: "/run/systemd/timesync/synchronized".into(),
+            last_sync: "/data/carrot/state/last_synced_epoch".into(),
         }
     }
 }

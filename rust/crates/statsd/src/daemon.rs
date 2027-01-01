@@ -12,6 +12,7 @@ use openpilot_messaging::{runtime::SubMaster, state::Options};
 use std::{
     fs,
     io::Write,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -176,14 +177,14 @@ impl Storage {
         }
     }
     pub fn publish(&mut self, output: &[u32]) -> Result<Publication, Error> {
-        let count = fs::read_dir(&self.directory)?
-            .collect::<Result<Vec<_>, _>>()?
-            .len();
-        if count >= FILE_LIMIT {
-            return Ok(Publication::Full);
-        }
+        self.publish_with(output, comma_connect_enabled())
+    }
+    fn publish_with(&mut self, output: &[u32], connect: bool) -> Result<Publication, Error> {
         if output.is_empty() {
             return Ok(Publication::Empty);
+        }
+        if !make_stats_space(&self.directory, connect)? {
+            return Ok(Publication::Full);
         }
         let destination = self
             .directory
@@ -212,5 +213,127 @@ impl Storage {
         fs::rename(path, &destination)?;
         self.index += 1;
         Ok(Publication::Written(destination))
+    }
+}
+
+fn comma_connect_enabled() -> bool {
+    std::env::var("COMMA_CONNECT_ENABLED").is_ok_and(|value| value == "1")
+}
+
+/// Only completed `<boot_uid>_<index>` files (8 lowercase hex, underscore, digits).
+fn stats_file_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() >= 10
+        && bytes[..8]
+            .iter()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        && bytes[8] == b'_'
+        && bytes[9..].iter().all(u8::is_ascii_digit)
+}
+
+/// `statsd.py _make_stats_space`: reclaim 1% of the oldest completed files at a
+/// time instead of scanning everything on every flush. With Connect enabled
+/// Athena owns the queue; a symlinked directory is left alone.
+fn make_stats_space_with_limit(
+    directory: &Path,
+    connect: bool,
+    limit: usize,
+) -> Result<bool, Error> {
+    let entries = fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
+    if entries.len() < limit {
+        return Ok(true);
+    }
+    if connect
+        || fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        return Ok(false);
+    }
+    let mut candidates: Vec<(i128, PathBuf)> = Vec::new();
+    for entry in entries {
+        let name = entry.file_name();
+        if !stats_file_name(&name.to_string_lossy()) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(info) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if info.file_type().is_file() && info.nlink() == 1 {
+            let modified = i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec());
+            candidates.push((modified, path));
+        }
+    }
+    candidates.sort_by(|first, second| first.0.cmp(&second.0).then_with(|| first.1.cmp(&second.1)));
+    let batch = (limit / 100).max(1);
+    let mut removed = 0usize;
+    for (_, path) in candidates {
+        if removed >= batch {
+            break;
+        }
+        if fs::remove_file(path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(fs::read_dir(directory)?.count() < limit)
+}
+
+fn make_stats_space(directory: &Path, connect: bool) -> Result<bool, Error> {
+    make_stats_space_with_limit(directory, connect, FILE_LIMIT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_stats_dir_rotates_its_oldest_file_and_leaves_others_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let limit = 10;
+        for index in 0..10 {
+            let path = root.path().join(format!("aaaaaaaa_{index}"));
+            fs::write(&path, b"x").unwrap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        fs::write(root.path().join("tmpkeep"), b"x").unwrap();
+        fs::write(root.path().join("not-a-stats-file"), b"x").unwrap();
+        assert!(!make_stats_space_with_limit(root.path(), true, limit).unwrap());
+        assert!(root.path().join("aaaaaaaa_0").exists());
+        // The batch removes one complete file; unlike the old storage, the
+        // next publish could still write when space was made below the limit.
+        assert!(!make_stats_space_with_limit(root.path(), false, limit).unwrap());
+        assert!(!root.path().join("aaaaaaaa_0").exists());
+        assert!(root.path().join("aaaaaaaa_1").exists());
+        assert!(root.path().join("tmpkeep").exists());
+        assert!(root.path().join("not-a-stats-file").exists());
+    }
+
+    #[test]
+    fn a_symlinked_stats_dir_is_not_rotated() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real");
+        fs::create_dir(&real).unwrap();
+        for index in 0..10 {
+            fs::write(real.join(format!("aaaaaaaa_{index}")), b"x").unwrap();
+        }
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(!make_stats_space_with_limit(&link, false, 10).unwrap());
+        assert_eq!(fs::read_dir(&real).unwrap().count(), 10);
+    }
+
+    #[test]
+    fn publish_writes_the_boot_uid_file_and_ignores_empty_output() {
+        let root = tempfile::tempdir().unwrap();
+        let mut storage = Storage::new(root.path().to_path_buf());
+        assert_eq!(
+            storage.publish_with(&[], false).unwrap(),
+            Publication::Empty
+        );
+        let written = storage.publish_with(&[65, 66], false).unwrap();
+        let Publication::Written(path) = written else {
+            panic!("expected written stats file");
+        };
+        assert_eq!(fs::read_to_string(path).unwrap(), "AB");
+        assert!(root.path().join(format!("{}_0", storage.boot_uid)).exists());
     }
 }

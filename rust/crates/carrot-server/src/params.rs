@@ -17,7 +17,18 @@ pub fn internal_session(name: &str) -> bool {
 
 /// carrot-wip `BACKUP_EXCLUDED_PARAMS`: also kept out of setting profiles.
 pub fn backup_excluded(name: &str) -> bool {
-    internal_session(name) || matches!(name, "DriverMonitoringEnabled" | "ModelVSignalDecel")
+    internal_session(name)
+        || matches!(
+            name,
+            "DriverMonitoringEnabled"
+                | "ModelVSignalDecel"
+                // Restoring an older counter can reuse route numbers and roll back updater progress.
+                | "RouteCount"
+                | "LastUpdateRouteCount"
+                | "UptimeOnroad"
+                | "UptimeOffroad"
+                | "LastUpdateUptimeOnroad"
+        )
 }
 
 pub fn filter_backup(values: &Value) -> Result<Value, Error> {
@@ -348,5 +359,26 @@ impl Backend {
             let _ = directory.sync_all();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::backup_excluded;
+
+    #[test]
+    fn device_counters_stay_out_of_backups_and_profiles() {
+        for name in [
+            "RouteCount",
+            "LastUpdateRouteCount",
+            "UptimeOnroad",
+            "UptimeOffroad",
+            "LastUpdateUptimeOnroad",
+            "DriverMonitoringEnabled",
+            "ModelVSignalDecel",
+        ] {
+            assert!(backup_excluded(name), "{name}");
+        }
+        assert!(!backup_excluded("CarName"));
     }
 }

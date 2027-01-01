@@ -37,6 +37,29 @@ pub fn source_video_end_epoch(directory: &Path) -> i64 {
     }
     0
 }
+/// loggerd's optional directory xattr: recording start and end epoch seconds.
+/// Only valid when a timed source exists and the bounds are plausible.
+pub fn recording_clock(directory: &Path) -> Option<(i64, i64)> {
+    let mut buf = [0u8; 21];
+    let len = rustix::fs::getxattr(directory, "user.carrot.clock", &mut buf[..]).ok()?;
+    if len != buf.len()
+        || buf[10] != b' '
+        || !buf[..10].iter().chain(&buf[11..]).all(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    let parse = |digits: &[u8]| {
+        digits
+            .iter()
+            .fold(0u64, |acc, byte| acc * 10 + u64::from(byte - b'0'))
+    };
+    let (start, end) = (parse(&buf[..10]), parse(&buf[11..]));
+    if start >= 1_704_067_200 && start < end && end < 2_051_222_400 && end - start <= 86_400 {
+        Some((start as i64, end as i64))
+    } else {
+        None
+    }
+}
 fn source(directory: &Path, names: &[&str], message: &str) -> Result<(PathBuf, String), Failure> {
     for name in names {
         let path = directory.join(name);
@@ -117,4 +140,34 @@ pub(super) fn segment_is_complete(root: &Path, segment: &Value) -> Result<bool, 
         has_rlog = metadata.len() > 0;
     }
     Ok(has_rlog)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustix::fs::{fsetxattr, XattrFlags};
+
+    #[test]
+    fn recording_clock_reads_only_plausible_logger_bounds() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = std::fs::File::open(root.path()).unwrap();
+        let set = |value: &[u8]| {
+            fsetxattr(&dir, "user.carrot.clock", value, XattrFlags::empty()).unwrap()
+        };
+        assert_eq!(recording_clock(root.path()), None);
+        for bad in [
+            b"bad".as_slice(),
+            b"1760000060 1760000000",
+            b"9999999900 9999999960",
+            b"1760000000 1760100000",
+        ] {
+            set(bad);
+            assert_eq!(recording_clock(root.path()), None, "{bad:?}");
+        }
+        set(b"1760000000 1760000014");
+        assert_eq!(
+            recording_clock(root.path()),
+            Some((1_760_000_000, 1_760_000_014))
+        );
+    }
 }

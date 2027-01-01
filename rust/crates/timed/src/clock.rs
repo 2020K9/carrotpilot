@@ -1,10 +1,81 @@
 use crate::Error;
 use chrono::{DateTime, Datelike, Local, NaiveDateTime};
 use std::{
+    fs,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+/// `timed.py ClockSync`: a plausible calendar date alone does not confirm an
+/// offline boot clock. The offset is trusted only after a GPS fix or a fresh
+/// systemd network-sync marker, and a later step of 10 s or more drops it.
+#[derive(Default)]
+pub struct ClockSync {
+    offset: Option<f64>,
+    marker: u64,
+    next_save: f64,
+}
+impl ClockSync {
+    /// `(confirmed, epoch_to_remember)`: the caller publishes `confirmed` as
+    /// the clocks event's valid flag and saves the epoch when present.
+    pub fn update(
+        &mut self,
+        wall: f64,
+        boot: f64,
+        gps_epoch: Option<f64>,
+        marker: u64,
+    ) -> (bool, Option<u64>) {
+        let marker_seconds = marker as f64 / 1e9;
+        // /run is reset at boot. Do not reuse the same marker after an
+        // unexplained clock step, even if the new date is in range.
+        let network = marker > 0
+            && marker != self.marker
+            && -2.0 <= wall - marker_seconds
+            && wall - marker_seconds <= boot + 2.0;
+        if marker != 0 {
+            self.marker = marker;
+        }
+        let gps = gps_epoch.is_some_and(|epoch| (wall - epoch).abs() < 10.0);
+        if network || gps {
+            self.offset = Some(wall - boot);
+        }
+        let Some(offset) = self.offset else {
+            return (false, None);
+        };
+        if (wall - boot - offset).abs() >= 10.0 {
+            self.offset = None;
+            return (false, None);
+        }
+        let mut save = None;
+        if boot >= self.next_save {
+            self.next_save = boot + 300.0;
+            save = Some(wall.trunc() as u64);
+        }
+        (true, save)
+    }
+}
+
+/// `/run/systemd/timesync/synchronized` modification time in nanoseconds,
+/// or 0 when absent.
+pub fn network_marker(path: &Path) -> u64 {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .and_then(|duration| u64::try_from(duration.as_nanos()).ok())
+        .unwrap_or(0)
+}
+
+/// Atomically keep the offline clock floor outside Git and Params.
+pub fn remember_epoch(path: &Path, epoch: u64) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_file_name(format!(".last_synced_epoch.{}", std::process::id()));
+    fs::write(&temporary, epoch.to_string())?;
+    fs::rename(temporary, path)
+}
 
 pub trait Clock {
     fn wall_nanos(&self) -> Result<u64, Error>;

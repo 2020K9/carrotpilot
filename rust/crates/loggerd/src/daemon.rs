@@ -3,6 +3,7 @@ use crate::{
     encoder::{Encoder, Stream},
     metadata::Environment,
     rotation::Rotation,
+    route_clock::RouteClock,
     writer::{route_name, Logger},
     Error,
 };
@@ -77,12 +78,14 @@ pub fn run(environment: Environment) -> Result<(), Error> {
         })
         .collect();
     let mut subscribers = MultiSubscriber::queued_for_runtime(&specifications)?;
-    let route = route_name(&params)?;
+    let route = route_name(&params, &environment.log_root)?;
     let mut logger = Logger::new(&environment.log_root, route, environment.init_data()?);
+    let mut route_clock = RouteClock::new();
     let mut rotation = Rotation {
         test_mode: std::env::var_os("LOGGERD_TEST").is_some(),
         ..Rotation::default()
     };
+    route_clock.start(clock::now()?, clock::wall()?);
     rotate(&mut logger, &mut rotation)?;
     params.put("CurrentRoute", logger.route.as_bytes())?;
     let mut message_count = 0_u64;
@@ -93,13 +96,35 @@ pub fn run(environment: Environment) -> Result<(), Error> {
     // and drain what came meanwhile, instead of once per message (~1,150 a
     // second, 21 % of a core on a comma 3X; see msgq's poll_not_before).
     const BATCH: Duration = Duration::from_millis(10);
+    let power = usize::try_from(rustix::process::Signal::POWER.as_raw())?;
     let mut last_poll = std::time::Instant::now();
-    while signal.load(Ordering::Relaxed) == 0 {
-        let ready =
-            subscribers.poll_ready_not_before(Duration::from_millis(1000), last_poll + BATCH)?;
-        last_poll = std::time::Instant::now();
+    let mut skip_wait = false;
+    loop {
+        let state = signal.load(Ordering::Relaxed);
+        if state == power {
+            break;
+        }
+        // On a normal stop drain the last partial batch once without waiting
+        // for new messages; a power failure still closes at once.
+        let finishing = state != 0;
+        let ready = if finishing {
+            subscribers.poll_ready(Duration::ZERO)?
+        } else {
+            // A reader that just hit its 200-message cap may already be
+            // behind: do not throttle its next scan.
+            let deadline = if skip_wait {
+                std::time::Instant::now()
+            } else {
+                last_poll + BATCH
+            };
+            skip_wait = false;
+            let ready = subscribers.poll_ready_not_before(Duration::from_millis(1000), deadline)?;
+            last_poll = std::time::Instant::now();
+            ready
+        };
         for index in ready {
-            if signal.load(Ordering::Relaxed) != 0 {
+            let state = signal.load(Ordering::Relaxed);
+            if state == power || (!finishing && state != 0) {
                 break;
             }
             let name = states
@@ -111,7 +136,8 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                 logger.preserve(&params)?;
             }
             for count in 0..200 {
-                if signal.load(Ordering::Relaxed) != 0 {
+                let state = signal.load(Ordering::Relaxed);
+                if state == power || (!finishing && state != 0) {
                     break;
                 }
                 // Encoder packets can be retained across rotation; give those
@@ -124,6 +150,23 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                 };
                 if !subscribers.receive_one_into(index, bytes)? {
                     break;
+                }
+                if name == "clocks" {
+                    let mut slice = bytes.as_slice();
+                    let message = capnp::serialize::read_message_from_flat_slice(
+                        &mut slice,
+                        Default::default(),
+                    )?;
+                    let event = message.get_root::<event::Reader>()?;
+                    if let event::Which::Clocks(data) = event.which()? {
+                        if let Ok(data) = data {
+                            route_clock.sample(
+                                event.get_log_mono_time(),
+                                data.get_wall_time_nanos(),
+                                event.get_valid(),
+                            );
+                        }
+                    }
                 }
                 if name == "rawAudioData" && record_audio {
                     let message = capnp::serialize::read_message_from_flat_slice(
@@ -179,6 +222,10 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                     diagnostics::emit(log_site!(), Level::Error, reason.into());
                 }
                 if rotation.due(now, logger.part) {
+                    if let Ok(path) = logger.path() {
+                        let path = path.to_owned();
+                        route_clock.close_segment(&path, now);
+                    }
                     rotate(&mut logger, &mut rotation)?;
                     for state in &mut states {
                         if let Some(encoder) = &mut state.encoder {
@@ -207,9 +254,18 @@ pub fn run(environment: Environment) -> Result<(), Error> {
                         Level::Debug,
                         format!("large volume of '{name}' messages"),
                     );
+                    skip_wait = true;
                 }
             }
         }
+        if finishing {
+            break;
+        }
+    }
+    let clock_now = clock::now()?;
+    if let Ok(path) = logger.path() {
+        let path = path.to_owned();
+        route_clock.close_segment(&path, clock_now);
     }
     let signal = i32::try_from(signal.load(Ordering::Relaxed))?;
     diagnostics::emit(log_site!(), Level::Warning, "closing logger".into());

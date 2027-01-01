@@ -1,16 +1,44 @@
-//! Offline commit-time floor before model delivery; never move a current clock back.
+//! Offline startup clock floor before model delivery; never move a current clock back.
 use super::Paths;
 use crate::Error;
 use std::{
     ffi::OsString,
+    fs,
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+/// Kept outside Git and the restorable Params store (`build_time.py`).
+const LAST_SYNC: &str = "/data/carrot/state/last_synced_epoch";
+/// A fresh network synchronization must never be overridden by an offline estimate.
+const NETWORK_SYNC: &str = "/run/systemd/timesync/synchronized";
 
 pub trait Platform {
     fn run(&mut self, argv: Vec<OsString>) -> Result<Vec<u8>, Error>;
     fn now(&mut self) -> Result<f64, Error>;
     fn message(&mut self, text: &str);
+    fn network_synchronized(&mut self) -> bool {
+        Path::new(NETWORK_SYNC).exists()
+    }
+    fn saved_epoch(&mut self) -> u64 {
+        saved_epoch(Path::new(LAST_SYNC))
+    }
+}
+fn saved_epoch(path: &Path) -> u64 {
+    let Ok(raw) = fs::read(path) else {
+        return 0;
+    };
+    if raw.len() != 10 || !raw.iter().all(u8::is_ascii_digit) {
+        return 0;
+    }
+    let value = raw
+        .iter()
+        .fold(0u64, |acc, byte| acc * 10 + u64::from(byte - b'0'));
+    if (1_704_067_200..2_051_222_400).contains(&value) {
+        value
+    } else {
+        0
+    }
 }
 fn utc(epoch: f64) -> Result<String, Error> {
     if !epoch.is_finite() || !(-62135596800.0..253402300800.0).contains(&epoch) {
@@ -51,19 +79,27 @@ pub fn ensure(repo: &Path, platform: &mut impl Platform) -> Result<(), Error> {
         "[build-time] device={} HEAD={commit_utc}",
         utc(now)?
     ));
-    if now >= commit {
-        platform.message("[build-time] Clock already meets commit floor; unchanged.");
+    // An offline estimate must never override this boot's network synchronization.
+    let saved = if platform.network_synchronized() {
+        0.
+    } else {
+        platform.saved_epoch() as f64
+    };
+    let floor = commit.max(saved);
+    if now >= floor {
+        platform.message("[build-time] Clock already meets startup floor; unchanged.");
         return Ok(());
     }
-    if platform.now()? >= commit {
+    if platform.now()? >= floor || (floor > commit && platform.network_synchronized()) {
         platform.message("[build-time] Clock caught up; unchanged.");
         return Ok(());
     }
-    let target = stamp
+    let stamp_floor = floor.trunc() as i64;
+    let target = stamp_floor
         .checked_add(1)
-        .ok_or_else(|| Error::Configuration("commit timestamp overflow".into()))?;
+        .ok_or_else(|| Error::Configuration("startup floor timestamp overflow".into()))?;
     platform.message(&format!(
-        "[build-time] Advancing clock to {} (offline commit floor).",
+        "[build-time] Advancing clock to {} (offline startup floor).",
         utc(target as f64)?
     ));
     platform.run(vec![
@@ -76,9 +112,9 @@ pub fn ensure(repo: &Path, platform: &mut impl Platform) -> Result<(), Error> {
     ])?;
     let after = platform.now()?;
     platform.message(&format!("[build-time] After correction: {}", utc(after)?));
-    if after < commit {
+    if after < floor && !platform.network_synchronized() {
         return Err(Error::Configuration(
-            "System clock is still older than HEAD after correction".into(),
+            "System clock is still older than the startup floor after correction".into(),
         ));
     }
     Ok(())
@@ -128,6 +164,8 @@ mod tests {
         calls: Vec<Vec<OsString>>,
         messages: Vec<String>,
         fail_at: Option<usize>,
+        network: bool,
+        saved: u64,
     }
     impl Platform for Mock {
         fn run(&mut self, argv: Vec<OsString>) -> Result<Vec<u8>, Error> {
@@ -143,6 +181,12 @@ mod tests {
         fn message(&mut self, text: &str) {
             self.messages.push(text.into());
         }
+        fn network_synchronized(&mut self) -> bool {
+            self.network
+        }
+        fn saved_epoch(&mut self) -> u64 {
+            self.saved
+        }
     }
     fn mock(stamp: &str, times: &[f64]) -> Mock {
         Mock {
@@ -151,6 +195,8 @@ mod tests {
             calls: Vec::new(),
             messages: Vec::new(),
             fail_at: None,
+            network: false,
+            saved: 0,
         }
     }
     #[test]
@@ -205,6 +251,43 @@ mod tests {
             p.fail_at = Some(failure);
             assert!(ensure(Path::new("checkout"), &mut p).is_err());
             assert_eq!(p.calls.len(), failure);
+        }
+    }
+
+    #[test]
+    fn a_saved_epoch_raises_the_floor_unless_network_synced() {
+        const COMMIT: f64 = 1791158400.0;
+        let saved = 1_800_000_000u64;
+        // Offline: the remembered epoch is above the commit floor.
+        let mut p = mock("1791158400", &[COMMIT, COMMIT, 1_800_000_001.0]);
+        p.saved = saved;
+        ensure(Path::new("checkout"), &mut p).unwrap();
+        assert_eq!(
+            p.calls[1],
+            vec!["sudo", "-n", "date", "-u", "-s", "@1800000001"]
+                .into_iter()
+                .map(OsString::from)
+                .collect::<Vec<_>>()
+        );
+        // With a network marker the saved estimate is ignored.
+        let mut p = mock("1791158400", &[1_800_000_000.0]);
+        p.saved = saved;
+        p.network = true;
+        ensure(Path::new("checkout"), &mut p).unwrap();
+        assert_eq!(p.calls.len(), 1, "no clock advance");
+        assert_eq!(p.saved_epoch(), saved);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("epoch");
+        fs::write(&path, b"1800000000").unwrap();
+        assert_eq!(saved_epoch(&path), saved);
+        for bad in [
+            b"bad".as_slice(),
+            b"176000000",
+            b"17600000000",
+            b"1000000000",
+        ] {
+            fs::write(&path, bad).unwrap();
+            assert_eq!(saved_epoch(&path), 0, "{bad:?}");
         }
     }
 }
