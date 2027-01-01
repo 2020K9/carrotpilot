@@ -1,0 +1,12 @@
+diff --git a/openpilot/selfdrive/carrot/web_prebuilt/aarch64/build-id b/openpilot/selfdrive/carrot/web_prebuilt/aarch64/build-id
+index 781d6a31ea..8371662c79 100644
+Binary files a/openpilot/selfdrive/carrot/web_prebuilt/aarch64/build-id and b/openpilot/selfdrive/carrot/web_prebuilt/aarch64/build-id differ
+diff --git a/openpilot/selfdrive/carrot/web_prebuilt/aarch64/package/manifest.json b/openpilot/selfdrive/carrot/web_prebuilt/aarch64/package/manifest.json
+index e651be7d6c..019df1f2c0 100644
+Binary files a/openpilot/selfdrive/carrot/web_prebuilt/aarch64/package/manifest.json and b/openpilot/selfdrive/carrot/web_prebuilt/aarch64/package/manifest.json differ
+diff --git a/openpilot/selfdrive/carrot/web_prebuilt/aarch64/release.json b/openpilot/selfdrive/carrot/web_prebuilt/aarch64/release.json
+index 6a0ab4b67b..1c53fb0d60 100644
+Binary files a/openpilot/selfdrive/carrot/web_prebuilt/aarch64/release.json and b/openpilot/selfdrive/carrot/web_prebuilt/aarch64/release.json differ
+diff --git a/openpilot/selfdrive/carrot/web_prebuilt/aarch64/selector.sha256 b/openpilot/selfdrive/carrot/web_prebuilt/aarch64/selector.sha256
+index fff0fdf820..8837b5ceb8 100644
+Binary files a/openpilot/selfdrive/carrot/web_prebuilt/aarch64/selector.sha256 and b/openpilot/selfdrive/carrot/web_prebuilt/aarch64/selector.sha256 differ

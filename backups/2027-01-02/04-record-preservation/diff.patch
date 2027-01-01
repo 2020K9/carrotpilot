@@ -1,0 +1,1529 @@
+diff --git a/openpilot/selfdrive/carrot/webapp/crates/platform/src/dashcam.rs b/openpilot/selfdrive/carrot/webapp/crates/platform/src/dashcam.rs
+index 1b1a4e1ac4..992bf2eefb 100644
+--- a/openpilot/selfdrive/carrot/webapp/crates/platform/src/dashcam.rs
++++ b/openpilot/selfdrive/carrot/webapp/crates/platform/src/dashcam.rs
+@@ -153,11 +153,13 @@ impl Catalog {
+             items.push(Segment {
+                 segment: name.segment.clone(),
+                 index: name.index,
+-                start: if contiguous {
+-                    previous_end
+-                } else {
+-                    info.end.saturating_sub(SEGMENT_SECONDS)
+-                },
++                start: info.start.unwrap_or_else(|| {
++                    if contiguous {
++                        previous_end
++                    } else {
++                        info.end.saturating_sub(SEGMENT_SECONDS)
++                    }
++                }),
+                 end: info.end,
+                 video: info.video,
+             });
+@@ -228,10 +230,37 @@ fn source_time(dir: &Directory, name: &str) -> Option<u64> {
+ 
+ #[derive(Default)]
+ struct Info {
++    start: Option<u64>,
+     end: u64,
+     video: bool,
+ }
+ 
++// Directory metadata from loggerd is optional. Never follow a path outside
++// the pinned segment, and never turn an empty folder into a recording.
++fn corrected(dir: &Directory, mut info: Info) -> Info {
++    if info.end == 0 {
++        return info;
++    }
++    let mut buf = [0u8; 21];
++    if rustix::fs::fgetxattr(&dir.0, "user.carrot.clock", &mut buf[..]) != Ok(buf.len())
++        || buf[10] != b' '
++        || !buf[..10].iter().chain(&buf[11..]).all(u8::is_ascii_digit)
++    {
++        return info;
++    }
++    let epoch = |digits: &[u8]| {
++        digits
++            .iter()
++            .fold(0u64, |acc, b| acc * 10 + u64::from(b - b'0'))
++    };
++    let (start, end) = (epoch(&buf[..10]), epoch(&buf[11..]));
++    if start >= 1_704_067_200 && end < 2_051_222_400 && start < end && end - start <= 86400 {
++        info.start = Some(start);
++        info.end = end;
++    }
++    info
++}
++
+ fn inspect(view: &View<'_>, name: &Name) -> Info {
+     let Ok(dir) = view.root.child(Path::new(&name.segment)) else {
+         return Info::default();
+@@ -243,7 +272,7 @@ fn inspect(view: &View<'_>, name: &Name) -> Info {
+             info.video = !view.writers.active(&dir);
+             if end > 0 {
+                 info.end = end;
+-                return info;
++                return corrected(&dir, info);
+             }
+         }
+     }
+@@ -253,7 +282,7 @@ fn inspect(view: &View<'_>, name: &Name) -> Info {
+         .filter_map(|name| source_time(&dir, name))
+         .find(|&end| end > 0)
+         .unwrap_or(0);
+-    info
++    corrected(&dir, info)
+ }
+ 
+ fn route_info(view: &View<'_>, route: &str, names: &[Name]) -> Route {
+@@ -262,13 +291,14 @@ fn route_info(view: &View<'_>, route: &str, names: &[Name]) -> Route {
+     let first = sources.next().unwrap();
+     let last = sources.next_back();
+     let tail = last.as_ref().unwrap_or(&first);
+-    let first_end = if first.end > 0 {
+-        first.end
++    let first_timed = if first.end > 0 {
++        (first.start, first.end)
+     } else {
+         sources
+             .find(|info| info.end > 0)
+-            .map_or(tail.end, |info| info.end)
++            .map_or((tail.start, tail.end), |info| (info.start, info.end))
+     };
++    let (first_start, first_end) = first_timed;
+     let end = if tail.end > 0 {
+         tail.end
+     } else {
+@@ -288,7 +318,7 @@ fn route_info(view: &View<'_>, route: &str, names: &[Name]) -> Route {
+     Route {
+         route: route.to_owned(),
+         count: names.len(),
+-        start: first_end.saturating_sub(SEGMENT_SECONDS),
++        start: first_start.unwrap_or_else(|| first_end.saturating_sub(SEGMENT_SECONDS)),
+         // A copied or re-encoded first file can be newer than the tail.
+         end: end.max(first_end),
+         cover: cover.segment.clone(),
+diff --git a/openpilot/selfdrive/carrot/webapp/crates/platform/src/dashcam/tests.rs b/openpilot/selfdrive/carrot/webapp/crates/platform/src/dashcam/tests.rs
+index 26d5adfc9a..aa763bab9f 100644
+--- a/openpilot/selfdrive/carrot/webapp/crates/platform/src/dashcam/tests.rs
++++ b/openpilot/selfdrive/carrot/webapp/crates/platform/src/dashcam/tests.rs
+@@ -383,3 +383,29 @@ fn a_segment_change_never_shows_the_new_recording_early() {
+     drop(rlog);
+     assert_eq!(count(), 2);
+ }
++
++#[test]
++fn late_clock_correction_updates_route_and_segment_without_renaming_files() {
++    use rustix::fs::{XattrFlags, fsetxattr};
++    let root = Fixture::new();
++    let segment = root.add(A, 0);
++    record(&segment, "qcamera.ts", 5000);
++    record(&segment, "rlog.zst", 5000);
++    let dir = File::open(&segment).unwrap();
++    let mut catalog = Catalog::new(root.0.clone());
++    let set =
++        |value: &[u8]| fsetxattr(&dir, "user.carrot.clock", value, XattrFlags::empty()).unwrap();
++    for raw in [
++        b"bad".as_slice(),
++        b"1760000060 1760000000",
++        b"9999999900 9999999960",
++    ] {
++        set(raw);
++        assert_eq!(catalog.routes(0, 1, true).unwrap().items[0].end, 5000);
++    }
++    set(b"1760000000 1760000014");
++    let route = &catalog.routes(0, 1, true).unwrap().items[0];
++    assert_eq!((route.start, route.end), (1760000000, 1760000014));
++    let item = &catalog.segments(A, 0, 1, true).unwrap().items[0];
++    assert_eq!((item.start, item.end), (route.start, route.end));
++}
+diff --git a/openpilot/selfdrive/carrot/webapp/crates/platform/src/params/backup.rs b/openpilot/selfdrive/carrot/webapp/crates/platform/src/params/backup.rs
+index cb13b77630..513d2aac8b 100644
+--- a/openpilot/selfdrive/carrot/webapp/crates/platform/src/params/backup.rs
++++ b/openpilot/selfdrive/carrot/webapp/crates/platform/src/params/backup.rs
+@@ -12,6 +12,12 @@ pub const BACKUP_EXCLUDED: &[&str] = &[
+     "JetsonLegacyUpdatePending",
+     "DriverMonitoringEnabled",
+     "ModelVSignalDecel",
++    // Keep the device's route sequence and updater progress across settings restores.
++    "RouteCount",
++    "LastUpdateRouteCount",
++    "UptimeOnroad",
++    "UptimeOffroad",
++    "LastUpdateUptimeOnroad",
+     RESEARCH_MODE,
+ ];
+ 
+@@ -109,13 +115,16 @@ mod tests {
+             (BackupKind::Text, "", None),
+             (BackupKind::Text, "한글", Some("한글")),
+         ] {
+-            let field = BACKUP_FIELDS
+-                .iter()
+-                .find(|f| f.kind == kind && !f.excluded())
+-                .unwrap();
++            // All registered float defaults are device counters. Exercise decoding
++            // without assuming the catalog exports a field of each kind.
++            let field = BackupField {
++                name: "TestSetting",
++                kind,
++                default: "0",
++            };
+             fs::write(root.join(field.name), raw).unwrap();
+             assert_eq!(
+-                params.backup_value(field).unwrap(),
++                params.backup_value(&field).unwrap(),
+                 expected.unwrap_or(field.default)
+             );
+         }
+diff --git a/rust/crates/carrot-server/src/dashcam/catalog.rs b/rust/crates/carrot-server/src/dashcam/catalog.rs
+index 8dfbd50c2e..8493f88fe2 100644
+--- a/rust/crates/carrot-server/src/dashcam/catalog.rs
++++ b/rust/crates/carrot-server/src/dashcam/catalog.rs
+@@ -153,6 +153,21 @@ impl Catalog {
+         }
+         Ok(epoch)
+     }
++    /// Recording bounds (end, optional corrected start) of one segment. Only
++    /// the immutable media end epoch is cached; the xattr correction is read
++    /// again so a clock sample arriving later still shows.
++    fn bounds(&self, segment: &Value) -> Result<(i64, Option<i64>), Failure> {
++        let end = self.end_epoch(segment)?;
++        if end <= 0 {
++            return Ok((0, None));
++        }
++        let points = paths::points(segment)?;
++        let directory = self.root.join(paths::value_path(&Value::Text(points))?);
++        Ok(match selectors::recording_clock(&directory) {
++            Some((start, corrected)) => (corrected, Some(start)),
++            None => (end, None),
++        })
++    }
+     pub fn compute_segment_times(
+         &self,
+         segments: &[Value],
+@@ -162,7 +177,7 @@ impl Catalog {
+         let mut previous_index: Option<BigInt> = None;
+         let mut previous_end = 0;
+         if seed.truth() {
+-            let end = self.end_epoch(seed)?;
++            let (end, _) = self.bounds(seed)?;
+             if end > 0 {
+                 previous_index = Some(paths::segment_index(seed));
+                 previous_end = end;
+@@ -170,7 +185,7 @@ impl Catalog {
+         }
+         for name in segments {
+             let index = paths::segment_index(name);
+-            let end = self.end_epoch(name)?;
++            let (end, recorded_start) = self.bounds(name)?;
+             if end <= 0 {
+                 previous_index = None;
+                 previous_end = 0;
+@@ -181,12 +196,15 @@ impl Catalog {
+                 && previous_index
+                     .as_ref()
+                     .is_some_and(|previous| index == previous + 1);
+-            let start = if contiguous {
+-                previous_end
+-            } else {
+-                end.saturating_sub(60)
+-            }
+-            .clamp(0, end);
++            let start = recorded_start
++                .unwrap_or_else(|| {
++                    if contiguous {
++                        previous_end
++                    } else {
++                        end.saturating_sub(60)
++                    }
++                })
++                .clamp(0, end);
+             let Value::Text(key) = name else {
+                 return Err(Error::Source("unhashable segment name".into()).into());
+             };
+@@ -204,22 +222,22 @@ impl Catalog {
+         Ok(Value::Object(times))
+     }
+     pub fn route_time_bounds(&self, segments: &[Value]) -> Result<(i64, i64), Failure> {
+-        let Some(first) = segments.first() else {
+-            return Ok((0, 0));
+-        };
+-        let first_end = self.end_epoch(first)?;
+-        let last_end = if segments.last() == Some(first) {
+-            first_end
+-        } else {
+-            self.end_epoch(&segments[segments.len() - 1])?
+-        };
+-        Ok((
+-            if first_end > 0 {
+-                first_end.saturating_sub(60).max(0)
+-            } else {
+-                0
+-            },
+-            last_end.max(0),
+-        ))
++        for first in segments {
++            let (first_end, first_start) = self.bounds(first)?;
++            if first_end <= 0 {
++                continue;
++            }
++            let mut last_end = first_end;
++            for tail in segments.iter().rev() {
++                let (end, _) = self.bounds(tail)?;
++                if end > 0 {
++                    last_end = end;
++                    break;
++                }
++            }
++            let start = first_start.unwrap_or_else(|| first_end.saturating_sub(60).max(0));
++            return Ok((start.max(0), last_end.max(0)));
++        }
++        Ok((0, 0))
+     }
+ }
+diff --git a/rust/crates/carrot-server/src/dashcam/selectors.rs b/rust/crates/carrot-server/src/dashcam/selectors.rs
+index 1c0405f3aa..7fef5947fb 100644
+--- a/rust/crates/carrot-server/src/dashcam/selectors.rs
++++ b/rust/crates/carrot-server/src/dashcam/selectors.rs
+@@ -37,6 +37,29 @@ pub fn source_video_end_epoch(directory: &Path) -> i64 {
+     }
+     0
+ }
++/// loggerd's optional directory xattr: recording start and end epoch seconds.
++/// Only valid when a timed source exists and the bounds are plausible.
++pub fn recording_clock(directory: &Path) -> Option<(i64, i64)> {
++    let mut buf = [0u8; 21];
++    let len = rustix::fs::getxattr(directory, "user.carrot.clock", &mut buf[..]).ok()?;
++    if len != buf.len()
++        || buf[10] != b' '
++        || !buf[..10].iter().chain(&buf[11..]).all(u8::is_ascii_digit)
++    {
++        return None;
++    }
++    let parse = |digits: &[u8]| {
++        digits
++            .iter()
++            .fold(0u64, |acc, byte| acc * 10 + u64::from(byte - b'0'))
++    };
++    let (start, end) = (parse(&buf[..10]), parse(&buf[11..]));
++    if start >= 1_704_067_200 && start < end && end < 2_051_222_400 && end - start <= 86_400 {
++        Some((start as i64, end as i64))
++    } else {
++        None
++    }
++}
+ fn source(directory: &Path, names: &[&str], message: &str) -> Result<(PathBuf, String), Failure> {
+     for name in names {
+         let path = directory.join(name);
+@@ -118,3 +141,33 @@ pub(super) fn segment_is_complete(root: &Path, segment: &Value) -> Result<bool,
+     }
+     Ok(has_rlog)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use rustix::fs::{fsetxattr, XattrFlags};
++
++    #[test]
++    fn recording_clock_reads_only_plausible_logger_bounds() {
++        let root = tempfile::tempdir().unwrap();
++        let dir = std::fs::File::open(root.path()).unwrap();
++        let set = |value: &[u8]| {
++            fsetxattr(&dir, "user.carrot.clock", value, XattrFlags::empty()).unwrap()
++        };
++        assert_eq!(recording_clock(root.path()), None);
++        for bad in [
++            b"bad".as_slice(),
++            b"1760000060 1760000000",
++            b"9999999900 9999999960",
++            b"1760000000 1760100000",
++        ] {
++            set(bad);
++            assert_eq!(recording_clock(root.path()), None, "{bad:?}");
++        }
++        set(b"1760000000 1760000014");
++        assert_eq!(
++            recording_clock(root.path()),
++            Some((1_760_000_000, 1_760_000_014))
++        );
++    }
++}
+diff --git a/rust/crates/carrot-server/src/params.rs b/rust/crates/carrot-server/src/params.rs
+index 8c092f3849..682e31ebec 100644
+--- a/rust/crates/carrot-server/src/params.rs
++++ b/rust/crates/carrot-server/src/params.rs
+@@ -17,7 +17,18 @@ pub fn internal_session(name: &str) -> bool {
+ 
+ /// carrot-wip `BACKUP_EXCLUDED_PARAMS`: also kept out of setting profiles.
+ pub fn backup_excluded(name: &str) -> bool {
+-    internal_session(name) || matches!(name, "DriverMonitoringEnabled" | "ModelVSignalDecel")
++    internal_session(name)
++        || matches!(
++            name,
++            "DriverMonitoringEnabled"
++                | "ModelVSignalDecel"
++                // Restoring an older counter can reuse route numbers and roll back updater progress.
++                | "RouteCount"
++                | "LastUpdateRouteCount"
++                | "UptimeOnroad"
++                | "UptimeOffroad"
++                | "LastUpdateUptimeOnroad"
++        )
+ }
+ 
+ pub fn filter_backup(values: &Value) -> Result<Value, Error> {
+@@ -350,3 +361,24 @@ impl Backend {
+         Ok(())
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::backup_excluded;
++
++    #[test]
++    fn device_counters_stay_out_of_backups_and_profiles() {
++        for name in [
++            "RouteCount",
++            "LastUpdateRouteCount",
++            "UptimeOnroad",
++            "UptimeOffroad",
++            "LastUpdateUptimeOnroad",
++            "DriverMonitoringEnabled",
++            "ModelVSignalDecel",
++        ] {
++            assert!(backup_excluded(name), "{name}");
++        }
++        assert!(!backup_excluded("CarName"));
++    }
++}
+diff --git a/rust/crates/loggerd/src/clock.rs b/rust/crates/loggerd/src/clock.rs
+index 7be9d785f9..747d4bc462 100644
+--- a/rust/crates/loggerd/src/clock.rs
++++ b/rust/crates/loggerd/src/clock.rs
+@@ -7,3 +7,11 @@ pub fn now() -> Result<u64, Error> {
+         .and_then(|seconds| seconds.checked_add(u64::try_from(time.tv_nsec).ok()?))
+         .ok_or(Error::Invalid("boot timestamp overflow"))
+ }
++/// Wall clock (CLOCK_REALTIME) nanoseconds since the epoch.
++pub fn wall() -> Result<u64, Error> {
++    let time = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
++    u64::try_from(time.tv_sec)?
++        .checked_mul(1_000_000_000)
++        .and_then(|seconds| seconds.checked_add(u64::try_from(time.tv_nsec).ok()?))
++        .ok_or(Error::Invalid("wall timestamp overflow"))
++}
+diff --git a/rust/crates/loggerd/src/daemon.rs b/rust/crates/loggerd/src/daemon.rs
+index 39eb85bb4c..85c7323dc7 100644
+--- a/rust/crates/loggerd/src/daemon.rs
++++ b/rust/crates/loggerd/src/daemon.rs
+@@ -3,6 +3,7 @@ use crate::{
+     encoder::{Encoder, Stream},
+     metadata::Environment,
+     rotation::Rotation,
++    route_clock::RouteClock,
+     writer::{route_name, Logger},
+     Error,
+ };
+@@ -77,12 +78,14 @@ pub fn run(environment: Environment) -> Result<(), Error> {
+         })
+         .collect();
+     let mut subscribers = MultiSubscriber::queued_for_runtime(&specifications)?;
+-    let route = route_name(&params)?;
++    let route = route_name(&params, &environment.log_root)?;
+     let mut logger = Logger::new(&environment.log_root, route, environment.init_data()?);
++    let mut route_clock = RouteClock::new();
+     let mut rotation = Rotation {
+         test_mode: std::env::var_os("LOGGERD_TEST").is_some(),
+         ..Rotation::default()
+     };
++    route_clock.start(clock::now()?, clock::wall()?);
+     rotate(&mut logger, &mut rotation)?;
+     params.put("CurrentRoute", logger.route.as_bytes())?;
+     let mut message_count = 0_u64;
+@@ -93,13 +96,35 @@ pub fn run(environment: Environment) -> Result<(), Error> {
+     // and drain what came meanwhile, instead of once per message (~1,150 a
+     // second, 21 % of a core on a comma 3X; see msgq's poll_not_before).
+     const BATCH: Duration = Duration::from_millis(10);
++    let power = usize::try_from(rustix::process::Signal::POWER.as_raw())?;
+     let mut last_poll = std::time::Instant::now();
+-    while signal.load(Ordering::Relaxed) == 0 {
+-        let ready =
+-            subscribers.poll_ready_not_before(Duration::from_millis(1000), last_poll + BATCH)?;
+-        last_poll = std::time::Instant::now();
++    let mut skip_wait = false;
++    loop {
++        let state = signal.load(Ordering::Relaxed);
++        if state == power {
++            break;
++        }
++        // On a normal stop drain the last partial batch once without waiting
++        // for new messages; a power failure still closes at once.
++        let finishing = state != 0;
++        let ready = if finishing {
++            subscribers.poll_ready(Duration::ZERO)?
++        } else {
++            // A reader that just hit its 200-message cap may already be
++            // behind: do not throttle its next scan.
++            let deadline = if skip_wait {
++                std::time::Instant::now()
++            } else {
++                last_poll + BATCH
++            };
++            skip_wait = false;
++            let ready = subscribers.poll_ready_not_before(Duration::from_millis(1000), deadline)?;
++            last_poll = std::time::Instant::now();
++            ready
++        };
+         for index in ready {
+-            if signal.load(Ordering::Relaxed) != 0 {
++            let state = signal.load(Ordering::Relaxed);
++            if state == power || (!finishing && state != 0) {
+                 break;
+             }
+             let name = states
+@@ -111,7 +136,8 @@ pub fn run(environment: Environment) -> Result<(), Error> {
+                 logger.preserve(&params)?;
+             }
+             for count in 0..200 {
+-                if signal.load(Ordering::Relaxed) != 0 {
++                let state = signal.load(Ordering::Relaxed);
++                if state == power || (!finishing && state != 0) {
+                     break;
+                 }
+                 // Encoder packets can be retained across rotation; give those
+@@ -125,6 +151,23 @@ pub fn run(environment: Environment) -> Result<(), Error> {
+                 if !subscribers.receive_one_into(index, bytes)? {
+                     break;
+                 }
++                if name == "clocks" {
++                    let mut slice = bytes.as_slice();
++                    let message = capnp::serialize::read_message_from_flat_slice(
++                        &mut slice,
++                        Default::default(),
++                    )?;
++                    let event = message.get_root::<event::Reader>()?;
++                    if let event::Which::Clocks(data) = event.which()? {
++                        if let Ok(data) = data {
++                            route_clock.sample(
++                                event.get_log_mono_time(),
++                                data.get_wall_time_nanos(),
++                                event.get_valid(),
++                            );
++                        }
++                    }
++                }
+                 if name == "rawAudioData" && record_audio {
+                     let message = capnp::serialize::read_message_from_flat_slice(
+                         &mut bytes.as_slice(),
+@@ -179,6 +222,10 @@ pub fn run(environment: Environment) -> Result<(), Error> {
+                     diagnostics::emit(log_site!(), Level::Error, reason.into());
+                 }
+                 if rotation.due(now, logger.part) {
++                    if let Ok(path) = logger.path() {
++                        let path = path.to_owned();
++                        route_clock.close_segment(&path, now);
++                    }
+                     rotate(&mut logger, &mut rotation)?;
+                     for state in &mut states {
+                         if let Some(encoder) = &mut state.encoder {
+@@ -207,9 +254,18 @@ pub fn run(environment: Environment) -> Result<(), Error> {
+                         Level::Debug,
+                         format!("large volume of '{name}' messages"),
+                     );
++                    skip_wait = true;
+                 }
+             }
+         }
++        if finishing {
++            break;
++        }
++    }
++    let clock_now = clock::now()?;
++    if let Ok(path) = logger.path() {
++        let path = path.to_owned();
++        route_clock.close_segment(&path, clock_now);
+     }
+     let signal = i32::try_from(signal.load(Ordering::Relaxed))?;
+     diagnostics::emit(log_site!(), Level::Warning, "closing logger".into());
+diff --git a/rust/crates/loggerd/src/lib.rs b/rust/crates/loggerd/src/lib.rs
+index ebe194743c..69746ef33f 100644
+--- a/rust/crates/loggerd/src/lib.rs
++++ b/rust/crates/loggerd/src/lib.rs
+@@ -4,6 +4,7 @@ mod error;
+ mod files;
+ pub mod raw_file;
+ pub mod rotation;
++pub mod route_clock;
+ pub use error::Error;
+ mod audio;
+ mod codec;
+diff --git a/rust/crates/loggerd/src/route_clock.rs b/rust/crates/loggerd/src/route_clock.rs
+new file mode 100644
+index 0000000000..d899305020
+--- /dev/null
++++ b/rust/crates/loggerd/src/route_clock.rs
+@@ -0,0 +1,168 @@
++//! `route_clock.h`: records each segment's recording start and end as the
++//! optional directory xattr `user.carrot.clock` ("<start> <end>" epoch
++//! seconds), so a late clock sync never rewrites files or mtimes. Only this
++//! logger instance's monotonic times are comparable.
++use std::path::{Path, PathBuf};
++
++const BILLION: u64 = 1_000_000_000;
++
++#[derive(Default)]
++struct Segment {
++    path: PathBuf,
++    start: u64,
++    end: u64,
++}
++
++#[derive(Default)]
++pub struct RouteClock {
++    start_ns: u64,
++    last_sample_ns: u64,
++    initial_offset: u64,
++    offset_ns: u64,
++    provisional: bool,
++    pending: Vec<Segment>,
++}
++
++impl RouteClock {
++    #[must_use]
++    pub fn new() -> Self {
++        Self::default()
++    }
++
++    /// Wall epoch nanoseconds at the moment the first segment opens.
++    pub fn start(&mut self, mono: u64, wall: u64) {
++        self.start_ns = mono;
++        self.initial_offset = wall.saturating_sub(mono);
++    }
++
++    /// A `clocks` event: monotonic time, estimated wall time, and whether the
++    /// wall time is valid.
++    pub fn sample(&mut self, mono: u64, wall: u64, valid: bool) {
++        if mono < self.start_ns || mono <= self.last_sample_ns {
++            return;
++        }
++        self.last_sample_ns = mono;
++        let wall_seconds = wall / BILLION;
++        if !valid || wall <= mono || wall_seconds < 1_704_067_200 || wall_seconds >= 2_051_222_400 {
++            self.offset_ns = 0;
++            self.provisional = true;
++            return;
++        }
++        // A later GPS or network fix can step the clock again mid-route.
++        let reference = if self.offset_ns != 0 {
++            self.offset_ns
++        } else {
++            self.initial_offset
++        };
++        self.offset_ns = wall - mono;
++        let delta = self.offset_ns.abs_diff(reference);
++        self.provisional = self.provisional || !self.pending.is_empty() || delta >= 10 * BILLION;
++        let pending = std::mem::take(&mut self.pending);
++        for segment in pending {
++            self.save(&segment);
++        }
++    }
++
++    /// Called when a segment closes: saves its bounds once the clock offset is
++    /// known (now if provisional, later when a valid sample arrives).
++    pub fn close_segment(&mut self, path: &Path, end: u64) {
++        if end > self.start_ns {
++            let segment = Segment {
++                path: path.to_owned(),
++                start: self.start_ns,
++                end,
++            };
++            if self.offset_ns == 0 {
++                self.pending.push(segment);
++            } else if self.provisional {
++                self.save(&segment);
++            }
++        }
++        self.provisional = false;
++        self.start_ns = end;
++    }
++
++    fn save(&self, segment: &Segment) {
++        let start = (segment.start.saturating_add(self.offset_ns)) / BILLION;
++        let end = (segment.end.saturating_add(self.offset_ns)) / BILLION;
++        let value = format!("{start} {}", if end > start { end } else { start + 1 });
++        // Optional directory metadata. An unsupported filesystem, a deleted
++        // segment or a missing attribute leaves the existing mtime fallback.
++        let _ = rustix::fs::lsetxattr(
++            &segment.path,
++            "user.carrot.clock",
++            value.as_bytes(),
++            rustix::fs::XattrFlags::empty(),
++        );
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn clock_text(path: &Path) -> Option<String> {
++        let mut buf = [0u8; 32];
++        let len = rustix::fs::getxattr(path, "user.carrot.clock", &mut buf[..]).ok()?;
++        String::from_utf8(buf[..len].to_vec()).ok()
++    }
++
++    #[test]
++    fn a_clock_correction_saves_start_and_end_without_touching_files() {
++        let root = tempfile::tempdir().unwrap();
++        let segment = root.path().join("route--0");
++        std::fs::create_dir(&segment).unwrap();
++        let mut clock = RouteClock::new();
++        clock.start(1 * BILLION, 1_760_000_000 * BILLION);
++        // The clock was stepped by 29 s from the boot estimate: provisional.
++        clock.sample(2 * BILLION, 1_760_000_030 * BILLION, true);
++        clock.close_segment(&segment, 3 * BILLION);
++        assert_eq!(
++            clock_text(&segment).as_deref(),
++            Some("1760000029 1760000031")
++        );
++    }
++
++    #[test]
++    fn an_unchanged_clock_needs_no_correction_attribute() {
++        let root = tempfile::tempdir().unwrap();
++        let segment = root.path().join("route--0");
++        std::fs::create_dir(&segment).unwrap();
++        let mut clock = RouteClock::new();
++        clock.start(1 * BILLION, 1_760_000_000 * BILLION);
++        clock.sample(2 * BILLION, 1_760_000_001 * BILLION, true);
++        clock.close_segment(&segment, 3 * BILLION);
++        assert!(clock_text(&segment).is_none());
++    }
++
++    #[test]
++    fn a_segment_closed_before_a_sample_is_saved_when_the_clock_arrives() {
++        let root = tempfile::tempdir().unwrap();
++        let first = root.path().join("route--0");
++        let second = root.path().join("route--1");
++        std::fs::create_dir(&first).unwrap();
++        std::fs::create_dir(&second).unwrap();
++        let mut clock = RouteClock::new();
++        clock.start(1 * BILLION, 1_760_000_000 * BILLION);
++        // No clocks event yet: the segment is held pending.
++        clock.close_segment(&first, 3 * BILLION);
++        assert!(clock_text(&first).is_none());
++        clock.sample(4 * BILLION, 1_760_000_010 * BILLION, true);
++        assert!(clock_text(&first).is_some(), "pending segment saved");
++        clock.close_segment(&second, 6 * BILLION);
++        assert!(clock_text(&second).is_some(), "current offset used");
++    }
++
++    #[test]
++    fn invalid_or_far_clock_samples_do_not_confirm_the_offset() {
++        let root = tempfile::tempdir().unwrap();
++        let segment = root.path().join("route--0");
++        std::fs::create_dir(&segment).unwrap();
++        let mut clock = RouteClock::new();
++        clock.start(1 * BILLION, 1_760_000_000 * BILLION);
++        clock.sample(2 * BILLION, 100, false);
++        assert_eq!(clock.offset_ns, 0);
++        clock.close_segment(&segment, 3 * BILLION);
++        assert!(clock_text(&segment).is_none());
++    }
++}
+diff --git a/rust/crates/loggerd/src/writer.rs b/rust/crates/loggerd/src/writer.rs
+index 998a954edd..08a68ce951 100644
+--- a/rust/crates/loggerd/src/writer.rs
++++ b/rust/crates/loggerd/src/writer.rs
+@@ -167,33 +167,118 @@ impl Logger {
+     }
+ }
+ 
+-pub fn route_name(params: &Params) -> Result<String, Error> {
+-    identifier(params, "RouteCount")
++pub fn route_name(params: &Params, root: &Path) -> Result<String, Error> {
++    identifier(params, "RouteCount", Some(root))
+ }
+ 
+-pub fn identifier(params: &Params, key: &str) -> Result<String, Error> {
++/// `next_route_count`: a settings restore or missing Params store can put the
++/// next counter behind realdata, so scan the segment folder names once per
++/// route (including routes missing segment zero).
++pub fn next_route_count(root: &Path, mut count: u32) -> u32 {
++    use std::os::unix::ffi::OsStrExt;
++    let Ok(entries) = fs::read_dir(root) else {
++        return count;
++    };
++    for entry in entries.flatten() {
++        let name = entry.file_name();
++        let raw = name.as_bytes();
++        if raw.len() < 23 || &raw[8..10] != b"--" || &raw[20..22] != b"--" {
++            continue;
++        }
++        if !raw[10..20].iter().all(u8::is_ascii_hexdigit) {
++            continue;
++        }
++        let Ok(route) = std::str::from_utf8(&raw[..8])
++            .ok()
++            .and_then(|text| u32::from_str_radix(text, 16).ok())
++            .ok_or(())
++        else {
++            continue;
++        };
++        if std::str::from_utf8(&raw[22..]).is_err() || !raw[22..].iter().all(u8::is_ascii_digit) {
++            continue;
++        }
++        if route < count {
++            continue;
++        }
++        let is_directory = entry
++            .path()
++            .symlink_metadata()
++            .is_ok_and(|metadata| metadata.is_dir());
++        if is_directory {
++            count = if route == u32::MAX { route } else { route + 1 };
++        }
++    }
++    count
++}
++
++pub fn identifier(params: &Params, key: &str, root: Option<&Path>) -> Result<String, Error> {
+     let count = match params.get(key) {
+         Ok(value) => value.unwrap_or_default(),
+         Err(openpilot_params::Error::Io(_)) => Vec::new(),
+         Err(error) => return Err(error.into()),
+     };
+     let value = String::from_utf8_lossy(&count);
+-    let value = value.trim_start_matches(|character: char| character.is_ascii_whitespace());
+-    let negative = value.starts_with('-');
+-    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+-    let digits: String = digits.chars().take_while(char::is_ascii_digit).collect();
+-    let magnitude = digits.parse::<u64>().unwrap_or(0);
+-    let counter = if negative {
+-        magnitude.wrapping_neg()
+-    } else {
+-        magnitude
++    let text = value.trim();
++    let parse = |text: &str| -> Option<u32> {
++        if let Some(rest) = text.strip_prefix('-') {
++            rest.parse::<u32>().ok().map(u32::wrapping_neg)
++        } else {
++            text.parse::<u32>().ok()
++        }
++    };
++    let mut counter = parse(text).unwrap_or(0);
++    if key == "RouteCount" {
++        if let Some(root) = root {
++            let next = next_route_count(root, counter);
++            if next != counter {
++                diagnostics::emit(
++                    log_site!(),
++                    Level::Warning,
++                    format!("Recovering RouteCount from {counter} to {next}"),
++                );
++            }
++            counter = next;
++        }
+     }
+-    .to_le_bytes();
+-    let counter = u32::from_le_bytes([counter[0], counter[1], counter[2], counter[3]]);
++    let stored = if counter == u32::MAX {
++        counter
++    } else {
++        counter + 1
++    };
+     // logger_get_identifier ignores Params::put's I/O return code.
+-    let _ = params.put(key, counter.wrapping_add(1).to_string().as_bytes());
++    let _ = params.put(key, stored.to_string().as_bytes());
+     let mut random = [0_u8; 5];
+     getrandom::fill(&mut random)?;
+     let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+     Ok(format!("{counter:08x}--{suffix}"))
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::next_route_count;
++    use std::fs;
++
++    #[test]
++    fn a_restored_route_counter_continues_after_the_highest_real_segment_folder() {
++        let root = tempfile::tempdir().unwrap();
++        for name in [
++            "00000010--ABCDEF1234--0",
++            "00000010--abcdef1234--12",
++            "0000000a--0000000000--0",
++        ] {
++            fs::create_dir(root.path().join(name)).unwrap();
++        }
++        // A file, malformed name, or non-hex suffix is not a route folder.
++        fs::write(root.path().join("00000099--0000000000--0"), b"x").unwrap();
++        fs::create_dir(root.path().join("00000099--zzzzzzzzzz--0")).unwrap();
++        fs::create_dir(root.path().join("00000099--0000000000--x")).unwrap();
++        fs::create_dir(root.path().join("not-a-route")).unwrap();
++        assert_eq!(next_route_count(root.path(), 0), 0x11);
++        assert_eq!(next_route_count(root.path(), 0x10), 0x11);
++        assert_eq!(next_route_count(root.path(), 0x11), 0x11);
++        // Routes behind the stored count never move it; a missing root is safe.
++        assert_eq!(next_route_count(root.path(), 0x20), 0x20);
++        assert_eq!(next_route_count(&root.path().join("missing"), 5), 5);
++    }
++}
+diff --git a/rust/crates/runtime-launcher/src/bootstrap/clock.rs b/rust/crates/runtime-launcher/src/bootstrap/clock.rs
+index 9e4cf5a945..5b9cea7973 100644
+--- a/rust/crates/runtime-launcher/src/bootstrap/clock.rs
++++ b/rust/crates/runtime-launcher/src/bootstrap/clock.rs
+@@ -1,16 +1,44 @@
+-//! Offline commit-time floor before model delivery; never move a current clock back.
++//! Offline startup clock floor before model delivery; never move a current clock back.
+ use super::Paths;
+ use crate::Error;
+ use std::{
+     ffi::OsString,
++    fs,
+     path::Path,
+     time::{Duration, SystemTime, UNIX_EPOCH},
+ };
+ 
++/// Kept outside Git and the restorable Params store (`build_time.py`).
++const LAST_SYNC: &str = "/data/carrot/state/last_synced_epoch";
++/// A fresh network synchronization must never be overridden by an offline estimate.
++const NETWORK_SYNC: &str = "/run/systemd/timesync/synchronized";
++
+ pub trait Platform {
+     fn run(&mut self, argv: Vec<OsString>) -> Result<Vec<u8>, Error>;
+     fn now(&mut self) -> Result<f64, Error>;
+     fn message(&mut self, text: &str);
++    fn network_synchronized(&mut self) -> bool {
++        Path::new(NETWORK_SYNC).exists()
++    }
++    fn saved_epoch(&mut self) -> u64 {
++        saved_epoch(Path::new(LAST_SYNC))
++    }
++}
++fn saved_epoch(path: &Path) -> u64 {
++    let Ok(raw) = fs::read(path) else {
++        return 0;
++    };
++    if raw.len() != 10 || !raw.iter().all(u8::is_ascii_digit) {
++        return 0;
++    }
++    let value = raw
++        .iter()
++        .fold(0u64, |acc, byte| acc * 10 + u64::from(byte - b'0'));
++    if (1_704_067_200..2_051_222_400).contains(&value) {
++        value
++    } else {
++        0
++    }
+ }
+ fn utc(epoch: f64) -> Result<String, Error> {
+     if !epoch.is_finite() || !(-62135596800.0..253402300800.0).contains(&epoch) {
+@@ -51,19 +79,27 @@ pub fn ensure(repo: &Path, platform: &mut impl Platform) -> Result<(), Error> {
+         "[build-time] device={} HEAD={commit_utc}",
+         utc(now)?
+     ));
+-    if now >= commit {
+-        platform.message("[build-time] Clock already meets commit floor; unchanged.");
++    // An offline estimate must never override this boot's network synchronization.
++    let saved = if platform.network_synchronized() {
++        0.
++    } else {
++        platform.saved_epoch() as f64
++    };
++    let floor = commit.max(saved);
++    if now >= floor {
++        platform.message("[build-time] Clock already meets startup floor; unchanged.");
+         return Ok(());
+     }
+-    if platform.now()? >= commit {
++    if platform.now()? >= floor || (floor > commit && platform.network_synchronized()) {
+         platform.message("[build-time] Clock caught up; unchanged.");
+         return Ok(());
+     }
+-    let target = stamp
++    let stamp_floor = floor.trunc() as i64;
++    let target = stamp_floor
+         .checked_add(1)
+-        .ok_or_else(|| Error::Configuration("commit timestamp overflow".into()))?;
++        .ok_or_else(|| Error::Configuration("startup floor timestamp overflow".into()))?;
+     platform.message(&format!(
+-        "[build-time] Advancing clock to {} (offline commit floor).",
++        "[build-time] Advancing clock to {} (offline startup floor).",
+         utc(target as f64)?
+     ));
+     platform.run(vec![
+@@ -76,9 +112,9 @@ pub fn ensure(repo: &Path, platform: &mut impl Platform) -> Result<(), Error> {
+     ])?;
+     let after = platform.now()?;
+     platform.message(&format!("[build-time] After correction: {}", utc(after)?));
+-    if after < commit {
++    if after < floor && !platform.network_synchronized() {
+         return Err(Error::Configuration(
+-            "System clock is still older than HEAD after correction".into(),
++            "System clock is still older than the startup floor after correction".into(),
+         ));
+     }
+     Ok(())
+@@ -128,6 +164,8 @@ mod tests {
+         calls: Vec<Vec<OsString>>,
+         messages: Vec<String>,
+         fail_at: Option<usize>,
++        network: bool,
++        saved: u64,
+     }
+     impl Platform for Mock {
+         fn run(&mut self, argv: Vec<OsString>) -> Result<Vec<u8>, Error> {
+@@ -143,6 +181,12 @@ mod tests {
+         fn message(&mut self, text: &str) {
+             self.messages.push(text.into());
+         }
++        fn network_synchronized(&mut self) -> bool {
++            self.network
++        }
++        fn saved_epoch(&mut self) -> u64 {
++            self.saved
++        }
+     }
+     fn mock(stamp: &str, times: &[f64]) -> Mock {
+         Mock {
+@@ -151,6 +195,8 @@ mod tests {
+             calls: Vec::new(),
+             messages: Vec::new(),
+             fail_at: None,
++            network: false,
++            saved: 0,
+         }
+     }
+     #[test]
+@@ -207,4 +253,41 @@ mod tests {
+             assert_eq!(p.calls.len(), failure);
+         }
+     }
++
++    #[test]
++    fn a_saved_epoch_raises_the_floor_unless_network_synced() {
++        const COMMIT: f64 = 1791158400.0;
++        let saved = 1_800_000_000u64;
++        // Offline: the remembered epoch is above the commit floor.
++        let mut p = mock("1791158400", &[COMMIT, COMMIT, 1_800_000_001.0]);
++        p.saved = saved;
++        ensure(Path::new("checkout"), &mut p).unwrap();
++        assert_eq!(
++            p.calls[1],
++            vec!["sudo", "-n", "date", "-u", "-s", "@1800000001"]
++                .into_iter()
++                .map(OsString::from)
++                .collect::<Vec<_>>()
++        );
++        // With a network marker the saved estimate is ignored.
++        let mut p = mock("1791158400", &[1_800_000_000.0]);
++        p.saved = saved;
++        p.network = true;
++        ensure(Path::new("checkout"), &mut p).unwrap();
++        assert_eq!(p.calls.len(), 1, "no clock advance");
++        assert_eq!(p.saved_epoch(), saved);
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("epoch");
++        fs::write(&path, b"1800000000").unwrap();
++        assert_eq!(saved_epoch(&path), saved);
++        for bad in [
++            b"bad".as_slice(),
++            b"176000000",
++            b"17600000000",
++            b"1000000000",
++        ] {
++            fs::write(&path, bad).unwrap();
++            assert_eq!(saved_epoch(&path), 0, "{bad:?}");
++        }
++    }
+ }
+diff --git a/rust/crates/statsd/src/daemon.rs b/rust/crates/statsd/src/daemon.rs
+index 7ac4086a89..c28122eb12 100644
+--- a/rust/crates/statsd/src/daemon.rs
++++ b/rust/crates/statsd/src/daemon.rs
+@@ -12,6 +12,7 @@ use openpilot_messaging::{runtime::SubMaster, state::Options};
+ use std::{
+     fs,
+     io::Write,
++    os::unix::fs::MetadataExt,
+     path::{Path, PathBuf},
+     sync::atomic::{AtomicBool, Ordering},
+     time::Duration,
+@@ -176,15 +177,15 @@ impl Storage {
+         }
+     }
+     pub fn publish(&mut self, output: &[u32]) -> Result<Publication, Error> {
+-        let count = fs::read_dir(&self.directory)?
+-            .collect::<Result<Vec<_>, _>>()?
+-            .len();
+-        if count >= FILE_LIMIT {
+-            return Ok(Publication::Full);
+-        }
++        self.publish_with(output, comma_connect_enabled())
++    }
++    fn publish_with(&mut self, output: &[u32], connect: bool) -> Result<Publication, Error> {
+         if output.is_empty() {
+             return Ok(Publication::Empty);
+         }
++        if !make_stats_space(&self.directory, connect)? {
++            return Ok(Publication::Full);
++        }
+         let destination = self
+             .directory
+             .join(format!("{}_{}", self.boot_uid, self.index));
+@@ -214,3 +215,125 @@ impl Storage {
+         Ok(Publication::Written(destination))
+     }
+ }
++
++fn comma_connect_enabled() -> bool {
++    std::env::var("COMMA_CONNECT_ENABLED").is_ok_and(|value| value == "1")
++}
++
++/// Only completed `<boot_uid>_<index>` files (8 lowercase hex, underscore, digits).
++fn stats_file_name(name: &str) -> bool {
++    let bytes = name.as_bytes();
++    bytes.len() >= 10
++        && bytes[..8]
++            .iter()
++            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
++        && bytes[8] == b'_'
++        && bytes[9..].iter().all(u8::is_ascii_digit)
++}
++
++/// `statsd.py _make_stats_space`: reclaim 1% of the oldest completed files at a
++/// time instead of scanning everything on every flush. With Connect enabled
++/// Athena owns the queue; a symlinked directory is left alone.
++fn make_stats_space_with_limit(
++    directory: &Path,
++    connect: bool,
++    limit: usize,
++) -> Result<bool, Error> {
++    let entries = fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
++    if entries.len() < limit {
++        return Ok(true);
++    }
++    if connect
++        || fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.file_type().is_symlink())
++    {
++        return Ok(false);
++    }
++    let mut candidates: Vec<(i128, PathBuf)> = Vec::new();
++    for entry in entries {
++        let name = entry.file_name();
++        if !stats_file_name(&name.to_string_lossy()) {
++            continue;
++        }
++        let path = entry.path();
++        let Ok(info) = fs::symlink_metadata(&path) else {
++            continue;
++        };
++        if info.file_type().is_file() && info.nlink() == 1 {
++            let modified = i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec());
++            candidates.push((modified, path));
++        }
++    }
++    candidates.sort_by(|first, second| first.0.cmp(&second.0).then_with(|| first.1.cmp(&second.1)));
++    let batch = (limit / 100).max(1);
++    let mut removed = 0usize;
++    for (_, path) in candidates {
++        if removed >= batch {
++            break;
++        }
++        if fs::remove_file(path).is_ok() {
++            removed += 1;
++        }
++    }
++    Ok(fs::read_dir(directory)?.count() < limit)
++}
++
++fn make_stats_space(directory: &Path, connect: bool) -> Result<bool, Error> {
++    make_stats_space_with_limit(directory, connect, FILE_LIMIT)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_full_stats_dir_rotates_its_oldest_file_and_leaves_others_alone() {
++        let root = tempfile::tempdir().unwrap();
++        let limit = 10;
++        for index in 0..10 {
++            let path = root.path().join(format!("aaaaaaaa_{index}"));
++            fs::write(&path, b"x").unwrap();
++            std::thread::sleep(Duration::from_millis(2));
++        }
++        fs::write(root.path().join("tmpkeep"), b"x").unwrap();
++        fs::write(root.path().join("not-a-stats-file"), b"x").unwrap();
++        assert!(!make_stats_space_with_limit(root.path(), true, limit).unwrap());
++        assert!(root.path().join("aaaaaaaa_0").exists());
++        // The batch removes one complete file; unlike the old storage, the
++        // next publish could still write when space was made below the limit.
++        assert!(!make_stats_space_with_limit(root.path(), false, limit).unwrap());
++        assert!(!root.path().join("aaaaaaaa_0").exists());
++        assert!(root.path().join("aaaaaaaa_1").exists());
++        assert!(root.path().join("tmpkeep").exists());
++        assert!(root.path().join("not-a-stats-file").exists());
++    }
++
++    #[test]
++    fn a_symlinked_stats_dir_is_not_rotated() {
++        let root = tempfile::tempdir().unwrap();
++        let real = root.path().join("real");
++        fs::create_dir(&real).unwrap();
++        for index in 0..10 {
++            fs::write(real.join(format!("aaaaaaaa_{index}")), b"x").unwrap();
++        }
++        let link = root.path().join("link");
++        std::os::unix::fs::symlink(&real, &link).unwrap();
++        assert!(!make_stats_space_with_limit(&link, false, 10).unwrap());
++        assert_eq!(fs::read_dir(&real).unwrap().count(), 10);
++    }
++
++    #[test]
++    fn publish_writes_the_boot_uid_file_and_ignores_empty_output() {
++        let root = tempfile::tempdir().unwrap();
++        let mut storage = Storage::new(root.path().to_path_buf());
++        assert_eq!(
++            storage.publish_with(&[], false).unwrap(),
++            Publication::Empty
++        );
++        let written = storage.publish_with(&[65, 66], false).unwrap();
++        let Publication::Written(path) = written else {
++            panic!("expected written stats file");
++        };
++        assert_eq!(fs::read_to_string(path).unwrap(), "AB");
++        assert!(root.path().join(format!("{}_0", storage.boot_uid)).exists());
++    }
++}
+diff --git a/rust/crates/timed/src/clock.rs b/rust/crates/timed/src/clock.rs
+index f8db45a187..cdde5f06f1 100644
+--- a/rust/crates/timed/src/clock.rs
++++ b/rust/crates/timed/src/clock.rs
+@@ -1,11 +1,82 @@
+ use crate::Error;
+ use chrono::{DateTime, Datelike, Local, NaiveDateTime};
+ use std::{
++    fs,
+     path::Path,
+     sync::atomic::{AtomicBool, Ordering},
+     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+ };
+ 
++/// `timed.py ClockSync`: a plausible calendar date alone does not confirm an
++/// offline boot clock. The offset is trusted only after a GPS fix or a fresh
++/// systemd network-sync marker, and a later step of 10 s or more drops it.
++#[derive(Default)]
++pub struct ClockSync {
++    offset: Option<f64>,
++    marker: u64,
++    next_save: f64,
++}
++impl ClockSync {
++    /// `(confirmed, epoch_to_remember)`: the caller publishes `confirmed` as
++    /// the clocks event's valid flag and saves the epoch when present.
++    pub fn update(
++        &mut self,
++        wall: f64,
++        boot: f64,
++        gps_epoch: Option<f64>,
++        marker: u64,
++    ) -> (bool, Option<u64>) {
++        let marker_seconds = marker as f64 / 1e9;
++        // /run is reset at boot. Do not reuse the same marker after an
++        // unexplained clock step, even if the new date is in range.
++        let network = marker > 0
++            && marker != self.marker
++            && -2.0 <= wall - marker_seconds
++            && wall - marker_seconds <= boot + 2.0;
++        if marker != 0 {
++            self.marker = marker;
++        }
++        let gps = gps_epoch.is_some_and(|epoch| (wall - epoch).abs() < 10.0);
++        if network || gps {
++            self.offset = Some(wall - boot);
++        }
++        let Some(offset) = self.offset else {
++            return (false, None);
++        };
++        if (wall - boot - offset).abs() >= 10.0 {
++            self.offset = None;
++            return (false, None);
++        }
++        let mut save = None;
++        if boot >= self.next_save {
++            self.next_save = boot + 300.0;
++            save = Some(wall.trunc() as u64);
++        }
++        (true, save)
++    }
++}
++
++/// `/run/systemd/timesync/synchronized` modification time in nanoseconds,
++/// or 0 when absent.
++pub fn network_marker(path: &Path) -> u64 {
++    fs::metadata(path)
++        .and_then(|metadata| metadata.modified())
++        .ok()
++        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
++        .and_then(|duration| u64::try_from(duration.as_nanos()).ok())
++        .unwrap_or(0)
++}
++
++/// Atomically keep the offline clock floor outside Git and Params.
++pub fn remember_epoch(path: &Path, epoch: u64) -> std::io::Result<()> {
++    if let Some(parent) = path.parent() {
++        fs::create_dir_all(parent)?;
++    }
++    let temporary = path.with_file_name(format!(".last_synced_epoch.{}", std::process::id()));
++    fs::write(&temporary, epoch.to_string())?;
++    fs::rename(temporary, path)
++}
++
+ pub trait Clock {
+     fn wall_nanos(&self) -> Result<u64, Error>;
+     fn monotonic(&self) -> Result<u64, Error>;
+diff --git a/rust/crates/timed/src/runtime.rs b/rust/crates/timed/src/runtime.rs
+index 7669a77802..5b3f4a15f6 100644
+--- a/rust/crates/timed/src/runtime.rs
++++ b/rust/crates/timed/src/runtime.rs
+@@ -1,8 +1,12 @@
+ use crate::{
+-    clock::{self, Clock},
++    clock::{self, Clock, ClockSync},
+     timezone::{self, Internet, Services},
+     wire, Error,
+ };
++use openpilot_logging::{
++    log_site,
++    record::{Level, Record},
++};
+ use openpilot_messaging::{
+     runtime::{PubMaster, SubMaster},
+     state::Options,
+@@ -17,14 +21,14 @@ pub struct State {
+     pub last_timezone_attempt: u64,
+ }
+ impl State {
+-    /// Called after clocks publication, preserving the original side-effect order.
+-    pub fn step(
++    /// Local timezone lookup, after the clocks publication as in `timed.py`.
++    pub fn timezone(
+         &mut self,
+         gps: wire::Gps,
++        usable: bool,
+         host: &mut Host<'_>,
+         stop: &AtomicBool,
+-    ) -> Result<bool, Error> {
+-        let usable = gps.usable(host.clock.monotonic()?);
++    ) -> Result<(), Error> {
+         let priority = timezone::priority(&timezone::current(&mut host.services)?);
+         if priority < timezone::priority("wifi") {
+             let interval = if priority == 0 {
+@@ -39,7 +43,7 @@ impl State {
+                     .internet
+                     .lookup_until_stopped(host.services.paths, stop);
+                 if stop.load(Ordering::Relaxed) {
+-                    return Ok(false);
++                    return Ok(());
+                 }
+                 if let Some(zone) = zone {
+                     timezone::apply(&zone, "wifi", &mut host.services)?;
+@@ -52,18 +56,7 @@ impl State {
+                 }
+             }
+         }
+-        if !usable {
+-            return Ok(false);
+-        }
+-        let epoch = gps.epoch();
+-        let local = host.clock.local(epoch)?;
+-        let (minimum, maximum) = clock::bounds(host.clock, &host.services.paths.systemd)?;
+-        if local < minimum || local > maximum {
+-            return Ok(false);
+-        }
+-        crate::set_time(epoch, host.clock, &mut host.services)?;
+-        host.clock.sleep(Duration::from_secs(10), stop);
+-        Ok(true)
++        Ok(())
+     }
+ }
+ pub struct Host<'a> {
+@@ -80,6 +73,7 @@ pub fn run(host: &mut Host<'_>, cycles: Option<u64>, stop: &AtomicBool) -> Resul
+     let mut publisher = PubMaster::for_runtime(&["clocks"])?;
+     let mut subscriber = SubMaster::for_runtime(&[service], Options::default())?;
+     let mut state = State::default();
++    let mut sync = ClockSync::default();
+     let mut remaining = cycles;
+     while !stop.load(Ordering::Relaxed) {
+         subscriber.update(Duration::from_secs(1))?;
+@@ -87,10 +81,41 @@ pub fn run(host: &mut Host<'_>, cycles: Option<u64>, stop: &AtomicBool) -> Resul
+             break;
+         }
+         let monotonic = host.clock.monotonic()?;
+-        let valid = clock::valid(host.clock, &host.services.paths.systemd)?;
++        let gps = wire::gps(&subscriber.state, service)?;
++        let gps_usable = gps.usable(monotonic);
++        let mut gps_epoch = gps_usable.then(|| gps.epoch());
++        if let Some(epoch) = gps_epoch {
++            let local = host.clock.local(epoch)?;
++            let (minimum, maximum) = clock::bounds(host.clock, &host.services.paths.systemd)?;
++            if !(minimum < local && local < maximum) {
++                gps_epoch = None;
++            }
++        }
++        if let Some(epoch) = gps_epoch {
++            crate::set_time(epoch, host.clock, &mut host.services)?;
++        }
+         let wall = host.clock.wall_nanos()?;
++        let marker = clock::network_marker(&host.services.paths.network_sync);
++        let (confirmed, save) =
++            sync.update(wall as f64 / 1e9, monotonic as f64 / 1e9, gps_epoch, marker);
++        let valid = clock::valid(host.clock, &host.services.paths.systemd)? && confirmed;
+         publisher.send("clocks", &wire::clocks(wall, monotonic, valid))?;
+-        state.step(wire::gps(&subscriber.state, service)?, host, stop)?;
++        if let Some(epoch) = save {
++            if let Err(error) = clock::remember_epoch(&host.services.paths.last_sync, epoch) {
++                host.services.logger.emit(
++                    log_site!(),
++                    Record::text(Level::Error, "timed.failed_saving_epoch".into())
++                        .with_exception(error.to_string()),
++                )?;
++            }
++        }
++        state.timezone(gps, gps_usable, host, stop)?;
++        if stop.load(Ordering::Relaxed) {
++            return Ok(());
++        }
++        if gps_epoch.is_some() {
++            host.clock.sleep(Duration::from_secs(10), stop);
++        }
+         if let Some(count) = &mut remaining {
+             *count -= 1;
+             if *count == 0 {
+@@ -100,3 +125,65 @@ pub fn run(host: &mut Host<'_>, cycles: Option<u64>, stop: &AtomicBool) -> Resul
+     }
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn clock_sync_needs_gps_or_a_fresh_network_marker_and_saves_every_five_minutes() {
++        let mut sync = ClockSync::default();
++        let (boot, wall) = (100.0, 1_760_000_000.0);
++        // A plausible wall clock without a source is not confirmed.
++        assert_eq!(sync.update(wall, boot, None, 0), (false, None));
++        // A GPS epoch within 10 s confirms the offset and remembers the epoch.
++        let (confirmed, save) = sync.update(wall, boot, Some(wall - 1.0), 3_000_000_000);
++        assert!(confirmed);
++        assert_eq!(save, Some(1_760_000_000));
++        assert_eq!(sync.update(wall + 60.0, boot + 60.0, None, 0), (true, None));
++        let (confirmed, save) = sync.update(wall + 301.0, boot + 301.0, None, 0);
++        assert!(confirmed);
++        assert_eq!(save, Some(1_760_000_301));
++        // A step of 10 s or more drops the confirmation.
++        let (confirmed, _) = sync.update(wall + 400.0, boot + 350.0, None, 0);
++        assert!(!confirmed);
++    }
++
++    #[test]
++    fn a_fresh_network_marker_confirms_the_offset_once() {
++        let mut sync = ClockSync::default();
++        let boot = 500.0;
++        let wall = 1_760_000_000.0;
++        // Marker written just now; a fresh mtime differs from the last one.
++        let marker = 1_760_000_000 * 1_000_000_000u64;
++        assert!(sync.update(wall, boot, None, marker).0);
++        // The same marker does not confirm again after the offset is lost.
++        assert!(!sync.update(wall + 20.0, boot, None, marker).0);
++        // A new marker does.
++        assert!(
++            sync.update(wall + 30.0, boot, None, marker + 30_000_000_000)
++                .0
++        );
++    }
++
++    #[test]
++    fn gps_usable_requires_valid_and_non_future_timestamps() {
++        let now = 5_000_000_000;
++        let gps = wire::Gps {
++            updated: true,
++            valid: true,
++            log_mono_time: now - 1_000_000_000,
++            has_fix: true,
++            longitude: 0.0,
++            unix_timestamp_millis: 0,
++        };
++        assert!(gps.usable(now));
++        assert!(!wire::Gps {
++            valid: false,
++            ..gps
++        }
++        .usable(now));
++        assert!(!gps.usable(now + 3_000_000_000));
++        assert!(!gps.usable(now - 2_000_000_000));
++    }
++}
+diff --git a/rust/crates/timed/src/timezone.rs b/rust/crates/timed/src/timezone.rs
+index 201ba3154d..62ce3d2120 100644
+--- a/rust/crates/timed/src/timezone.rs
++++ b/rust/crates/timed/src/timezone.rs
+@@ -19,6 +19,10 @@ pub struct Paths {
+     pub localtime: PathBuf,
+     pub zoneinfo: PathBuf,
+     pub systemd: PathBuf,
++    /// `/run/systemd/timesync/synchronized`: a network clock sync marker.
++    pub network_sync: PathBuf,
++    /// `/data/carrot/state/last_synced_epoch`: offline clock floor.
++    pub last_sync: PathBuf,
+ }
+ impl Default for Paths {
+     fn default() -> Self {
+@@ -26,6 +30,8 @@ impl Default for Paths {
+             localtime: "/data/etc/localtime".into(),
+             zoneinfo: "/usr/share/zoneinfo".into(),
+             systemd: "/lib/systemd/systemd".into(),
++            network_sync: "/run/systemd/timesync/synchronized".into(),
++            last_sync: "/data/carrot/state/last_synced_epoch".into(),
+         }
+     }
+ }
+diff --git a/rust/crates/timed/src/wire.rs b/rust/crates/timed/src/wire.rs
+index 3641a487f6..08826e1632 100644
+--- a/rust/crates/timed/src/wire.rs
++++ b/rust/crates/timed/src/wire.rs
+@@ -5,6 +5,7 @@ use openpilot_messaging::state::State;
+ #[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
+ pub struct Gps {
+     pub updated: bool,
++    pub valid: bool,
+     pub log_mono_time: u64,
+     pub has_fix: bool,
+     pub longitude: f64,
+@@ -13,7 +14,8 @@ pub struct Gps {
+ impl Gps {
+     pub fn usable(&self, now: u64) -> bool {
+         // The source divides each nanosecond timestamp into float seconds before comparing.
+-        self.updated && self.has_fix && (now as f64 / 1e9 - self.log_mono_time as f64 / 1e9) <= 2.0
++        let age = now as f64 / 1e9 - self.log_mono_time as f64 / 1e9;
++        self.updated && self.valid && self.has_fix && (0.0..=2.0).contains(&age)
+     }
+     pub fn epoch(&self) -> f64 {
+         // Matches the source's float conversion before division, including large i64 rounding.
+@@ -32,6 +34,7 @@ pub fn gps(state: &State, service: &str) -> Result<Gps, Error> {
+     };
+     Ok(Gps {
+         updated: topic.updated,
++        valid: topic.valid,
+         log_mono_time: event.get_log_mono_time(),
+         has_fix: gps.get_has_fix(),
+         longitude: gps.get_longitude(),

@@ -1,0 +1,252 @@
+diff --git a/openpilot/selfdrive/carrot/webapp/crates/server/src/upload/webhook.rs b/openpilot/selfdrive/carrot/webapp/crates/server/src/upload/webhook.rs
+index 1d26e5af06..a086010649 100644
+--- a/openpilot/selfdrive/carrot/webapp/crates/server/src/upload/webhook.rs
++++ b/openpilot/selfdrive/carrot/webapp/crates/server/src/upload/webhook.rs
+@@ -1,40 +1,22 @@
+ //! Tell the support channel about a finished transfer.
+ use super::report::Report;
+-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+ use serde_json::json;
+ use std::time::Duration;
+ 
+-/// The channel every device reports to, unless its host names another one.
+-/// The mask only keeps the address out of plain-text scans. It is no secret.
+-const CHANNEL: &str = concat!(
+-    "CxUGAhxOAkMLDhACHQALWk4DAkgCERtdGBFPBAAICBJdQ1tNFV1aU1ZSS0JeRhVY",
+-    "Vl9RVV0WHD8eGyw3CCkTJQoeGyVCJTosGiEfMhgPVwJbCwEQVxBqCQBXJQk4BB9Z",
+-    "RUEoVxYELSNfWUgCOBUiF0s4HBpsIjcyLw",
+-);
+-const MASK: &[u8] = b"carrot-log";
+ /// Discord refuses a message over 2000 characters.
+ const LIMIT: usize = 1900;
+ 
+-fn channel() -> Option<String> {
+-    let mut bytes = URL_SAFE_NO_PAD.decode(CHANNEL).ok()?;
+-    for (byte, mask) in bytes.iter_mut().zip(MASK.iter().cycle()) {
+-        *byte ^= mask;
+-    }
+-    String::from_utf8(bytes).ok()
++/// The first address the owner set. There is no built-in channel: links to logs
++/// of this port must not land in the original project's Discord.
++pub(crate) fn address(names: &[&str]) -> Option<String> {
++    names
++        .iter()
++        .find_map(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()))
++        .filter(|url| is_discord(url))
+ }
+ 
+ pub(super) fn device() -> Option<String> {
+-    let env = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
+-    let off = env("CARROT_DISCORD_WEBHOOK_DISABLE").is_some_and(|value| {
+-        matches!(
+-            value.trim().to_ascii_lowercase().as_str(),
+-            "1" | "true" | "yes" | "on"
+-        )
+-    });
+-    env("CARROT_DISCORD_WEBHOOK_URL")
+-        .or_else(|| env("DISCORD_WEBHOOK_URL"))
+-        .or_else(|| if off { None } else { channel() })
+-        .filter(|url| is_discord(url))
++    address(&["CARROT_DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL"])
+ }
+ 
+ /// A webhook of Discord itself and nothing else, however the owner wrote it.
+@@ -91,8 +73,9 @@ mod tests {
+     use super::*;
+ 
+     #[test]
+-    fn the_masked_channel_is_a_usable_address() {
+-        assert!(channel().is_some_and(|url| is_discord(&url)));
++    fn only_a_discord_webhook_the_owner_set_is_used() {
++        assert_eq!(address(&["CARROT_TEST_UNSET_WEBHOOK"]), None);
++        assert!(is_discord("https://discord.com/api/webhooks/1/token"));
+         for url in [
+             "https://discord.com.example/api/webhooks/1/token",
+             "http://discord.com/api/webhooks/1/token",
+diff --git a/rust/crates/carrot-recovery/src/support/transport/webhook.rs b/rust/crates/carrot-recovery/src/support/transport/webhook.rs
+index 464fffcc7c..705dcd208e 100644
+--- a/rust/crates/carrot-recovery/src/support/transport/webhook.rs
++++ b/rust/crates/carrot-recovery/src/support/transport/webhook.rs
+@@ -1,5 +1,4 @@
+ use super::*;
+-use base64::Engine;
+ use chrono::Local;
+ 
+ fn configured(name: &str) -> String {
+@@ -18,18 +17,7 @@ fn endpoint() -> Result<String, Error> {
+             return Ok(value);
+         }
+     }
+-    let encoded = "CxUGAhxOAlwRGQMMHQZJWFIMDF0THx0CBBASGAAdH15ZAFZTRkBdRxpLQ0BEWUVFFUYEUE4ZJA0lf0AmBhgINy1EJ39XAzlEOwNJHxwmJjUkGkYxVwFYQDVXDVQmEyYfHCI6AAZ0KjQZACAbRhIRHBMVGQwcBAY5CQ==";
+-    let bytes = base64::engine::general_purpose::STANDARD
+-        .decode(encoded)
+-        .map_err(|error| Error::Source(error.to_string()))?;
+-    let key = b"carrot-support-v1";
+-    let decoded: Vec<_> = bytes
+-        .iter()
+-        .enumerate()
+-        .map(|(index, byte)| byte ^ key[index % key.len()])
+-        .collect();
+-    let decoded = String::from_utf8(decoded).map_err(|error| Error::Source(error.to_string()))?;
+-    Ok(helpers::strip(&decoded).into())
++    Ok(String::new())
+ }
+ 
+ fn text(value: &Value, fallback: &str) -> Result<String, Error> {
+diff --git a/rust/crates/carrot-server/assets/vision_diag_defaults.rs b/rust/crates/carrot-server/assets/vision_diag_defaults.rs
+deleted file mode 100644
+index d9179e73c6..0000000000
+--- a/rust/crates/carrot-server/assets/vision_diag_defaults.rs
++++ /dev/null
+@@ -1,2 +0,0 @@
+-const DEFAULT_WEBHOOK: &str = "CxUGAhxOAlkNGhoMAV8IQQQMDF0THx0CAQwRAQABRh9AVlZQQ0NXTBREWENRW1gaVF1WVU4gPB8OYgQtQyIEDWc8CBUFNCMGFjl5OT8XJCpeQThCFgY-JRk9GWICNhsrJwcbIgoCEAQtFDgfSyI9Ql89KWRcIxM1BQ";
+-const DEFAULT_KEY: &str = "carrot-vision-log";
+diff --git a/rust/crates/carrot-server/build.rs b/rust/crates/carrot-server/build.rs
+deleted file mode 100644
+index ef7be09ced..0000000000
+--- a/rust/crates/carrot-server/build.rs
++++ /dev/null
+@@ -1,14 +0,0 @@
+-use std::{env, fs, io, path::PathBuf};
+-
+-fn main() -> io::Result<()> {
+-    let root = PathBuf::from(
+-        env::var_os("CARGO_MANIFEST_DIR").ok_or_else(|| io::Error::other("crate path missing"))?,
+-    );
+-    let output = PathBuf::from(
+-        env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("output path missing"))?,
+-    );
+-    let source = root.join("assets/vision_diag_defaults.rs");
+-    println!("cargo:rerun-if-changed={}", source.display());
+-    fs::copy(source, output.join("vision_diag_defaults.rs"))?;
+-    Ok(())
+-}
+diff --git a/rust/crates/carrot-server/src/support_terminal/webhook.rs b/rust/crates/carrot-server/src/support_terminal/webhook.rs
+index a679052994..4a0b5e1a17 100644
+--- a/rust/crates/carrot-server/src/support_terminal/webhook.rs
++++ b/rust/crates/carrot-server/src/support_terminal/webhook.rs
+@@ -4,15 +4,10 @@ use super::{
+     policy::{self, Permission},
+ };
+ use crate::{Error, Value};
+-use base64::Engine;
+ use chrono::{Local, TimeZone};
+ use num_traits::ToPrimitive;
+ 
+-const KEY: &[u8] = b"carrot-support-v1";
+-const DEFAULT: &str = concat!(
+-    "CxUGAhxOAlwRGQMMHQZJWFIMDF0THx0CBBASGAAdH15ZAFZTRkBdRxpLQ0BEWUVFFUYEUE4ZJA0lf0Am",
+-    "BhgINy1EJ39XAzlEOwNJHxwmJjUkGkYxVwFYQDVXDVQmEyYfHCI6AAZ0KjQZACAbRhIRHBMVGQwcBAY5CQ=="
+-);
++/// No built-in channel: the link and PIN go only where the owner configured.
+ fn url() -> String {
+     for name in [
+         "CARROT_SUPPORT_DISCORD_WEBHOOK_URL",
+@@ -25,25 +20,7 @@ fn url() -> String {
+             return value.into();
+         }
+     }
+-    base64::engine::general_purpose::STANDARD
+-        .decode(DEFAULT)
+-        .ok()
+-        .and_then(|bytes| {
+-            String::from_utf8(
+-                bytes
+-                    .into_iter()
+-                    .enumerate()
+-                    .map(|(index, byte)| byte ^ KEY[index % KEY.len()])
+-                    .collect(),
+-            )
+-            .ok()
+-        })
+-        .map(|value| {
+-            value
+-                .trim_matches(crate::tools::text::whitespace)
+-                .to_owned()
+-        })
+-        .unwrap_or_default()
++    String::new()
+ }
+ fn message(session: &Session, metadata: &Metadata) -> Result<Value, Error> {
+     let session = session.borrow();
+diff --git a/rust/crates/carrot-server/src/vision_diag/upload.rs b/rust/crates/carrot-server/src/vision_diag/upload.rs
+index 727e0f637a..454c4dba8c 100644
+--- a/rust/crates/carrot-server/src/vision_diag/upload.rs
++++ b/rust/crates/carrot-server/src/vision_diag/upload.rs
+@@ -7,8 +7,6 @@ use openpilot_dashcam_upload::metadata;
+ use openpilot_params::Params;
+ use std::time::Duration;
+ 
+-include!(concat!(env!("OUT_DIR"), "/vision_diag_defaults.rs"));
+-
+ pub(super) struct Upload {
+     pub bundle: String,
+     pub filename: String,
+@@ -80,7 +78,7 @@ fn url(params: Option<&Params>) -> Result<String, Error> {
+     ) {
+         return Ok(String::new());
+     }
+-    Ok(metadata::decode_obfuscated(DEFAULT_WEBHOOK, DEFAULT_KEY))
++    Ok(String::new())
+ }
+ fn result(files: &Files, outcome: Result<u16, String>, source: &str) -> Value {
+     let mut fields = vec![
+diff --git a/rust/crates/dashcam-upload/assets/source_defaults.rs b/rust/crates/dashcam-upload/assets/source_defaults.rs
+deleted file mode 100644
+index 9af7b1a5f3..0000000000
+--- a/rust/crates/dashcam-upload/assets/source_defaults.rs
++++ /dev/null
+@@ -1,2 +0,0 @@
+-const DEFAULT_WEBHOOK: &str = "CxUGAhxOAkMLDhACHQALWk4DAkgCERtdGBFPBAAICBJdQ1tNFV1aU1ZSS0JeRhVYVl9RVV0WHD8eGyw3CCkTJQoeGyVCJTosGiEfMhgPVwJbCwEQVxBqCQBXJQk4BB9ZRUEoVxYELSNfWUgCOBUiF0s4HBpsIjcyLw";
+-const DEFAULT_KEY: &str = "carrot-log";
+diff --git a/rust/crates/dashcam-upload/build.rs b/rust/crates/dashcam-upload/build.rs
+deleted file mode 100644
+index 90547e1724..0000000000
+--- a/rust/crates/dashcam-upload/build.rs
++++ /dev/null
+@@ -1,14 +0,0 @@
+-use std::{env, fs, io, path::PathBuf};
+-
+-fn main() -> io::Result<()> {
+-    let root = PathBuf::from(
+-        env::var_os("CARGO_MANIFEST_DIR").ok_or_else(|| io::Error::other("crate path missing"))?,
+-    );
+-    let output = PathBuf::from(
+-        env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("output path missing"))?,
+-    );
+-    let source = root.join("assets/source_defaults.rs");
+-    println!("cargo:rerun-if-changed={}", source.display());
+-    fs::copy(source, output.join("source_defaults.rs"))?;
+-    Ok(())
+-}
+diff --git a/rust/crates/dashcam-upload/src/metadata.rs b/rust/crates/dashcam-upload/src/metadata.rs
+index 7a66077004..6c930a621d 100644
+--- a/rust/crates/dashcam-upload/src/metadata.rs
++++ b/rust/crates/dashcam-upload/src/metadata.rs
+@@ -13,8 +13,6 @@ use std::{
+     time::{Duration, Instant},
+ };
+ 
+-include!(concat!(env!("OUT_DIR"), "/source_defaults.rs"));
+-
+ pub(crate) fn strip(value: &str) -> &str {
+     value.trim_matches(|character: char| {
+         character.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&character)
+@@ -208,15 +206,8 @@ pub fn webhook_url(
+             return value;
+         }
+     }
+-    if environment
+-        .get("CARROT_DISCORD_WEBHOOK_DISABLE")
+-        .is_some_and(|value| {
+-            ["1", "true", "yes", "on"].contains(&strip(value).to_lowercase().as_str())
+-        })
+-    {
+-        return String::new();
+-    }
+-    decode_obfuscated(DEFAULT_WEBHOOK, DEFAULT_KEY)
++    // No built-in channel: results go to Discord only when configured.
++    String::new()
+ }
+ pub fn fields(value: &Value) -> Result<Fields, Error> {
+     serde_json::from_value::<WireValue>(value.clone())
