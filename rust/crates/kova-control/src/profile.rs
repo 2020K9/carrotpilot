@@ -1,11 +1,12 @@
 //! Per-control-mode settings profiles (`ControlModeProfiles` Param).
 //!
-//! The 당근웹 도구 page and the app write the Kova switches and the Rust-only
-//! settings as plain Params. Switching `ControlMode` should also swap those
-//! settings so each controller keeps its own values:
+//! Switching `ControlMode` (`1` Rust, `2` Kova) swaps **every driving and
+//! control setting** so each controller keeps its own complete set of values
+//! (the whole `openpilot/selfdrive/carrot_settings.json` catalogue except the
+//! system/device/hardware/learned/action keys listed in [`BLACKLIST`]):
 //!
 //! ```json
-//! {"applied": 2, "kova": {"KovaLaneCentering": "0", ...}, "rust": {"LanelessCentering": "150", ...}}
+//! {"applied": 2, "kova": {"StopDistanceCarrot": "500", ...}, "rust": {"StopDistanceCarrot": "600", ...}}
 //! ```
 //!
 //! * `applied` is the `ControlMode` (`1` Rust, `2` Kova) whose settings are
@@ -13,13 +14,18 @@
 //! * First start (no marker, or an unreadable record): the record is created
 //!   with `applied` = the current `ControlMode` and **no setting is touched**,
 //!   so values the driver already has are never overwritten.
-//! * When `ControlMode` differs from `applied`: the leaving mode's managed keys
-//!   are snapshotted from Params into its map (everything the driver changed
-//!   by hand is remembered there), then the entering mode's managed keys are
-//!   written from its saved map, or the defaults below when it has none, and
-//!   `applied` is set to the new mode.
-//! * A mode only writes its own managed keys, never the other mode's
-//!   (`StopGoLongAssist` is the one shared key; its default is `2` in both).
+//! * When `ControlMode` differs from `applied`:
+//!   1. The leaving mode's every managed key in [`ALL_PROFILE_KEYS`] that has
+//!      a value is snapshotted from Params into its map (absent or empty keys
+//!      are left out, never stored as `""`).
+//!   2. The entering mode's saved map is restored verbatim. If that map is
+//!      still empty (the first switch into this mode), the current common
+//!      values stay and only the mode's recommended defaults ([`KOVA_DEFAULTS`]
+//!      / [`RUST_DEFAULTS`]) are overridden.
+//!   3. `applied` is set to the new mode.
+//! * Only keys whose value actually changes are written (`writes`), so a swap
+//!   where both profiles agree writes nothing and never stalls the 100 Hz
+//!   control loop on unnecessary `fsync`s.
 //!
 //! This module is pure: the caller reads the current values, applies `writes`
 //! through its Params and stores `record` when `write_record` is set.
@@ -31,26 +37,325 @@ use std::collections::HashMap;
 /// Param key holding the profile record (PERSISTENT, JSON).
 pub const PROFILE_KEY: &str = "ControlModeProfiles";
 
-/// Keys the Kova mode (`ControlMode` 2) manages.
-pub const KOVA_KEYS: [&str; 6] = [
+/// Every setting key that is saved and restored per control mode.
+///
+/// Built from the `params` list of `openpilot/selfdrive/carrot_settings.json`
+/// in file order, minus [`BLACKLIST`], plus the five Kova switches that live
+/// on the 당근웹 도구 page rather than in `carrot_settings.json`.
+/// `all_profile_keys_cover_carrot_settings_minus_blacklist` keeps this list in
+/// lockstep with both files.
+pub const ALL_PROFILE_KEYS: [&str; 233] = [
+    "PathOffset",
+    "CameraYawTrimDeg",
+    "NNFF",
+    "LateralTorqueCustom",
+    "LateralTorqueAccelFactor",
+    "LateralTorqueFriction",
+    "LateralTorqueKpV",
+    "LateralTorqueKiV",
+    "LateralTorqueKf",
+    "LateralTorqueKd",
+    "LateralPifApply",
+    "LatMpcPathCost",
+    "LatMpcMotionCost",
+    "LatMpcAccelCost",
+    "LatMpcJerkCost",
+    "LatMpcSteeringRateCost",
+    "LatMpcInputOffset",
+    "CustomSteerMax",
+    "CustomSteerDeltaUp",
+    "CustomSteerDeltaDown",
+    "CustomSteerDeltaUpLC",
+    "CustomSteerDeltaDownLC",
+    "SteerActuatorDelay",
+    "CenterToFrontRatio",
+    "LatSmoothSec",
+    "LatSuspendAngleDeg",
+    "CruiseOnDist",
+    "CruiseEcoControl",
+    "CruiseCoastingPercent",
+    "CarrotCruiseMode",
+    "ParallaxLaneAssist",
+    "CarrotCruiseDecel",
+    "CarrotCruiseAtcDecel",
+    "CustomSR",
+    "SteerRatioRate",
+    "CruiseMaxVals0",
+    "CruiseMaxVals1",
+    "CruiseMaxVals2",
+    "CruiseMaxVals3",
+    "CruiseMaxVals4",
+    "CruiseMaxVals5",
+    "CruiseMaxVals6",
+    "StopDistanceCarrot",
+    "AChangeCostStarting",
+    "TrafficStopDistanceAdjust",
+    "LongTuningKpV",
+    "LongTuningKf",
+    "LongTuningKiV",
+    "LongActuatorDelay",
+    "VEgoStopping",
+    "AutoCurveSpeedFactor",
+    "VehicleNaviCurveControl",
+    "VehicleNaviCurveMppControl",
+    "VehicleNaviRampCurveControl",
+    "VehicleNaviCurveSpeedFactor",
+    "VehicleNaviCurveCtrlEnd",
+    "VehicleNaviJunctionAssist",
+    "AutoTurnControl",
+    "ManualLaneChangeIndicator",
+    "ManualTurnIndicator",
+    "ModelDesireIndicator",
+    "ModelPathIndicator",
+    "AutoTurnControlRightLaneChange",
+    "AutoTurnControlSpeedTurn",
+    "AutoTurnControlTurnEnd",
+    "AutoTurnMapChange",
+    "MapCarHeading",
+    "NavModelCommand",
+    "JetlinkJoinDriving",
+    "CruiseButtonMode",
+    "ModeLimiterSync",
+    "CancelButtonMode",
+    "LfaButtonMode",
+    "CruiseSpeedUnit",
+    "CruiseButtonLongDelay",
+    "CruiseSpeedUnitBasic",
+    "CruiseSpeed1",
+    "CruiseSpeed2",
+    "CruiseSpeed3",
+    "CruiseSpeed4",
+    "CruiseSpeed5",
+    "PaddleMode",
+    "AutoCruiseControl",
+    "SoftHoldOnCancel",
+    "AutoGasTokSpeed",
+    "AutoGasCancelSpeed",
+    "AutoEngage",
+    "AlwaysLateral",
+    "AlwaysLateralMinSpeed",
+    "DisableMinSteerSpeed",
+    "DriverMonitoringEnabled",
+    "DriverMonitoringMode",
+    "CarrotVisionEnabled",
+    "MuteDoor",
+    "MuteSeatbelt",
+    "AutoSpeedUptoRoadSpeedLimit",
+    "AutoRoadSpeedAdjust",
+    "AutoGasSyncSpeed",
+    "ApplyModelSpeed",
+    "ShowDebugUI",
+    "ShowTpms",
+    "ShowPathEnd",
+    "ShowDateTime",
+    "ShowDeviceState",
+    "ShowLaneInfo",
+    "ShowRadarInfo",
+    "CarrotTireTrajectory",
+    "ShowPathMode",
+    "ShowPathColor",
+    "ShowPathColorCruiseOff",
+    "ShowPathModeLane",
+    "ShowPathColorLane",
+    "ShowPlotMode",
+    "ShowNavMap",
+    "UseLaneLineSpeed",
+    "UseLaneLineCurveSpeed",
+    "AdjustLaneOffset",
+    "LanelessCentering",
+    "LanelessCenteringAuto",
+    "JetlinkLaneChangeBoost",
+    "PocketLaneHold",
+    "TurnCurvGain",
+    "CurveCurvGain",
+    "K9LatLimitUp",
+    "K9HighTorqueNonlinearLaf",
+    "LaneChangeNeedTorque",
+    "AutoBlinkerControl",
+    "BlinkerLatchedTurn",
+    "LaneChangeLeverWait",
+    "LaneChangeDelay",
+    "LaneChangeBsd",
+    "AtcLaneChangeNoBsd",
+    "AtcLaneCount",
+    "AtcLaneChangeTime",
+    "AtcTurnPointShift",
+    "AtcMerge",
+    "AtcGapSeek",
+    "UseHiPass",
+    "ShareData",
+    "OnnxComputeMode",
+    "OnnxBsdEnabled",
+    "OnnxLaneThreshold",
+    "OnnxLaneIntervalMs",
+    "OnnxBsdThreshold",
+    "OnnxBsdSmoothingMs",
+    "OnnxBsdIntervalMs",
+    "LaneLineCheck",
+    "NooLaneLineGuard",
+    "HapticFeedbackWhenSpeedCamera",
+    "MaxAngleFrames",
+    "NaviLimitDisplay",
+    "EnableRadarTracks",
+    "RadarTrackFlip",
+    "RadarCutInLoadShed",
+    "EnableCornerRadar",
+    "SoundLanguageSetting",
+    "SoundVolumeAdjust",
+    "SoundVolumeAdjustEngage",
+    "CruiseGapLevels",
+    "TFollowGap1",
+    "TFollowGap2",
+    "TFollowGap3",
+    "TFollowGap4",
+    "LeadAccelResponse",
+    "LeadAccelResponseTF1",
+    "LeadAccelResponseTF2",
+    "LeadAccelResponseTF3",
+    "LeadAccelResponseTF4",
+    "SpeedTFFactor",
+    "DynamicTFollowLC",
+    "TFollowDecelBoost",
+    "StopGoLongAssist",
+    "StopGoStopStrength",
+    "StopGoStartStrength",
+    "AutoCurveSpeedLowerLimit",
+    "AutoCurveSpeedTurnLowerLimit",
+    "StoppingAccel",
+    "MyDrivingMode",
+    "MyDrivingModeAuto",
+    "LeadBrakeLights",
+    "SignalAssistMode",
+    "NooSignalStop",
+    "ModelVSignalDecel",
+    "NooLightVision",
+    "TrafficLightDetectMode",
+    "AutoNaviRearCameraHoldDistance",
+    "AutoNaviSpeedCtrlEnd",
+    "AutoNaviSpeedCtrlMode",
+    "VehicleNaviCanControl",
+    "VehicleNaviSchoolZoneControl",
+    "VehicleNaviDecelCancel",
+    "VehicleNaviDecelCancelBox",
+    "VehicleNaviDecelCancelMobileZone",
+    "VehicleNaviDecelCancelBump",
+    "VehicleNaviDecelCancelUnknown",
+    "VehicleNaviDecelCancelEarlyWarning",
+    "VehicleNaviSectionAvgControl",
+    "VehicleSpeedCameraControlMode",
+    "VehicleSpeedCameraDistanceTime",
+    "AutoRoadSpeedLimitOffset",
+    "AutoNaviSpeedBumpTime",
+    "AutoNaviSpeedBumpSpeed",
+    "AutoNaviSpeedBumpEndDistance",
+    "AutoNaviSpeedDecelRate",
+    "AutoNaviCountDownMode",
+    "TurnSpeedControlMode",
+    "MapTurnSpeedFactor",
+    "AutoNaviSpeedSafetyFactor",
+    "ShowCustomBrightness",
+    "ShowModelView",
+    "ShowCameraWithCluster",
+    "ClusterHud",
+    "ClusterHudMirror",
+    "ClusterHudDebug",
+    "JetsonHudFps",
+    "ClusterHudBrightness",
+    "ClusterHudOrientation",
+    "ClusterHudEncoder",
+    "ClusterHudTheme",
+    "ClusterNaviMapTheme",
+    "ClusterNaviMapType",
+    "ClusterNaviMapFps",
+    "ClusterHudScreenMode",
+    "ClusterHudPanelLayout",
+    "ClusterHudRadarInfo",
+    "ClusterHudRadarDisplay",
+    "ClusterHudRadarSourceColor",
+    "ClusterHudCameraViewMode",
     "KovaLaneCentering",
     "KovaLowSpeedCentering",
     "KovaCurveSlowdown",
     "KovaApproachSlowdown",
     "KovaLaunchProfile",
-    "StopGoLongAssist",
 ];
 
-/// Keys the Rust mode (`ControlMode` 1) manages.
-pub const RUST_KEYS: [&str; 5] = [
-    "LanelessCentering",
-    "LanelessCenteringAuto",
-    "JetlinkLaneChangeBoost",
-    "StopGoLongAssist",
-    "StopGoStartStrength",
+/// Keys that are deliberately **not** managed per control mode.
+///
+/// * self / recursion: `ControlMode`, `ControlModeProfiles`
+/// * system, device, network, security or unique values: `CarrotWebMode`,
+///   `HotspotOnBoot`, `GithubSshKeys`, `DongleId`, `RecordRoadCam`,
+///   `MaxTimeOffroadMin`, `UseWideCamera`, `SoftwareMenu`
+/// * learned values and reset / button-test action triggers:
+///   `LiveTorqueParameters`, `KovaLaneCenteringLearned`,
+///   `LanelessCenteringLearned`, `SteeringLearnReset`, `CruiseButtonTest1..3`
+/// * not PERSISTENT in `params_keys.h` (volatile test/view flags):
+///   `CanfdBlinkerTest`, `ClassicCgwBlinkerTest`, `CanfdBlinkerKickTest`,
+///   `CanfdBvmView`
+/// * vehicle interface / attached hardware configuration (never mode
+///   dependent, dangerous to rewrite on a switch): `SpeedFromPCM`,
+///   `HyundaiCameraSCC`, `IsLdwsCar`, `HDPuse`, `CanfdHDA2`,
+///   `HyundaiCanfdClusterDirectTx`, `ClassicCgwBlinker`, `CanfdBlinker*`
+///   (persistent ones), `CanfdDebug`, `CanfdBvmAltTime`, `CanfdBvmReverse`,
+///   `CommaPedalEnabled`, `HardwareC3xLite`, the six `Tesla*` flags and the
+///   three `Ccnc*` cluster flags.
+pub const BLACKLIST: [&str; 47] = [
+    // self / recursion
+    "ControlMode",
+    "ControlModeProfiles",
+    // system / device / network / security / unique
+    "CarrotWebMode",
+    "HotspotOnBoot",
+    "GithubSshKeys",
+    "DongleId",
+    "RecordRoadCam",
+    "MaxTimeOffroadMin",
+    "UseWideCamera",
+    "SoftwareMenu",
+    // learned values, reset and button-test action triggers
+    "LiveTorqueParameters",
+    "KovaLaneCenteringLearned",
+    "LanelessCenteringLearned",
+    "SteeringLearnReset",
+    "CruiseButtonTest1",
+    "CruiseButtonTest2",
+    "CruiseButtonTest3",
+    // not PERSISTENT in params_keys.h (volatile test / view flags)
+    "CanfdBlinkerTest",
+    "ClassicCgwBlinkerTest",
+    "CanfdBlinkerKickTest",
+    "CanfdBvmView",
+    // vehicle interface / attached hardware configuration
+    "SpeedFromPCM",
+    "HyundaiCameraSCC",
+    "IsLdwsCar",
+    "HDPuse",
+    "CanfdHDA2",
+    "HyundaiCanfdClusterDirectTx",
+    "ClassicCgwBlinker",
+    "CanfdBlinkerControl",
+    "CanfdBlinkerKick",
+    "CanfdBlinkerKickMode",
+    "CanfdBlinkerKickNoLever",
+    "CanfdBlinkerKickNoStock",
+    "CanfdDebug",
+    "CanfdBvmAltTime",
+    "CanfdBvmReverse",
+    "CommaPedalEnabled",
+    "HardwareC3xLite",
+    "TeslaAutoTurnSignals",
+    "TeslaAutoSpeedLimit",
+    "TeslaCanTrafficStop",
+    "TeslaManualLaneSignals",
+    "TeslaModelDesireSignals",
+    "TeslaModelPathSignals",
+    "CcncClusterDisplay",
+    "CcncFrontRadarSide",
+    "CcncTrafficBackground",
 ];
 
-/// Kova profile used when no Kova profile has been saved yet.
+/// Kova defaults applied on the first switch into Kova (no saved Kova profile
+/// yet). Every other managed key keeps its current common value.
 pub const KOVA_DEFAULTS: [(&str, &str); 6] = [
     ("KovaLaneCentering", "1"),
     ("KovaLowSpeedCentering", "1"),
@@ -60,7 +365,8 @@ pub const KOVA_DEFAULTS: [(&str, &str); 6] = [
     ("StopGoLongAssist", "2"),
 ];
 
-/// Rust profile used when no Rust profile has been saved yet.
+/// Rust defaults applied on the first switch into Rust (no saved Rust profile
+/// yet). Every other managed key keeps its current common value.
 pub const RUST_DEFAULTS: [(&str, &str); 5] = [
     ("LanelessCentering", "150"),
     ("LanelessCenteringAuto", "0"),
@@ -108,10 +414,7 @@ impl Mode {
     }
 
     pub fn keys(self) -> &'static [&'static str] {
-        match self {
-            Self::Rust => &RUST_KEYS,
-            Self::Kova => &KOVA_KEYS,
-        }
+        &ALL_PROFILE_KEYS
     }
 
     pub fn defaults(self) -> &'static [(&'static str, &'static str)] {
@@ -141,7 +444,8 @@ pub struct Swap {
     pub write_record: bool,
     /// The complete JSON value of `ControlModeProfiles`.
     pub record: String,
-    /// Setting values to write, in order (empty on first start or no change).
+    /// Settings that actually change, in order (empty on first start, no
+    /// change, or when every value already matches).
     pub writes: Vec<(&'static str, String)>,
 }
 
@@ -201,6 +505,21 @@ fn parse(text: Option<&str>) -> Option<Record> {
     })
 }
 
+/// Text form of a stored profile value; `None` for anything that is not a
+/// scalar (such keys are treated as absent, never written as `""`).
+fn value_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(flag) => Some(if *flag {
+            "1".to_owned()
+        } else {
+            "0".to_owned()
+        }),
+        _ => None,
+    }
+}
+
 /// Plans the profile sync for `mode` (`ControlMode` as read now).
 ///
 /// `stored` is the current text of `ControlModeProfiles`; `current` reads the
@@ -242,26 +561,43 @@ pub fn swap(
             writes: Vec::new(),
         };
     };
-    // 1. Snapshot what the leaving mode has right now (the driver's edits).
-    for key in old.keys() {
-        match current(key) {
+    // 1. Snapshot every managed key the leaving mode has right now. A key
+    //    without a value (or an empty one) is left out of the map instead of
+    //    stored as "", so a restore never writes an empty string.
+    for key in ALL_PROFILE_KEYS {
+        match current(key).filter(|value| !value.is_empty()) {
             Some(value) => {
-                record.map_mut(old).insert((*key).to_owned(), Value::String(value));
+                record
+                    .map_mut(old)
+                    .insert(key.to_owned(), Value::String(value));
             }
             None => {
-                record.map_mut(old).remove(*key);
+                record.map_mut(old).remove(key);
             }
         }
     }
-    // 2. Write the entering mode's saved profile, or its defaults.
+    // 2. Entering mode: restore its saved map verbatim, or on the first
+    //    switch into it keep the common values and override only its defaults.
+    let saved = record.map(mode).clone();
     let mut writes = Vec::new();
-    for (key, default) in mode.defaults() {
-        let value = record
-            .map(mode)
-            .get(*key)
-            .and_then(Value::as_str)
-            .map_or_else(|| (*default).to_owned(), str::to_owned);
-        writes.push((*key, value));
+    if saved.is_empty() {
+        for (key, default) in mode.defaults() {
+            if current(key).as_deref() != Some(*default) {
+                writes.push((*key, (*default).to_owned()));
+            }
+        }
+    } else {
+        for key in ALL_PROFILE_KEYS {
+            let Some(value) = saved.get(key).and_then(value_text) else {
+                continue;
+            };
+            if value.is_empty() {
+                continue;
+            }
+            if current(key).as_deref() != Some(value.as_str()) {
+                writes.push((key, value));
+            }
+        }
     }
     record.applied = mode.as_param();
     Swap {
@@ -285,6 +621,7 @@ pub fn swap_map(
 mod tests {
     use super::*;
     use crate::ControlMode;
+    use std::collections::BTreeSet;
 
     /// A minimal Params double: text values plus the stored record.
     #[derive(Default)]
@@ -328,6 +665,7 @@ mod tests {
             ("KovaLaneCentering", "0"),
             ("LanelessCentering", "120"),
             ("StopGoStartStrength", "7"),
+            ("StopDistanceCarrot", "500"),
         ]);
         let before: Vec<_> = store.values.clone().into_iter().collect();
         let swap = store.sync(ControlMode::Rust);
@@ -360,13 +698,23 @@ mod tests {
         assert!(first.write_record);
         let second = store.sync(ControlMode::Rust);
         assert!(!second.switched);
-        assert!(!second.write_record, "no rewrite while the mode is unchanged");
+        assert!(
+            !second.write_record,
+            "no rewrite while the mode is unchanged"
+        );
         assert!(second.writes.is_empty());
     }
 
     #[test]
     fn a_corrupt_or_incomplete_record_is_a_first_start() {
-        for text in ["", "not json", "{}", "{\"applied\":3}", "{\"applied\":\"x\"}", "[]"] {
+        for text in [
+            "",
+            "not json",
+            "{}",
+            "{\"applied\":3}",
+            "{\"applied\":\"x\"}",
+            "[]",
+        ] {
             let mut values = Store::with(&[("KovaLaneCentering", "0")]).values;
             values.insert(PROFILE_KEY, text.to_owned());
             let mut store = Store { values };
@@ -374,132 +722,249 @@ mod tests {
             assert!(!swap.switched, "{text}");
             assert!(swap.write_record, "{text}");
             assert!(swap.writes.is_empty(), "{text}");
-            assert_eq!(store.get("KovaLaneCentering").as_deref(), Some("0"), "{text}");
+            assert_eq!(
+                store.get("KovaLaneCentering").as_deref(),
+                Some("0"),
+                "{text}"
+            );
             let record: Value = serde_json::from_str(&swap.record).unwrap();
             assert_eq!(record["applied"], 2, "{text}");
         }
     }
 
     #[test]
-    fn kova_to_rust_snapshots_kova_and_restores_rust_defaults() {
+    fn first_kova_to_rust_switch_keeps_common_values_and_applies_rust_defaults() {
         let mut store = Store::with(&[
-            ("KovaLaneCentering", "0"),
-            ("KovaCurveSlowdown", "1"),
-            ("StopGoLongAssist", "1"),
+            ("StopDistanceCarrot", "500"),
+            ("TFollowGap1", "70"),
+            ("CustomSteerMax", "409"),
+            ("KovaLaneCentering", "1"),
         ]);
-        // First start in Kova mode: record only.
         store.sync(ControlMode::Kova);
-        // Switch to Rust: Kova values are snapshotted, Rust defaults written.
         let swap = store.sync(ControlMode::Rust);
         assert!(swap.switched);
-        let writes: HashMap<_, _> = swap.writes.iter().cloned().collect();
+        // Current common values carry over untouched on the first switch.
+        assert_eq!(store.get("StopDistanceCarrot").as_deref(), Some("500"));
+        assert_eq!(store.get("TFollowGap1").as_deref(), Some("70"));
+        assert_eq!(store.get("CustomSteerMax").as_deref(), Some("409"));
+        assert_eq!(store.get("KovaLaneCentering").as_deref(), Some("1"));
+        // Rust recommended defaults are overridden.
+        for (key, expected) in [
+            ("LanelessCentering", "150"),
+            ("LanelessCenteringAuto", "0"),
+            ("JetlinkLaneChangeBoost", "150"),
+            ("StopGoLongAssist", "2"),
+            ("StopGoStartStrength", "5"),
+        ] {
+            assert_eq!(store.get(key).as_deref(), Some(expected), "{key}");
+            assert!(swap
+                .writes
+                .iter()
+                .any(|(name, value)| *name == key && value == expected));
+        }
+        // Only the defaults that differed from the current value were written.
+        let written: BTreeSet<_> = swap.writes.iter().map(|(key, _)| *key).collect();
         assert_eq!(
-            writes.keys().copied().collect::<std::collections::BTreeSet<_>>(),
-            RUST_KEYS.into_iter().collect::<std::collections::BTreeSet<_>>()
+            written,
+            BTreeSet::from([
+                "LanelessCentering",
+                "LanelessCenteringAuto",
+                "JetlinkLaneChangeBoost",
+                "StopGoLongAssist",
+                "StopGoStartStrength"
+            ])
         );
-        assert_eq!(store.get("LanelessCentering").as_deref(), Some("150"));
-        assert_eq!(store.get("LanelessCenteringAuto").as_deref(), Some("0"));
-        assert_eq!(store.get("JetlinkLaneChangeBoost").as_deref(), Some("150"));
-        assert_eq!(store.get("StopGoLongAssist").as_deref(), Some("2"));
-        assert_eq!(store.get("StopGoStartStrength").as_deref(), Some("5"));
-        // Kova-only keys were not written by the Rust profile.
-        assert_eq!(store.get("KovaLaneCentering").as_deref(), Some("0"));
-        assert_eq!(store.get("KovaCurveSlowdown").as_deref(), Some("1"));
+        // The leaving Kova profile recorded every value Kova had.
         let record: Value = serde_json::from_str(&store.values[PROFILE_KEY]).unwrap();
         assert_eq!(record["applied"], 1);
-        assert_eq!(record["kova"]["KovaLaneCentering"], "0");
-        assert_eq!(record["kova"]["StopGoLongAssist"], "1");
+        assert_eq!(record["kova"]["StopDistanceCarrot"], "500");
+        assert_eq!(record["kova"]["TFollowGap1"], "70");
+        assert_eq!(record["kova"]["CustomSteerMax"], "409");
+        assert_eq!(record["kova"]["KovaLaneCentering"], "1");
     }
 
     #[test]
-    fn saved_rust_values_are_restored_after_a_round_trip_with_edits() {
-        // Start in Rust with the driver's own values.
+    fn a_round_trip_restores_every_settings_value_of_each_mode() {
         let mut store = Store::with(&[
+            ("StopDistanceCarrot", "500"),
+            ("TFollowGap1", "70"),
+            ("CustomSteerMax", "409"),
+            ("KovaLaneCentering", "1"),
+            ("KovaLowSpeedCentering", "1"),
+            ("KovaCurveSlowdown", "1"),
+            ("KovaApproachSlowdown", "0"),
+            ("KovaLaunchProfile", "0"),
+            ("StopGoLongAssist", "2"),
+        ]);
+        store.sync(ControlMode::Kova); // first start: marker only
+        store.sync(ControlMode::Rust); // 2 -> 1: Kova snapshot, Rust defaults
+
+        // The driver tunes Rust mode differently.
+        for (key, value) in [
+            ("StopDistanceCarrot", "600"),
+            ("TFollowGap1", "110"),
+            ("CustomSteerMax", "380"),
             ("LanelessCentering", "120"),
             ("LanelessCenteringAuto", "1"),
             ("JetlinkLaneChangeBoost", "90"),
-            ("StopGoLongAssist", "0"),
             ("StopGoStartStrength", "3"),
-            ("KovaLaneCentering", "0"), // stale Kova value from an older build
-        ]);
-        store.sync(ControlMode::Rust);
+            ("StopGoLongAssist", "1"),
+        ] {
+            store.values.insert(key, value.to_owned());
+        }
+        assert!(!store.sync(ControlMode::Rust).switched);
 
-        // Rust -> Kova: Rust snapshot kept, Kova defaults applied.
+        // 1 -> 2: Rust is snapshotted and Kova's own values come back.
         let swap = store.sync(ControlMode::Kova);
         assert!(swap.switched);
+        assert_eq!(store.get("StopDistanceCarrot").as_deref(), Some("500"));
+        assert_eq!(store.get("TFollowGap1").as_deref(), Some("70"));
+        assert_eq!(store.get("CustomSteerMax").as_deref(), Some("409"));
         assert_eq!(store.get("KovaLaneCentering").as_deref(), Some("1"));
-        assert_eq!(store.get("KovaLowSpeedCentering").as_deref(), Some("1"));
-        assert_eq!(store.get("KovaCurveSlowdown").as_deref(), Some("1"));
-        assert_eq!(store.get("KovaApproachSlowdown").as_deref(), Some("0"));
-        assert_eq!(store.get("KovaLaunchProfile").as_deref(), Some("0"));
         assert_eq!(store.get("StopGoLongAssist").as_deref(), Some("2"));
-        // Rust-only keys untouched while in Kova.
-        assert_eq!(store.get("LanelessCentering").as_deref(), Some("120"));
-        assert_eq!(store.get("LanelessCenteringAuto").as_deref(), Some("1"));
-        assert_eq!(store.get("JetlinkLaneChangeBoost").as_deref(), Some("90"));
-        assert_eq!(store.get("StopGoStartStrength").as_deref(), Some("3"));
         let record: Value = serde_json::from_str(&store.values[PROFILE_KEY]).unwrap();
         assert_eq!(record["applied"], 2);
+        assert_eq!(record["rust"]["StopDistanceCarrot"], "600");
+        assert_eq!(record["rust"]["TFollowGap1"], "110");
+        assert_eq!(record["rust"]["CustomSteerMax"], "380");
         assert_eq!(record["rust"]["LanelessCentering"], "120");
+        assert_eq!(record["rust"]["StopGoLongAssist"], "1");
         assert_eq!(record["rust"]["StopGoStartStrength"], "3");
-        assert_eq!(record["rust"]["StopGoLongAssist"], "0");
 
-        // The driver switches two Kova settings by hand in the web page.
-        store.values.insert("KovaLaneCentering", "0".into());
-        store.values.insert("KovaLaunchProfile", "1".into());
-        // Plain use in the same mode writes nothing.
+        // The driver edits a Kova switch in Kova mode.
+        store.values.insert("KovaLaneCentering", "0".to_owned());
+        store.values.insert("KovaLaunchProfile", "1".to_owned());
         assert!(!store.sync(ControlMode::Kova).write_record);
 
-        // Kova -> Rust: the edited Kova values are snapshotted, the Rust
-        // values the driver had come back exactly.
+        // 2 -> 1: every Rust value returns exactly, including the Kova switch
+        // value that was present while in Rust.
         let swap = store.sync(ControlMode::Rust);
         assert!(swap.switched);
+        assert_eq!(store.get("StopDistanceCarrot").as_deref(), Some("600"));
+        assert_eq!(store.get("TFollowGap1").as_deref(), Some("110"));
+        assert_eq!(store.get("CustomSteerMax").as_deref(), Some("380"));
         assert_eq!(store.get("LanelessCentering").as_deref(), Some("120"));
         assert_eq!(store.get("LanelessCenteringAuto").as_deref(), Some("1"));
         assert_eq!(store.get("JetlinkLaneChangeBoost").as_deref(), Some("90"));
-        assert_eq!(store.get("StopGoLongAssist").as_deref(), Some("0"));
         assert_eq!(store.get("StopGoStartStrength").as_deref(), Some("3"));
-        // Kova-only keys left as they were.
-        assert_eq!(store.get("KovaLaneCentering").as_deref(), Some("0"));
-        assert_eq!(store.get("KovaLaunchProfile").as_deref(), Some("1"));
+        assert_eq!(store.get("StopGoLongAssist").as_deref(), Some("1"));
+        assert_eq!(store.get("KovaLaneCentering").as_deref(), Some("1"));
         let record: Value = serde_json::from_str(&store.values[PROFILE_KEY]).unwrap();
         assert_eq!(record["applied"], 1);
         assert_eq!(record["kova"]["KovaLaneCentering"], "0");
         assert_eq!(record["kova"]["KovaLaunchProfile"], "1");
+        assert_eq!(record["kova"]["StopDistanceCarrot"], "500");
 
-        // Rust -> Kova again: the edited Kova values come back, not the
-        // defaults.
-        let swap = store.sync(ControlMode::Kova);
-        assert!(swap.switched);
+        // 1 -> 2 again: the edited Kova values come back, 500/70/409 intact.
+        assert!(store.sync(ControlMode::Kova).switched);
+        assert_eq!(store.get("StopDistanceCarrot").as_deref(), Some("500"));
+        assert_eq!(store.get("TFollowGap1").as_deref(), Some("70"));
+        assert_eq!(store.get("CustomSteerMax").as_deref(), Some("409"));
         assert_eq!(store.get("KovaLaneCentering").as_deref(), Some("0"));
-        assert_eq!(store.get("KovaLowSpeedCentering").as_deref(), Some("1"));
-        assert_eq!(store.get("KovaCurveSlowdown").as_deref(), Some("1"));
-        assert_eq!(store.get("KovaApproachSlowdown").as_deref(), Some("0"));
         assert_eq!(store.get("KovaLaunchProfile").as_deref(), Some("1"));
         assert_eq!(store.get("StopGoLongAssist").as_deref(), Some("2"));
 
-        // And back once more: Rust still has the driver's own values.
-        store.sync(ControlMode::Rust);
+        // And one more 2 -> 1: Rust still holds 600/110/380.
+        assert!(store.sync(ControlMode::Rust).switched);
+        assert_eq!(store.get("StopDistanceCarrot").as_deref(), Some("600"));
+        assert_eq!(store.get("TFollowGap1").as_deref(), Some("110"));
+        assert_eq!(store.get("CustomSteerMax").as_deref(), Some("380"));
         assert_eq!(store.get("LanelessCentering").as_deref(), Some("120"));
-        assert_eq!(store.get("StopGoLongAssist").as_deref(), Some("0"));
-        assert_eq!(store.get("StopGoStartStrength").as_deref(), Some("3"));
     }
 
     #[test]
-    fn a_missing_key_in_the_leaving_mode_restores_the_default_not_a_stale_value() {
-        // Rust had StopGoStartStrength="3" saved; on the next Rust session the
-        // key is gone (cleared), so leaving Rust again must not bring "3" back.
-        let mut store = Store::with(&[("StopGoStartStrength", "3")]);
-        store.sync(ControlMode::Rust);
+    fn unchanged_values_are_never_written() {
+        // Every setting already equals what the entering mode would write.
+        let mut store = Store::with(&[
+            ("LanelessCentering", "150"),
+            ("LanelessCenteringAuto", "0"),
+            ("JetlinkLaneChangeBoost", "150"),
+            ("StopGoLongAssist", "2"),
+            ("StopGoStartStrength", "5"),
+            ("KovaLaneCentering", "1"),
+            ("KovaLowSpeedCentering", "1"),
+            ("KovaCurveSlowdown", "1"),
+            ("KovaApproachSlowdown", "0"),
+            ("KovaLaunchProfile", "0"),
+            ("StopDistanceCarrot", "500"),
+        ]);
         store.sync(ControlMode::Kova);
-        store.values.remove("StopGoStartStrength");
-        store.sync(ControlMode::Rust);
-        assert_eq!(store.get("StopGoStartStrength").as_deref(), Some("3"));
-        // Remove it while in Rust and go around again: the snapshot drops it.
-        store.values.remove("StopGoStartStrength");
+        let swap = store.sync(ControlMode::Rust);
+        assert!(swap.switched && swap.write_record);
+        assert!(
+            swap.writes.is_empty(),
+            "defaults already matched: {:?}",
+            swap.writes
+        );
+        let swap = store.sync(ControlMode::Kova);
+        assert!(swap.switched && swap.write_record);
+        assert!(
+            swap.writes.is_empty(),
+            "restored values already matched: {:?}",
+            swap.writes
+        );
+    }
+
+    #[test]
+    fn only_the_values_that_change_are_written_on_a_restore() {
+        let mut store = Store::default();
+        for key in ALL_PROFILE_KEYS {
+            store.values.insert(key, "7".to_owned());
+        }
+        for &(key, value) in KOVA_DEFAULTS.iter().chain(RUST_DEFAULTS.iter()) {
+            store.values.insert(key, value.to_owned());
+        }
+        store.sync(ControlMode::Kova); // marker only
+        let swap = store.sync(ControlMode::Rust); // snapshot Kova, override Rust defaults
+        assert!(swap.writes.is_empty(), "{:?}", swap.writes);
+        // Change exactly two settings in Rust.
+        store.values.insert("StopDistanceCarrot", "600".to_owned());
+        store.values.insert("TFollowGap1", "110".to_owned());
+        let swap = store.sync(ControlMode::Kova);
+        assert!(swap.switched);
+        // Every other key is identical between the Rust state and the Kova
+        // profile snapshot (both taken from the same store), so only the two
+        // edited values need a write.
+        let changed: BTreeSet<_> = swap.writes.iter().map(|(key, _)| *key).collect();
+        assert_eq!(
+            changed,
+            BTreeSet::from(["StopDistanceCarrot", "TFollowGap1"])
+        );
+        assert_eq!(store.get("StopDistanceCarrot").as_deref(), Some("7"));
+        assert_eq!(store.get("TFollowGap1").as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn missing_keys_are_omitted_and_never_restored_as_empty_strings() {
+        let mut store = Store::with(&[("StopDistanceCarrot", "500")]);
         store.sync(ControlMode::Kova);
         store.sync(ControlMode::Rust);
-        assert_eq!(store.get("StopGoStartStrength").as_deref(), Some("5"));
+        let record: Value = serde_json::from_str(&store.values[PROFILE_KEY]).unwrap();
+        // The Kova snapshot holds only the one value that existed then.
+        assert_eq!(record["kova"].as_object().unwrap().len(), 1);
+        assert!(record["kova"]["StopDistanceCarrot"] == "500");
+        assert!(record["kova"].get("KovaApproachSlowdown").is_none());
+
+        // A key the Kova snapshot never had must not be clobbered with "".
+        store.values.insert("KovaApproachSlowdown", "1".to_owned());
+        let swap = store.sync(ControlMode::Kova);
+        assert!(swap.switched);
+        assert!(!swap
+            .writes
+            .iter()
+            .any(|(key, _)| *key == "KovaApproachSlowdown"));
+        assert!(swap.writes.iter().all(|(_, value)| !value.is_empty()));
+        assert_eq!(store.get("KovaApproachSlowdown").as_deref(), Some("1"));
+        let record: Value = serde_json::from_str(&store.values[PROFILE_KEY]).unwrap();
+        for name in ["kova", "rust"] {
+            for (key, value) in record[name].as_object().unwrap() {
+                assert_eq!(
+                    value.as_str().map(str::is_empty),
+                    Some(false),
+                    "{name}.{key}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -529,11 +994,9 @@ mod tests {
 
     #[test]
     fn the_record_round_trips_through_json() {
-        let swap = swap(
-            None,
-            ControlMode::Rust,
-            |_| panic!("first start must not read any value"),
-        );
+        let swap = swap(None, ControlMode::Rust, |_| {
+            panic!("first start must not read any value")
+        });
         let parsed: Value = serde_json::from_str(&swap.record).unwrap();
         assert_eq!(parsed["applied"], 1);
         assert_eq!(parsed["kova"].as_object().unwrap().len(), 0);
@@ -546,5 +1009,140 @@ mod tests {
         assert!(swap.switched);
         let record: Value = serde_json::from_str(&swap.record).unwrap();
         assert_eq!(record["kova"]["KovaLaneCentering"], "0");
+    }
+
+    #[test]
+    fn the_profile_record_stays_small_for_every_key() {
+        let mut store = Store::default();
+        for key in ALL_PROFILE_KEYS {
+            store.values.insert(key, "123".to_owned());
+        }
+        store.sync(ControlMode::Kova);
+        store.sync(ControlMode::Rust);
+        store.sync(ControlMode::Kova);
+        let record = store.get(PROFILE_KEY).unwrap();
+        let parsed: Value = serde_json::from_str(&record).unwrap();
+        assert_eq!(
+            parsed["kova"].as_object().unwrap().len(),
+            ALL_PROFILE_KEYS.len()
+        );
+        assert_eq!(
+            parsed["rust"].as_object().unwrap().len(),
+            ALL_PROFILE_KEYS.len()
+        );
+        eprintln!(
+            "ControlModeProfiles JSON with {} keys per mode: {} bytes (kova {} + rust {})",
+            ALL_PROFILE_KEYS.len(),
+            record.len(),
+            parsed["kova"].to_string().len(),
+            parsed["rust"].to_string().len()
+        );
+        // A few KB per mode, comfortably below any Param size concern.
+        assert!(
+            record.len() > 2_000 && record.len() < 64 * 1024,
+            "{}",
+            record.len()
+        );
+    }
+
+    #[test]
+    fn all_profile_keys_cover_carrot_settings_minus_blacklist() {
+        // No duplicate or blacklisted key may be managed.
+        let unique: BTreeSet<_> = ALL_PROFILE_KEYS.iter().copied().collect();
+        assert_eq!(unique.len(), ALL_PROFILE_KEYS.len());
+        for key in BLACKLIST {
+            assert!(!ALL_PROFILE_KEYS.contains(&key), "{key} is blacklisted");
+        }
+        assert!(ALL_PROFILE_KEYS.len() >= 200, "{}", ALL_PROFILE_KEYS.len());
+
+        // Every key required by the brief is on the managed list.
+        for key in [
+            "KovaLaneCentering",
+            "KovaLowSpeedCentering",
+            "KovaCurveSlowdown",
+            "KovaApproachSlowdown",
+            "KovaLaunchProfile",
+            "LanelessCentering",
+            "LanelessCenteringAuto",
+            "JetlinkLaneChangeBoost",
+            "StopGoLongAssist",
+            "StopGoStartStrength",
+            "StopDistanceCarrot",
+            "TFollowGap1",
+            "CustomSteerMax",
+        ] {
+            assert!(ALL_PROFILE_KEYS.contains(&key), "{key} must be managed");
+        }
+        for (key, _) in KOVA_DEFAULTS.iter().chain(RUST_DEFAULTS.iter()) {
+            assert!(
+                ALL_PROFILE_KEYS.contains(key),
+                "{key} default is not managed"
+            );
+        }
+
+        // Every carrot_settings.json param is either managed or blacklisted.
+        const CARROT_SETTINGS: &str =
+            include_str!("../../../../openpilot/selfdrive/carrot_settings.json");
+        let settings: Value = serde_json::from_str(CARROT_SETTINGS).unwrap();
+        let params = settings["params"].as_array().unwrap();
+        let mut from_settings = 0usize;
+        for item in params {
+            let name = item["name"].as_str().unwrap();
+            let managed = ALL_PROFILE_KEYS.contains(&name);
+            let blocked = BLACKLIST.contains(&name);
+            assert!(
+                managed ^ blocked,
+                "{name}: managed={managed} blocked={blocked}"
+            );
+            if managed {
+                from_settings += 1;
+            }
+        }
+        // The five Kova switches are not in carrot_settings.json.
+        assert_eq!(ALL_PROFILE_KEYS.len(), from_settings + 5);
+
+        // Everything managed is PERSISTENT in params_keys.h; the volatile
+        // carrot settings keys are blacklisted instead.
+        const PARAMS_KEYS: &str = include_str!("../../../../openpilot/common/params_keys.h");
+        let persistent = |key: &str| -> Option<bool> {
+            let quoted = format!("\"{key}\"");
+            PARAMS_KEYS.lines().find_map(|line| {
+                let index = line.find(&quoted)?;
+                let rest = &line[index + quoted.len()..];
+                let rest = rest.trim_start();
+                if !rest.starts_with(", {") {
+                    return None;
+                }
+                Some(rest.contains("PERSISTENT"))
+            })
+        };
+        for key in ALL_PROFILE_KEYS {
+            assert_eq!(persistent(key), Some(true), "{key} is not PERSISTENT");
+        }
+        for key in [
+            "CanfdBlinkerTest",
+            "ClassicCgwBlinkerTest",
+            "CanfdBlinkerKickTest",
+            "CanfdBvmView",
+        ] {
+            assert_eq!(persistent(key), Some(false), "{key}");
+            assert!(BLACKLIST.contains(&key), "{key}");
+        }
+        // Self/recursion, learned and device/security keys are blacklisted.
+        for key in [
+            "ControlMode",
+            "ControlModeProfiles",
+            "CarrotWebMode",
+            "HotspotOnBoot",
+            "GithubSshKeys",
+            "DongleId",
+            "LiveTorqueParameters",
+            "KovaLaneCenteringLearned",
+            "SteeringLearnReset",
+            "LanelessCenteringLearned",
+        ] {
+            assert!(BLACKLIST.contains(&key), "{key}");
+            assert!(!ALL_PROFILE_KEYS.contains(&key), "{key}");
+        }
     }
 }
