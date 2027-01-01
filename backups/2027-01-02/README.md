@@ -48,10 +48,11 @@
 | webapp `carrot-web --lib` 전체 | 330 passed, 10 failed — 모두 샌드박스 pty/proc/python 경로 환경 시험 |
 | webapp 프리빌드 검증 `validate-0103.py` | **ERRORS: NONE** |
 
-- ARM64 프리빌드 CI: workflow `Rust prebuild ARM64`, run https://github.com/2020K9/carrotpilot/actions/runs/53190355420 (head `408c7eaf73`; 첫 실행 53188987970은 bootlog identifier 호출 3→2인자 컴파일 오류로 실패, `408c7eaf73`에서 수정). 결과·릴리스 태그는 완료 후 이 문서에 반영 예정.
+- ARM64 프리빌드 CI: workflow `Rust prebuild ARM64`, run https://github.com/2020K9/carrotpilot/actions/runs/53190355420 (head `408c7eaf73`) → **completed / success** (2027-01-02 05:20 KST). 첫 실행 53188987970은 bootlog `identifier` 3→2인자 컴파일 오류로 실패, `408c7eaf73`에서 수정.
+- 게시 릴리스: **`rust-prebuilt-408c7eaf73b4`** — "Rust prebuilt 408c7eaf73b4 (20.8-carrot-k9)", prerelease, target `408c7eaf73b4e44d52e7cc6a3d7fde9f20a124bd`, **에셋 91개**, 총 204,839,640B. https://github.com/2020K9/carrotpilot/releases/tag/rust-prebuilt-408c7eaf73b4
 
 ## 롤백 방법
 
 1. **코드 되돌리기**: `git revert 408c7eaf73 63547f23c2 1595381256 981decf349 20d10681a7 0cd7f59f64 5cfc3168d3 deb03ea11b` (역순 적용) 또는 `git checkout 8e3371fdc56aa853a002c9cb6719fbf4d26088e1 -- <영역 경로>`로 base 파일 복원.
 2. **영역별**: 각 `NOTE.md`의 되돌리기 절과 `before/` 원본 사용.
-3. **기기 롤백**: 직전 릴리스 `rust-prebuilt-8e3371fdc56a`(에셋 91개)가 GitHub Releases에 남아 있어 이전 프리빌드로 복귀 가능. `rust` 브랜치를 base로 강제 되돌리는 대신 revert 커밋을 권장(이력 보존·CI 재빌드).
+3. **기기 롤백**: 직전 릴리스 `rust-prebuilt-8e3371fdc56a`(에셋 91개)가 GitHub Releases에 남아 있어 이전 프리빌드로 복귀 가능. 새 릴리스는 `rust-prebuilt-408c7eaf73b4`(에셋 91개, 204,839,640B). `rust` 브랜치를 base로 강제 되돌리는 대신 revert 커밋을 권장(이력 보존·CI 재빌드).

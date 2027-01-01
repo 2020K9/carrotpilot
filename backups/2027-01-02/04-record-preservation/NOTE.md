@@ -10,4 +10,4 @@
   - **statsd**: `daemon.rs` — 파일 10,000개면 Connect(`COMMA_CONNECT_ENABLED=1`) 또는 심볼릭 링크 디렉터리는 회전 안 함; 아니면 `<8hex>_<digits>` 일반파일(nlink=1)을 mtime 오래된 순으로 1%(100개) 삭제, 빈 출력은 회전 안 함. 시험 3개 추가.
   - **carrot-server**: `params.rs backup_excluded`에 같은 5키 추가, `dashcam/selectors.rs recording_clock`(xattr 검증) + `dashcam/catalog.rs`가 미디어 end>0일 때만 xattr start/end로 보정(캐시는 미디어 end만).
 - 검증: `openpilot-loggerd` **12 passed**, `openpilot-timed` **3 passed**, `openpilot-runtime-launcher` **7 passed**, `openpilot-statsd` **3 passed**, `openpilot-carrot-server --lib` **56 passed**, webapp `carrot-platform` **96 passed / 1 failed**(실패는 기존 `/proc/1/comm` 환경 시험), webapp `carrot-web upload::` **23 passed**.
-- 되돌리기: `git revert 981decf349` 또는 `before/` 파일 복원(신규 `route_clock.rs`는 삭제).
+- 되돌리기: `git revert 408c7eaf73 981decf349` 또는 `before/` 파일 복원(신규 `route_clock.rs`는 삭제).

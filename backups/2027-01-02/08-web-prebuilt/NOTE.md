@@ -8,4 +8,4 @@
   - `selector.sha256`, `build-id` 갱신.
 - 검증: `validate-0103.py` → **ERRORS: NONE**.
 - 대용량 바이너리(`package/carrot-web`, 정적 자산)는 중복 보관하지 않고 해시·매니페스트만 기록. 이전 값은 `before/`, 새 값은 `after/`.
-- 되돌리기: `git revert 63547f23c2` 또는 이전 릴리스 `rust-prebuilt-8e3371fdc56a`(91자산, 롤백용 GitHub Releases에 유지) 사용. `before/`의 release/manifest/selector/build-id와 git 이전 커밋의 `package/carrot-web`(sha256 위 base)으로 복원 가능.
+- 되돌리기: `git revert 63547f23c2` 또는 이전 릴리스 `rust-prebuilt-8e3371fdc56a`(91자산, 롤백용 GitHub Releases에 유지) 사용. 새 ARM64 프리빌드 릴리스는 `rust-prebuilt-408c7eaf73b4`(CMake/CI 성공, 에셋 91개, 204,839,640B). `before/`의 release/manifest/selector/build-id와 git 이전 커밋의 `package/carrot-web`(sha256 위 base)으로 복원 가능.
