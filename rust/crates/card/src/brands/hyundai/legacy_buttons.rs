@@ -1,4 +1,5 @@
 use super::{
+    parameters::setting_int,
     parser_inputs::Channel,
     state::State,
     state_fields::{buttons, byte, extend, CRUISE_BUTTONS},
@@ -67,14 +68,16 @@ pub fn update(state: &mut State, now: u64) -> Result<Vec<(bool, Type)>, Error> {
     // cruise main off. Track the edge even when main wins, so a held switch
     // cannot cancel on the next frame.
     let mut limiter_pressed = false;
-    if state.mode_limiter_sync && state.config.longitudinal && !state.capabilities.alt_cruise_button
-    {
+    if state.config.longitudinal && !state.capabilities.alt_cruise_button {
         let values = state
             .inputs
             .all(Channel::Pt, "CLU11", "CF_Clu_SldMainSW", now)?;
         let mut down = state.sld_main_down;
-        limiter_pressed = limiter_edge(&values, &mut down);
+        let edge = limiter_edge(&values, &mut down);
         state.sld_main_down = down;
+        // Read on the press itself, so a saved change applies to the next MODE
+        // press without restarting card and without polling the disk.
+        limiter_pressed = edge && setting_int(&state.settings, "ModeLimiterSync")? == 1;
     }
     if previous_main == 0 && current_main != 0 {
         state.main_enabled = !state.main_enabled;

@@ -11,6 +11,8 @@ mod api;
 mod artifact;
 #[cfg(feature = "native-skip-miri")]
 mod capsule;
+#[cfg(all(test, feature = "native-skip-miri"))]
+pub(crate) mod fake;
 #[cfg(feature = "native-skip-miri")]
 pub use capsule::Acados;
 

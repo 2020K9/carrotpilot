@@ -53,7 +53,9 @@ fn status_from(params: &Params) -> ControlModeStatus {
 #[cfg(unix)]
 impl SettingsSource {
     fn control_writer(&self) -> Result<carrot_platform::SettingsWriter, ErrorCode> {
-        let root = self.writer(Writer::Settings).ok_or(ErrorCode::Unavailable)?;
+        let root = self
+            .writer(Writer::Settings)
+            .ok_or(ErrorCode::Unavailable)?;
         carrot_platform::SettingsWriter::open(&root.dir, &root.prefix)
             .map_err(|_| ErrorCode::Unavailable)
     }
@@ -103,6 +105,12 @@ impl SettingsSource {
         self.write_control(|writer| {
             writer
                 .remove_param(LEARNED_KEY)
+                .map_err(|_| ErrorCode::Unavailable)?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| ErrorCode::Unavailable)?;
+            writer
+                .put_param("KovaLaneCenteringReset", &now.as_nanos().to_string())
                 .map_err(|_| ErrorCode::Unavailable)
         })
     }
@@ -115,8 +123,12 @@ impl SettingsSource {
         id: &str,
         expected: &str,
     ) -> Result<(), ErrorCode> {
-        use carrot_platform::models::{INTERNAL_DRIVING, InternalDriving, internal_bundle_available};
-        let root = self.writer(Writer::Settings).ok_or(ErrorCode::Unavailable)?;
+        use carrot_platform::models::{
+            INTERNAL_DRIVING, InternalDriving, internal_bundle_available,
+        };
+        let root = self
+            .writer(Writer::Settings)
+            .ok_or(ErrorCode::Unavailable)?;
         let writer = carrot_platform::SettingsWriter::open(&root.dir, &root.prefix)
             .map_err(|_| ErrorCode::Unavailable)?;
         let params = writer.params();

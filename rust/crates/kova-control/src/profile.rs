@@ -299,7 +299,7 @@ pub const ALL_PROFILE_KEYS: [&str; 233] = [
 ///   (persistent ones), `CanfdDebug`, `CanfdBvmAltTime`, `CanfdBvmReverse`,
 ///   `CommaPedalEnabled`, `HardwareC3xLite`, the six `Tesla*` flags and the
 ///   three `Ccnc*` cluster flags.
-pub const BLACKLIST: [&str; 47] = [
+pub const BLACKLIST: [&str; 48] = [
     // self / recursion
     "ControlMode",
     "ControlModeProfiles",
@@ -315,6 +315,7 @@ pub const BLACKLIST: [&str; 47] = [
     // learned values, reset and button-test action triggers
     "LiveTorqueParameters",
     "KovaLaneCenteringLearned",
+    "KovaLaneCenteringReset",
     "LanelessCenteringLearned",
     "SteeringLearnReset",
     "CruiseButtonTest1",

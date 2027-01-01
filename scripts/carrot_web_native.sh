@@ -130,6 +130,10 @@ supervise() {
     wait_child "$!"
   done
   if [[ -n $child ]]; then wait_child "$child"; fi
+  # A TERM/INT stop is a deliberate hand-over (for example a CarrotWebMode
+  # switch or a restart), not a failed start: exit cleanly instead of
+  # starting the Legacy watchdog behind the caller's back.
+  return 0
 }
 
 # Sourced by the regular watchdog so restart.sh can still stop the owner.

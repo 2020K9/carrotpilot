@@ -4,6 +4,7 @@ use super::{
     flags as f,
     legacy_acc::{self, LegacyAccInput, LegacySccMessages},
     legacy_steering::{self, LkasInput},
+    parameters::setting_int,
     state::State,
     wire::Values,
     Error,
@@ -24,8 +25,12 @@ pub fn messages(
     let cs = state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
     let hud = cc.get_hud_control()?;
     // NaviLimitDisplay: computed once for both the 50 Hz SCC11 and 20 Hz
-    // LFAHDA_MFC outputs (carrot carcontroller.py).
+    // LFAHDA_MFC outputs (carrot carcontroller.py). The car layout is fixed in
+    // ext_flags; the option itself is read live here so turning it off or on
+    // changes the very next SCC11/LFAHDA_MFC frame without a restart. Off
+    // returns (0, None), which leaves the radar's SCC11 value untouched.
     let navi_enabled = config.ext_flags & f::ext::NAVI_LIMIT_DISPLAY != 0
+        && setting_int(&state.settings, "NaviLimitDisplay")? == 1
         && config.flags & f::CAMERA_SCC != 0
         && config.flags & f::SEND_LFA != 0
         && config.longitudinal

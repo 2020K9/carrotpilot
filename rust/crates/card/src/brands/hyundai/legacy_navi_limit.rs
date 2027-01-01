@@ -213,6 +213,24 @@ mod tests {
     }
 
     #[test]
+    fn option_off_applies_on_the_next_frame_and_on_again_clears_hysteresis() {
+        // controller_legacy reads NaviLimitDisplay every frame and passes it
+        // as `enabled`. Off keeps the radar's SCC11 value (None) and clears
+        // the holding state, so turning it back on starts fresh.
+        let mut cs = CarState::new();
+        assert_eq!(cs.display(70., true), (0, Some(2)));
+        assert!(cs.navi.holding);
+        assert_eq!(cs.display(70., false), (0, None));
+        assert!(!cs.navi.holding);
+        cs.speed = 66.5;
+        // Fresh 2 km/h margin in white instead of the old 5 km/h holding one.
+        assert_eq!(cs.display(70., true), (0, Some(1)));
+        // The road limit stays cached while off, so on returns immediately.
+        cs.speed = 80.;
+        assert_eq!(cs.display(70., true), (0, Some(2)));
+    }
+
+    #[test]
     fn slower_lead_during_camera_slowdown_is_white_with_hysteresis() {
         let mut cs = CarState::new();
         cs.speed = 67.;

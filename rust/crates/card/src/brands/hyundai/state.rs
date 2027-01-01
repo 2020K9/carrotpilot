@@ -53,8 +53,6 @@ pub struct State {
     pub metric: bool,
     pub main_enabled: bool,
     pub manual_main_off: bool,
-    /// `ModeLimiterSync` (legacy CAN): MODE selects the stock limiter, cruise main off.
-    pub mode_limiter_sync: bool,
     /// Last `CLU11 CF_Clu_SldMainSW` state, for the limiter press edge.
     pub sld_main_down: bool,
     /// `NaviLimitDisplay`: stock navigation limit for the cluster AUTO colour.
@@ -116,7 +114,6 @@ impl State {
             &settings,
         )?;
         let main_enabled = setting_int(&settings, "AutoEngage")? == 2;
-        let mode_limiter_sync = setting_int(&settings, "ModeLimiterSync")? == 1;
         let (gear_message, gear_signal) = if config.flags & f::CANFD != 0 {
             (config.gear_message(), "GEAR")
         } else if config.flags & (f::HYBRID | f::EV) != 0 {
@@ -177,7 +174,6 @@ impl State {
             metric: false,
             main_enabled,
             manual_main_off: false,
-            mode_limiter_sync,
             sld_main_down: false,
             navi_limit: Default::default(),
             gear_shifter: GearShifter::Drive,

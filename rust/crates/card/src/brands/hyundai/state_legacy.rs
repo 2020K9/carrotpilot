@@ -240,7 +240,9 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
         false
     };
     // NaviLimitDisplay (carrot 17106c5a25): the road limit the cluster AUTO
-    // colour follows, with or without a speed camera.
+    // colour follows, with or without a speed camera. Kept fresh whenever the
+    // car layout supports it so the live option switch in controller_legacy
+    // already has the current limit on the frame it turns on.
     if state.config.ext_flags & f::ext::NAVI_LIMIT_DISPLAY != 0 {
         let limit = pt(state, ("Navi_HU", "SpeedLim_Nav_Clu"), now)?;
         state.navi_limit.road_limit =
