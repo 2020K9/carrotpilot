@@ -65,14 +65,16 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
     });
     // NaviLimitDisplay (carrot 17106c5a25): classic CAN camera SCC with
     // openpilot longitudinal, the 8-byte 0x544 (Navi_HU) and 0x420 (SCC11)
-    // frames and the 4-byte 0x485 (LFAHDA_MFC). Read at fingerprint time.
+    // frames and the 4-byte 0x485 (LFAHDA_MFC). Only this fixed car layout is
+    // recorded here; the user's NaviLimitDisplay option is read live on every
+    // frame (state_legacy.rs / controller_legacy.rs) so toggling it needs no
+    // restart and never touches the panda safety configuration.
     if detection.longitudinal
         && detection.flags & flags::CAMERA_SCC != 0
         && detection.flags & flags::CANFD == 0
         && super::bus::size(input.fingerprints, 0, 0x544) == Some(8)
         && super::bus::size(input.fingerprints, 2, 0x420) == Some(8)
         && super::bus::size(input.fingerprints, 2, 0x485) == Some(4)
-        && setting_int(input.settings, "NaviLimitDisplay")? == 1
     {
         detection.ext_flags |= flags::ext::NAVI_LIMIT_DISPLAY;
     }
@@ -308,10 +310,14 @@ mod navi_limit_display_tests {
     }
 
     #[test]
-    fn classic_profile_needs_option_camera_and_frame_sizes() {
+    fn classic_profile_is_recorded_without_the_option() {
+        // The fixed classic layout marks the car as capable; the saved option
+        // is read live while driving, so its value at fingerprint time does
+        // not change the recorded CarParams. Camera SCC and frame sizes still
+        // decide whether the feature can run at all.
         let fp = classic(8, Some(8), Some(4));
         assert!(run(&fp, 1, 1));
-        assert!(!run(&fp, 0, 1));
+        assert!(run(&fp, 0, 1));
         assert!(!run(&fp, 1, 0));
         assert!(!run(&classic(8, Some(8), Some(8)), 1, 1));
         assert!(!run(&classic(4, Some(8), Some(4)), 1, 1));
