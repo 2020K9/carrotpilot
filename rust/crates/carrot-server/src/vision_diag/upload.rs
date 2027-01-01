@@ -7,8 +7,6 @@ use openpilot_dashcam_upload::metadata;
 use openpilot_params::Params;
 use std::time::Duration;
 
-include!(concat!(env!("OUT_DIR"), "/vision_diag_defaults.rs"));
-
 pub(super) struct Upload {
     pub bundle: String,
     pub filename: String,
@@ -80,7 +78,7 @@ fn url(params: Option<&Params>) -> Result<String, Error> {
     ) {
         return Ok(String::new());
     }
-    Ok(metadata::decode_obfuscated(DEFAULT_WEBHOOK, DEFAULT_KEY))
+    Ok(String::new())
 }
 fn result(files: &Files, outcome: Result<u16, String>, source: &str) -> Value {
     let mut fields = vec![
