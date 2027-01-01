@@ -1,19 +1,20 @@
 {
  "version": 1,
- "updated_at": "2027-01-01T14:50:35+09:00",
+ "updated_at": "2027-01-01T20:15:01+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "c6a23a5b35e193b30a289dc9956b4cfa2c3f219c",
-   "rust": "8ec87c65ee2b151a0a25bfa7d98b72311baf6308"
+   "rust": "8ec87c65ee2b151a0a25bfa7d98b72311baf6308",
+   "codex/immediate-settings-8ec87c-20270101": "5bc26716199dd61b83d083749801b0e5b68db923"
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
-   "bin9208/carrot-rust-dev": "c949144234f59a7d64fb4c48ddf343489f62ea46",
+   "bin9208/carrot-rust-dev": "b414bbaeb0384121b76ac9f29ebb52c81bd3d825",
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "04eef61231293ed013ab22057578ad73e9604de8",
-   "happymaj11r/carrot-wip-model_selector": "e4689aecfb97a447b8390d5e3483d9be68991877",
+   "carrot-wip": "dd7c9eba230b3dc90dab19d1ee031e90b1145851",
+   "happymaj11r/carrot-wip-model_selector": "72bc79b6549bea017ddae2a49e4b300d8a728cbd",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
@@ -118,7 +119,7 @@
    "codex/md-upstream-sync": "ea4e07188c1805450b09e3a711df711dbece46f8",
    "dev": "482215f882ddb3c6ee702ba2bf883e7a2569bb09",
    "dev-md": "102caa849c2afe7eef08ea50c604555032a74680",
-   "prebuilt/carrot-rust-dev": "c949144234f59a7d64fb4c48ddf343489f62ea46",
+   "prebuilt/carrot-rust-dev": "b414bbaeb0384121b76ac9f29ebb52c81bd3d825",
    "prebuilt/md": "e86b7f66ac10d3810db270475e463ac8cbe68d73",
    "prebuilt/md-1219": "2c6728c653d457cdd2525a427f625346200a6f74",
    "prebuilt/md-extra-inputs": "1e0c1296cd5def8e1e6379635566c9b179a111ce",
@@ -184,7 +185,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2027-01-01T14:50:34+09:00",
+  "updated_at": "2027-01-01T20:15:01+09:00",
   "runs": {
    "53096386833": {
     "notified": "completed",
