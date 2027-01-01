@@ -1,9 +1,9 @@
 //! Kova longitudinal adapter for plannerd (Param `ControlMode` = 2).
 //!
-//! `ControlMode` is re-read while the car is stopped with the cruise off, so a
-//! choice in the 당근웹 도구 page applies without a restart then (while
-//! engaged or moving it waits for the next stopped, cruise-off frame; `sync_mode`).
-//! In Kova mode the planner keeps its ACADOS MPC,
+//! `ControlMode` is re-read every 4 frames (0.04 s), whatever the cruise or
+//! the car's speed, so a choice in the 당근웹 도구 page applies at once
+//! (`sync_mode`); the mode settings profile is swapped by controlsd on the
+//! same `ControlMode` change. In Kova mode the planner keeps its ACADOS MPC,
 //! lead handling, stop-line signals and carrot cruise/navigation, and adds the
 //! KovaPilot pieces, each with its own 당근웹 도구 switch read at the same
 //! start (every piece is gated on Kova mode: in Rust mode this adapter does
@@ -636,20 +636,11 @@ fn t_follow(personality: KovaPersonality) -> f64 {
     openpilot_kova_control::follow_boost::t_follow(personality)
 }
 
-/// Re-reads `ControlMode` and the Kova switches while the car is stopped with
-/// the cruise off (`safe`), so a choice in the 당근웹 도구 page applies without
-/// a restart. Any other state leaves the running controller untouched: a
-/// switch while engaged or moving could jump the plan, so it waits for the
-/// next stopped, cruise-off frame. Returns Ok(true) when the adapter was
+/// Re-reads `ControlMode` and the Kova switches. Called every 4 frames
+/// (0.04 s) regardless of the cruise or the car's speed, so a change in the
+/// 당근웹 도구 page applies at once. Returns Ok(true) when the adapter was
 /// replaced (`Some(Kova)` <-> `None`, or a changed switch set).
-pub fn sync_mode(
-    kova: &mut Option<Kova>,
-    params: &mut impl Parameters,
-    safe: bool,
-) -> Result<bool, Error> {
-    if !safe {
-        return Ok(false);
-    }
+pub fn sync_mode(kova: &mut Option<Kova>, params: &mut impl Parameters) -> Result<bool, Error> {
     let text = params.text(openpilot_kova_control::PARAM_KEY)?;
     let mode = openpilot_kova_control::ControlMode::from_text(text.as_deref().unwrap_or("1"));
     let desired = if mode.is_kova() {
@@ -1140,31 +1131,24 @@ mod tests {
     }
 
     #[test]
-    fn the_control_mode_switches_only_while_cruise_is_off_and_stopped() {
+    fn the_control_mode_switches_at_once_without_waiting_for_a_stop() {
         let mut params = Settings::with(&[("ControlMode", "2")]);
         let mut kova: Option<Kova> = None;
-        // Not safe (engaged or moving): held, nothing changes.
-        assert!(!sync_mode(&mut kova, &mut params, false).unwrap());
-        assert!(kova.is_none());
-        // Stopped and cruise off: switches at once, and the adapter is fresh.
-        assert!(sync_mode(&mut kova, &mut params, true).unwrap());
+        // The switch applies on the very next sync, whatever the car is doing.
+        assert!(sync_mode(&mut kova, &mut params).unwrap());
         assert_eq!(kova.as_ref().unwrap().switches(), Switches::default());
-        assert!(!sync_mode(&mut kova, &mut params, true).unwrap());
-        // A sub-switch change waits for the safe frame, then reinitialises.
+        assert!(!sync_mode(&mut kova, &mut params).unwrap());
+        // A sub-switch change reinitialises at once.
         params.values.insert(CURVE_SWITCH, "0".into());
-        assert!(!sync_mode(&mut kova, &mut params, false).unwrap());
-        assert!(kova.as_ref().unwrap().switches().curve);
-        assert!(sync_mode(&mut kova, &mut params, true).unwrap());
+        assert!(sync_mode(&mut kova, &mut params).unwrap());
         assert!(!kova.as_ref().unwrap().switches().curve);
-        // Back to Rust: the adapter is dropped, only on a safe frame.
+        // Back to Rust: the adapter is dropped.
         params.values.insert("ControlMode", "1".into());
-        assert!(!sync_mode(&mut kova, &mut params, false).unwrap());
-        assert!(kova.is_some());
-        assert!(sync_mode(&mut kova, &mut params, true).unwrap());
+        assert!(sync_mode(&mut kova, &mut params).unwrap());
         assert!(kova.is_none());
         // A loose text is the Rust default the web page shows.
         params.values.insert("ControlMode", "2junk".into());
-        assert!(!sync_mode(&mut kova, &mut params, true).unwrap());
+        assert!(!sync_mode(&mut kova, &mut params).unwrap());
         assert!(kova.is_none());
     }
 }

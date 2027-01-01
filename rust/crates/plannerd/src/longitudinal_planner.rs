@@ -108,7 +108,7 @@ pub struct LongitudinalPlanner {
     pub(crate) rolling_relief: f64,
     /// carrot-wip `lead_margin.LeadMargin`: same-lane radar follow trim.
     pub(crate) lead_margin: crate::lead_margin::LeadMargin,
-    /// Frame counter for the stopped-cruise-off ControlMode re-read.
+    /// Frame counter for the 0.04 s ControlMode re-read.
     pub(crate) kova_sync_frame: u64,
     queue_follow: crate::queue_follow::QueueFollow,
 }

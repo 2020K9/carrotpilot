@@ -155,7 +155,7 @@ pub struct Controls {
     pub lead_entry: Option<openpilot_control_policy::lead_entry::LeadEntryPreview>,
     /// Last `SteeringLearnReset` token seen from carrot web (re-read every frame).
     pub learn_reset_seen: Option<String>,
-    /// Frame counter for the stopped-cruise-off ControlMode re-read.
+    /// Frame counter for the 0.2 s ControlMode re-read.
     pub kova_sync_frame: u64,
     /// Always-on steering minimum speed pause state (`AlwaysLateralMinSpeed`).
     pub always_min_speed: AlwaysMinSpeed,
@@ -199,8 +199,8 @@ impl Controls {
         let lateral = Lateral::new(&config, &interface, params)?;
         let vm = VehicleModel::new(config.physical.clone());
         let physical_hold = crate::physical_hold::HoldReader::new(&config);
-        // ControlMode is read once here: a change in the web Tools page applies
-        // from the next start. None in Rust mode (the default).
+        // The starting controller (None in Rust mode, the default); the 0.2 s
+        // sync_mode re-read switches it whenever ControlMode changes.
         let kova = crate::kova::Kova::new(&config, params)?;
         Ok(Self {
             config,
@@ -269,13 +269,12 @@ impl Controls {
     ) -> Result<Command, Error> {
         self.check_learn_reset(params)?;
         self.update_pose(input);
-        // ControlMode / 코바 세부 스위치: 크루즈를 끄고 정차한 프레임에서만 다시
-        // 읽어 재부팅 없이 전환한다 (주행·크루즈 중에는 다음 정차·해제까지 보류).
+        // ControlMode / 코바 세부 스위치: 정차·크루즈 여부와 관계없이 20프레임(0.2초)마다
+        // 다시 읽어 모드가 바뀌면 그 자리에서 제어기를 교체한다. 모드가 바뀌면 먼저
+        // ControlModeProfiles로 그 모드의 설정 프로필(코바/러스트)을 스왑한다.
         self.kova_sync_frame = self.kova_sync_frame.wrapping_add(1);
-        let kova_safe =
-            !input.selfdrive.enabled && (input.car.standstill || input.car.speed.abs() < 0.1);
-        if kova_safe && self.kova_sync_frame.is_multiple_of(20) {
-            crate::kova::sync_mode(&mut self.kova, &self.config, params, true)?;
+        if self.kova_sync_frame.is_multiple_of(20) {
+            crate::kova::sync_mode(&mut self.kova, &self.config, params)?;
         }
         let cs = &input.car;
         let lateral_ready = self.lateral_startup.update(input.startup_inputs());

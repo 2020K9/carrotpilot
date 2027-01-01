@@ -4,15 +4,18 @@
 //! The switch is the `ControlMode` Param (set from the 당근웹 도구 page):
 //! `1` = the normal Rust controller (`ControlMode::Rust`, the default) and
 //! `2` = the Kova controller (`ControlMode::Kova`). Both controlsd and
-//! plannerd read it once when they start, so a choice made while parked takes
-//! effect from the next start. Only the exact text `1` / `2` counts (after
-//! trimming): `2.0`, `2junk` or any other value is the Rust default, as the
-//! web page shows it (`ControlMode::from_text`).
+//! plannerd re-read it at run time (controlsd every 20 frames, plannerd every
+//! 4 frames) and replace their controller at once, without waiting for a stop
+//! or the next start. Only the exact text `1` / `2` counts (after trimming):
+//! `2.0`, `2junk` or any other value is the Rust default, as the web page
+//! shows it (`ControlMode::from_text`).
 //!
 //! The five 당근웹 tools switches (`KovaLaneCentering`, `KovaLowSpeedCentering`,
-//! `KovaCurveSlowdown`, `KovaApproachSlowdown`, `KovaLaunchProfile`) are read
-//! at the same start and turn the matching Kova piece off independently; they
-//! matter only in Kova mode and leave the Rust controller untouched.
+//! `KovaCurveSlowdown`, `KovaApproachSlowdown`, `KovaLaunchProfile`) turn the
+//! matching Kova piece off independently; they matter only in Kova mode and
+//! leave the Rust controller untouched. On a `ControlMode` change the
+//! `profile` module swaps the settings of the two modes (`ControlModeProfiles`:
+//! each mode keeps its own values, with the defaults in `profile.rs`).
 //!
 //! The modules are a faithful line-by-line port of the KovaPilot sources named
 //! in each module header; they only compute numbers and never touch car
@@ -28,6 +31,7 @@ pub mod free_accel;
 pub mod launch;
 pub mod lead_restart;
 pub mod personality;
+pub mod profile;
 pub mod stand_creep;
 pub mod stop_go;
 

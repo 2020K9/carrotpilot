@@ -32,15 +32,16 @@ impl LongitudinalPlanner {
         signals: Option<&mut dyn crate::carrot::SignalSource>,
     ) -> Result<Option<i32>, Error> {
         let signal_owner = signals.is_some();
-        // ControlMode / 코바 세부 스위치: 크루즈를 끄고 정차한 프레임에서만 다시
-        // 읽어 재부팅 없이 전환한다 (주행·크루즈 중에는 다음 정차·해제까지 보류).
+        // ControlMode / 코바 세부 스위치: 정차·크루즈 여부와 관계없이 4프레임(0.04초)마다
+        // 다시 읽어 모드가 바뀌면 그 자리에서 제어기를 교체한다. 모드 전환 때는
+        // StopGoLongAssist / StopGoStartStrength가 40프레임 주기를 기다리지 않도록
+        // 바로 다시 읽는다.
         self.kova_sync_frame = self.kova_sync_frame.wrapping_add(1);
-        let kova_car = input.carrot.car;
-        let kova_safe = !input.enabled && (kova_car.standstill || kova_car.v_ego.abs() < 0.1);
-        if kova_safe && self.kova_sync_frame.is_multiple_of(4) {
-            if crate::kova::sync_mode(&mut self.kova, parameters, true)? {
-                self.queue_follow = crate::queue_follow::QueueFollow::default();
-            }
+        if self.kova_sync_frame.is_multiple_of(4)
+            && crate::kova::sync_mode(&mut self.kova, parameters)?
+        {
+            self.queue_follow = crate::queue_follow::QueueFollow::default();
+            carrot.refresh_stop_go(parameters)?;
         }
         self.coasting_param_time += self.dt;
         if self.coasting_param_time >= 1. {

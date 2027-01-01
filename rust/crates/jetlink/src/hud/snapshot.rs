@@ -513,6 +513,7 @@ impl Builder {
         }
         let mut record = Map::new();
         record.insert("version".into(), json!(1));
+        record.insert("schema".into(), json!(2));
         record.insert("sent".into(), json!(now));
         record.insert("events".into(), Value::Object(self.cached.clone()));
         record.insert("params".into(), Value::Object(self.settings.clone()));

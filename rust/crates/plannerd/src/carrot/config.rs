@@ -128,6 +128,21 @@ impl CarrotPlanner {
         Ok(())
     }
 
+    /// Re-reads the stop & go settings right away. They normally refresh on
+    /// the 40-frame (`parameters_update`) cycle (2 s); a ControlMode switch
+    /// changes them between those reads, and the switch must apply at once.
+    pub(crate) fn refresh_stop_go(
+        &mut self,
+        parameters: &mut impl Parameters,
+    ) -> Result<(), Error> {
+        self.config.stop_go_assist = parameters.integer("StopGoLongAssist")?;
+        self.config.stop_go_stop_strength =
+            parameters.integer("StopGoStopStrength")?.clamp(0, 10);
+        self.config.stop_go_start_strength =
+            parameters.integer("StopGoStartStrength")?.clamp(0, 10);
+        Ok(())
+    }
+
     pub fn acceleration(&self, speed: f64) -> Result<f64, Error> {
         let factor = if self.driving_mode == DrivingMode::High {
             1.2

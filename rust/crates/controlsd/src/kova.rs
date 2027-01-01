@@ -1,7 +1,10 @@
 //! Kova steering adapter for controlsd (Param `ControlMode` = 2).
 //!
-//! `ControlMode` is read once when controlsd starts, so a choice made in the
-//! 당근웹 도구 page while parked applies from the next start. In Kova mode the
+//! `ControlMode` is re-read every 20 frames (0.2 s), whatever the cruise or
+//! the car's speed, so a choice made in the 당근웹 도구 page or the app applies
+//! at once. On a `ControlMode` change the per-mode settings profile
+//! (`ControlModeProfiles`, see `openpilot_kova_control::profile`) is swapped
+//! first so each mode keeps its own settings. In Kova mode the
 //! laneless curvature correction comes from `openpilot-kova-control` (the
 //! KovaPilot lane centering: lane-centre pursuit/integral above 30 km/h and
 //! the learned low-speed centring below it) in place of carrot's centering,
@@ -20,7 +23,7 @@ use crate::inputs::Inputs;
 use crate::parameters::Parameters;
 use crate::Error;
 use openpilot_kova_control::centering::{Inputs as CenteringInputs, LaneCentering, LEARNED_PARAM};
-use openpilot_kova_control::{ControlMode, PARAM_KEY};
+use openpilot_kova_control::{profile, ControlMode, PARAM_KEY};
 use std::sync::mpsc::{sync_channel, SyncSender};
 
 /// Param text of the above 30 km/h centring switch (default on).
@@ -55,7 +58,7 @@ impl LearnedWriter {
     }
 }
 
-/// The controller selected at this start (read once). A read error reads as
+/// The controller selected now (re-read at every sync). A read error reads as
 /// the Rust default, like every other setting: one bad Param must not stop the
 /// controller from starting.
 pub fn control_mode(params: &mut impl Parameters) -> ControlMode {
@@ -214,23 +217,38 @@ impl Kova {
     }
 }
 
-/// Re-reads `ControlMode` and the two switches while steering is safe to
-/// switch: the cruise is off (`!enabled`) and the car is stopped. Any other
-/// state leaves the running controller in place (the choice applies at the
-/// next stopped, cruise-off frame). Before a switch the running Kova instance
-/// saves what its learner has (KovaPilot's release save). Returns Ok(true)
-/// when the controller was replaced (`Some(Kova)` <-> `None`, or a changed
-/// switch set).
+/// Swaps the per-mode settings (`ControlModeProfiles`) when `mode` differs
+/// from the mode whose profile is currently applied: the leaving mode's managed
+/// keys are snapshotted into its map, the entering mode's saved profile (or
+/// its defaults) is written, and the marker moves to `mode`. The first start
+/// only records the mode in force and leaves every setting untouched. Returns
+/// Ok(true) when a swap happened.
+fn sync_profile(mode: ControlMode, params: &mut impl Parameters) -> Result<bool, Error> {
+    let stored = params.string(profile::PROFILE_KEY)?;
+    let swap = profile::swap(stored.as_deref(), mode, |key| params.string(key).ok().flatten());
+    for (key, value) in &swap.writes {
+        params.put_string(key, value)?;
+    }
+    if swap.write_record {
+        params.put_string(profile::PROFILE_KEY, &swap.record)?;
+    }
+    Ok(swap.switched)
+}
+
+/// Re-reads `ControlMode` and the two switches. Called every 20 frames
+/// (0.2 s) regardless of the cruise or the car's speed, so a change applies at
+/// once. On a `ControlMode` change the mode settings profile is swapped first
+/// (`sync_profile`). Before a switch the running Kova instance saves what its
+/// learner has (KovaPilot's release save). Returns Ok(true) when the controller
+/// was replaced (`Some(Kova)` <-> `None`, or a changed switch set).
 pub fn sync_mode(
     current: &mut Option<Kova>,
     config: &Config,
     params: &mut impl Parameters,
-    safe: bool,
 ) -> Result<bool, Error> {
-    if !safe {
-        return Ok(false);
-    }
-    let desired = if control_mode(params).is_kova() {
+    let mode = control_mode(params);
+    sync_profile(mode, params)?;
+    let desired = if mode.is_kova() {
         Some((
             params.boolean_or(CENTERING_SWITCH, true)?,
             params.boolean_or(LOW_SPEED_SWITCH, true)?,
@@ -310,6 +328,7 @@ mod tests {
             if key == LEARNED_PARAM {
                 self.saved = Some(value.to_owned());
             }
+            self.values.insert(key, value.to_owned());
             Ok(())
         }
     }
@@ -550,34 +569,108 @@ mod tests {
     }
 
     #[test]
-    fn the_control_mode_and_switches_switch_only_when_cruise_is_off_and_stopped() {
+    fn the_control_mode_and_switches_switch_at_once_without_waiting_for_a_stop() {
         let config = config();
         let mut params = Fake::new("1");
         let mut kova = Kova::new(&config, &mut params).unwrap();
         assert!(kova.is_none());
-        // The web writes Kova while engaged or moving: held, nothing switches.
-        params.values.insert(PARAM_KEY, "2".into());
-        assert!(!sync_mode(&mut kova, &config, &mut params, false).unwrap());
+        // First sync only records the current mode's profile marker.
+        assert!(!sync_mode(&mut kova, &config, &mut params).unwrap());
         assert!(kova.is_none());
-        // Stopped with the cruise off: switches at once and starts fresh.
-        assert!(sync_mode(&mut kova, &config, &mut params, true).unwrap());
+        // The web writes Kova: the very next sync switches, no stop needed.
+        params.values.insert(PARAM_KEY, "2".into());
+        assert!(sync_mode(&mut kova, &config, &mut params).unwrap());
         assert!(kova.is_some());
-        assert!(!sync_mode(&mut kova, &config, &mut params, true).unwrap());
-        // A sub-switch change waits for the safe frame, then reinitialises.
+        assert!(!sync_mode(&mut kova, &config, &mut params).unwrap());
+        // A sub-switch change applies at once and reinitialises.
         params.values.insert(CENTERING_SWITCH, "0".into());
-        assert!(!sync_mode(&mut kova, &config, &mut params, false).unwrap());
-        assert!(kova.as_ref().unwrap().centering_on());
-        assert!(sync_mode(&mut kova, &config, &mut params, true).unwrap());
+        assert!(sync_mode(&mut kova, &config, &mut params).unwrap());
         assert!(!kova.as_ref().unwrap().centering_on());
-        // Back to Rust: dropped, only on a safe frame (release ran first).
+        // Back to Rust: dropped at once (release ran first).
         params.values.insert(PARAM_KEY, "1".into());
-        assert!(!sync_mode(&mut kova, &config, &mut params, false).unwrap());
-        assert!(kova.is_some());
-        assert!(sync_mode(&mut kova, &config, &mut params, true).unwrap());
+        assert!(sync_mode(&mut kova, &config, &mut params).unwrap());
         assert!(kova.is_none());
         // A loose text is the Rust default the web page shows.
         params.values.insert(PARAM_KEY, "2junk".into());
-        assert!(!sync_mode(&mut kova, &config, &mut params, true).unwrap());
+        assert!(!sync_mode(&mut kova, &config, &mut params).unwrap());
         assert!(kova.is_none());
+    }
+
+    #[test]
+    fn a_control_mode_switch_swaps_the_mode_settings_profile() {
+        let config = config();
+        assert!(openpilot_params::metadata(profile::PROFILE_KEY).is_some());
+        // First start in Rust with the driver's own values: only the marker is
+        // written, no value is touched.
+        let mut params = Fake::new("1")
+            .set("LanelessCentering", "120")
+            .set("StopGoStartStrength", "3");
+        let mut kova = Kova::new(&config, &mut params).unwrap();
+        assert!(!sync_mode(&mut kova, &config, &mut params).unwrap());
+        assert_eq!(
+            params.values.get("LanelessCentering").map(String::as_str),
+            Some("120")
+        );
+        assert_eq!(
+            params.values.get("StopGoStartStrength").map(String::as_str),
+            Some("3")
+        );
+        assert!(params.values[profile::PROFILE_KEY].contains("\"applied\":1"));
+
+        // Rust -> Kova: Kova defaults applied, Rust values kept untouched.
+        params.values.insert(PARAM_KEY, "2".into());
+        assert!(sync_mode(&mut kova, &config, &mut params).unwrap());
+        for (key, expected) in [
+            ("KovaLaneCentering", "1"),
+            ("KovaLowSpeedCentering", "1"),
+            ("KovaCurveSlowdown", "1"),
+            ("KovaApproachSlowdown", "0"),
+            ("KovaLaunchProfile", "0"),
+            ("StopGoLongAssist", "2"),
+        ] {
+            assert_eq!(
+                params.values.get(key).map(String::as_str),
+                Some(expected),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            params.values.get("LanelessCentering").map(String::as_str),
+            Some("120")
+        );
+        assert_eq!(
+            params.values.get("StopGoStartStrength").map(String::as_str),
+            Some("3")
+        );
+
+        // The driver turns one Kova switch off by hand; the same mode never
+        // rewrites the profile.
+        params.values.insert("KovaLaneCentering", "0".into());
+        assert!(sync_mode(&mut kova, &config, &mut params).unwrap());
+        assert!(!kova.as_ref().unwrap().centering_on());
+
+        // Kova -> Rust: the edited Kova value is snapshotted, and the driver's
+        // Rust values come back exactly.
+        params.values.insert(PARAM_KEY, "1".into());
+        assert!(sync_mode(&mut kova, &config, &mut params).unwrap());
+        assert!(kova.is_none());
+        assert_eq!(
+            params.values.get("LanelessCentering").map(String::as_str),
+            Some("120")
+        );
+        assert_eq!(
+            params.values.get("StopGoStartStrength").map(String::as_str),
+            Some("3")
+        );
+        assert!(params.values[profile::PROFILE_KEY].contains("\"applied\":1"));
+
+        // Rust -> Kova again: the edited Kova value comes back, not the default.
+        params.values.insert(PARAM_KEY, "2".into());
+        assert!(sync_mode(&mut kova, &config, &mut params).unwrap());
+        assert_eq!(
+            params.values.get("KovaLaneCentering").map(String::as_str),
+            Some("0")
+        );
+        assert!(!kova.as_ref().unwrap().centering_on());
     }
 }

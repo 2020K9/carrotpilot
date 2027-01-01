@@ -413,12 +413,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // Unreadable / unknown = off.
     {"K9HighTorqueNonlinearLaf", {PERSISTENT, INT, "0"}},
     // Kova controller (당근웹 도구 > 제어 방식): 1 = 러스트 (default), 2 = 코바.
-    // controlsd and plannerd re-read it while the cruise is off and the car is
-    // stopped, so a change applies then without a restart (while engaged or
-    // moving it waits for the next stopped, cruise-off frame).
+    // controlsd (20프레임)와 plannerd (4프레임)가 주행·크루즈와 무관하게 다시 읽어
+    // 모드가 바뀌면 그 자리에서 제어기를 교체한다.
     {"ControlMode", {PERSISTENT, INT, "1"}},
     // 코바 세부 스위치 (당근웹 도구 > 제어 방식 > 코바): 1 = 켬 (default), 0 = 끔.
-    // ControlMode처럼 크루즈를 끄고 정차한 프레임에서 다시 읽어 바로 적용한다.
+    // ControlMode를 다시 읽는 프레임에서 함께 다시 읽어 바로 적용한다.
     // 1번 = 30km/h 이상 차로 가운데 보정, 2번 = 30km/h 미만 저속 가운데 맞춤(자동 학습).
     {"KovaLaneCentering", {PERSISTENT, BOOL, "1"}},
     {"KovaLowSpeedCentering", {PERSISTENT, BOOL, "1"}},
@@ -430,6 +429,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // Kova low-speed lane centring learned shifts, JSON:
     // {version, carFingerprint, modelKey, s:[3], n:[3]}.
     {"KovaLaneCenteringLearned", {PERSISTENT, JSON}},
+    // 모드별 제어 설정 프로필 (controlsd가 ControlMode 전환을 감지하면 1회 스왑):
+    // {applied: 1|2, kova: {키:값}, rust: {키:값}} (rust/crates/kova-control/src/profile.rs).
+    {"ControlModeProfiles", {PERSISTENT, JSON}},
 
     {"AdjustLaneOffset", {PERSISTENT, INT, "0"}},
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "0"}},

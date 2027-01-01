@@ -76,9 +76,8 @@ impl Planner {
         let departure = LaneDeparture::default();
         let mut longitudinal =
             LongitudinalPlanner::load(config.longitudinal, artifact, 0., 0., 0.05)?;
-        // ControlMode is read once here, strictly ("1" / "2" only, anything
-        // else is the Rust default the web page shows): a change in the web
-        // Tools page applies from the next start. None in Rust mode.
+        // The starting adapter (None in Rust mode, the default); the 0.04 s
+        // sync_mode re-read switches it whenever ControlMode changes.
         if openpilot_kova_control::ControlMode::from_text(
             parameters.text("ControlMode")?.as_deref().unwrap_or("1"),
         )
