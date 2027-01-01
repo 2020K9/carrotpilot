@@ -168,7 +168,11 @@ impl Logger {
 }
 
 pub fn route_name(params: &Params, root: &Path) -> Result<String, Error> {
-    identifier(params, "RouteCount", Some(root))
+    identifier_with_root(params, "RouteCount", Some(root))
+}
+
+pub fn identifier(params: &Params, key: &str) -> Result<String, Error> {
+    identifier_with_root(params, key, None)
 }
 
 /// `next_route_count`: a settings restore or missing Params store can put the
@@ -212,7 +216,11 @@ pub fn next_route_count(root: &Path, mut count: u32) -> u32 {
     count
 }
 
-pub fn identifier(params: &Params, key: &str, root: Option<&Path>) -> Result<String, Error> {
+pub fn identifier_with_root(
+    params: &Params,
+    key: &str,
+    root: Option<&Path>,
+) -> Result<String, Error> {
     let count = match params.get(key) {
         Ok(value) => value.unwrap_or_default(),
         Err(openpilot_params::Error::Io(_)) => Vec::new(),
