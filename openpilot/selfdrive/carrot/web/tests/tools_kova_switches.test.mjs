@@ -176,7 +176,7 @@ test("the five switches show their stored value and save as Params 1/0", async (
   assert.equal(page.calls.at(-1).options.source, "web_ui");
   assert.equal(curve.dataset.committedValue, "0");
   assert.equal(page.toasts.at(-1).tone, "success");
-  assert.match(page.toasts.at(-1).message, /다음 시동/);
+  assert.match(page.toasts.at(-1).message, /바로 반영/);
 
   curve.checked = true;
   await curve.listeners.change();

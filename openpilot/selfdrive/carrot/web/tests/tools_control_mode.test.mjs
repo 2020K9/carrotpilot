@@ -55,7 +55,7 @@ test("the tools page control mode select shows the stored controller and saves a
   assert.equal(calls[0].options.source, "web_ui");
   assert.equal(select.dataset.committedValue, "1");
   assert.equal(toasts.at(-1).tone, "success");
-  assert.match(toasts.at(-1).message, /다음 시동/);
+  assert.match(toasts.at(-1).message, /바로 반영/);
 
   // choosing the same value again does not write anything
   await select.listeners.change();
@@ -80,7 +80,10 @@ test("the Tools page has the control mode group with its two Korean options", ()
   assert.match(html, /id="controlModeSelect"/);
   assert.match(html, /<option id="controlModeOptionRust" value="1">러스트 \(기본\)<\/option>/);
   assert.match(html, /<option id="controlModeOptionKova" value="2">코바<\/option>/);
-  assert.match(html, /다음 시동부터 적용돼요/);
+  assert.match(html, /저장하면 바로 반영돼요/);
+  // The old stop-and-cruise-off wording must be gone.
+  assert.doesNotMatch(html, /정차 후 반영|크루즈를 끄고 정차/);
+  assert.doesNotMatch(html, /다음 시동부터 적용돼요/);
   const bundle = readFileSync(new URL("../js/generated/tools.js", import.meta.url), "utf8");
   assert.match(bundle, /ControlMode/);
 });

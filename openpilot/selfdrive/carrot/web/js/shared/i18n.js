@@ -248,10 +248,10 @@ function renderUIText() {
   setText("toolsTitle", s.tools);
   setText("controlModeTitle", getUIText("control_mode_title", "제어 방식"));
   setText("controlModeLabel", getUIText("control_mode_title", "제어 방식"));
-  setText("controlModeDesc", getUIText("control_mode_desc", "다음 시동부터 적용돼요. 당근 내비·3D HUD·K9 제원은 그대로 유지돼요."));
+  setText("controlModeDesc", getUIText("control_mode_desc", "저장하면 바로 반영돼요. 모드별 설정은 자동으로 저장·복원돼요. 당근 내비·3D HUD·K9 제원은 그대로 유지돼요."));
   setText("controlModeOptionRust", getUIText("control_mode_rust", "러스트 (기본)"));
   setText("controlModeOptionKova", getUIText("control_mode_kova", "코바"));
-  setText("kovaDetailsDesc", getUIText("kova_details_desc", "코바 세부 스위치예요. 다음 시동부터 적용돼요."));
+  setText("kovaDetailsDesc", getUIText("kova_details_desc", "코바 세부 스위치예요. 저장하면 바로 반영돼요."));
   setText("kovaLaneCenteringLabel", getUIText("kova_lane_centering", "차로 가운데 보정"));
   setText("kovaLaneCenteringDesc", getUIText("kova_lane_centering_desc", "30km/h 이상 차로 가운데 맞춤"));
   setText("kovaLowSpeedCenteringLabel", getUIText("kova_low_speed", "저속 가운데 맞춤"));

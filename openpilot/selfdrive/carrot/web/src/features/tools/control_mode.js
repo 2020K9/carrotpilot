@@ -1,11 +1,14 @@
 "use strict";
 
 // 제어 방식 (ControlMode): 1 = 러스트 (default), 2 = 코바.
-// The value is a device Params entry; controlsd and plannerd read it once at
-// start, so a change made here while parked applies from the next start.
+// The value is a device Params entry. controlsd re-reads it every 0.2 s and
+// plannerd every 0.04 s regardless of speed or cruise, so a change made here
+// applies at once. On a ControlMode change controlsd also swaps the per-mode
+// settings profile (ControlModeProfiles): the leaving mode's keys are saved
+// and the entering mode's saved keys (or defaults) are restored.
 //
 // 코바 세부 스위치 5개와 저속 학습 초기화 버튼은 ControlMode가 2(코바)일 때만
-// 보이고, 같은 규칙(다음 시동부터 적용)으로 저장한다.
+// 보인다. 스위치 5개도 저장하면 바로 반영되고, 저속 학습 초기화는 다음 시동부터다.
 
 const PARAM_NAME = "ControlMode";
 const VALUES = new Set(["1", "2"]);
@@ -116,7 +119,7 @@ function initControlMode() {
       select.dataset.committedValue = next;
       showDetails(next);
       toast(
-        text("control_mode_saved", "제어 방식을 저장했어요. 다음 시동부터 적용돼요."),
+        text("control_mode_saved", "제어 방식을 저장했어요. 바로 반영돼요."),
         "success",
       );
     } catch (error) {
@@ -143,7 +146,7 @@ function initControlMode() {
         await setParam(entry.param, next, { source: PARAM_SOURCE });
         entry.input.dataset.committedValue = next;
         toast(
-          text("kova_switch_saved", "저장했어요. 다음 시동부터 적용돼요."),
+          text("kova_switch_saved", "저장했어요. 바로 반영돼요."),
           "success",
         );
       } catch (error) {
