@@ -119,6 +119,16 @@ fn set_value(app: &Application, body: &Value) -> Result<(StatusCode, Value), Err
                 ]),
             ));
         }
+        if name == "KovaLaneCenteringLearned" {
+            // A file deletion alone leaves the running learner unchanged.
+            // Keep this separate from SteeringLearnReset: do not reset PIF,
+            // torque learning or the other controller's centering.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|error| Error::Source(error.to_string()))?;
+            let token = now.as_nanos().to_string();
+            params.put("KovaLaneCenteringReset", &Value::text(&token), None)?;
+        }
         if !matches!(previous, Value::Null) {
             let removed = Value::Null;
             app.history.append(Change {

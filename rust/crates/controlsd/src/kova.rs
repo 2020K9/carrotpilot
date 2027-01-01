@@ -24,29 +24,35 @@ use crate::parameters::Parameters;
 use crate::Error;
 use openpilot_kova_control::centering::{Inputs as CenteringInputs, LaneCentering, LEARNED_PARAM};
 use openpilot_kova_control::{profile, ControlMode, PARAM_KEY};
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{channel, Sender};
 
 /// Param text of the above 30 km/h centring switch (default on).
 pub const CENTERING_SWITCH: &str = "KovaLaneCentering";
 /// Param text of the below 30 km/h learner switch (default on).
 pub const LOW_SPEED_SWITCH: &str = "KovaLowSpeedCentering";
+/// The low-speed-only reset action; never restored by a control-mode profile.
+pub const LEARN_RESET: &str = "KovaLaneCenteringReset";
 
 /// Writes the learned low-speed values off the control loop: a Param put
 /// fsyncs, and a 100 Hz frame must not wait for the disk. The worker owns its
 /// own Params handle and the newest value wins.
 pub struct LearnedWriter {
-    sender: SyncSender<String>,
+    sender: Sender<String>,
 }
 
 impl LearnedWriter {
-    /// A bounded queue: values come every minute (and at steering release), so
-    /// a full queue means the last one is still pending and can be dropped.
+    /// Saves are infrequent (minute/release/reset). An unbounded sender must
+    /// not drop a reset behind eight pending saves or block the control loop.
+    /// The worker drains to the newest value before each disk write.
     pub fn spawn(params: openpilot_params::Params) -> std::io::Result<Self> {
-        let (sender, receiver) = sync_channel::<String>(8);
+        let (sender, receiver) = channel::<String>();
         std::thread::Builder::new()
             .name("kova-learned".into())
             .spawn(move || {
-                while let Ok(text) = receiver.recv() {
+                while let Ok(mut text) = receiver.recv() {
+                    while let Ok(newer) = receiver.try_recv() {
+                        text = newer;
+                    }
                     let _ = params.put(LEARNED_PARAM, text.as_bytes());
                 }
             })?;
@@ -54,7 +60,7 @@ impl LearnedWriter {
     }
 
     pub fn save(&self, text: &str) {
-        let _ = self.sender.try_send(text.to_owned());
+        let _ = self.sender.send(text.to_owned());
     }
 }
 
@@ -103,6 +109,7 @@ pub struct Kova {
     /// None on a test double (it writes through `put_string`) or when the
     /// worker could not start.
     writer: Option<LearnedWriter>,
+    learn_reset_seen: Option<String>,
 }
 
 impl Kova {
@@ -125,7 +132,26 @@ impl Kova {
             }
         }
         let writer = params.learned_writer();
-        Ok(Some(Self { lane, writer }))
+        let learn_reset_seen = params.string(LEARN_RESET)?;
+        Ok(Some(Self {
+            lane,
+            writer,
+            learn_reset_seen,
+        }))
+    }
+
+    /// Poll the dedicated low-speed reset, independently of speed/engagement.
+    /// Record the token after the in-memory reset and persistence submission.
+    /// Disk completion is asynchronous; this is not a durable acknowledgement.
+    fn sync_learn_reset(&mut self, params: &mut impl Parameters) -> Result<(), Error> {
+        let token = params.string(LEARN_RESET)?;
+        if token != self.learn_reset_seen {
+            if token.is_some() {
+                self.reset_learned(params)?;
+            }
+            self.learn_reset_seen = token;
+        }
+        Ok(())
     }
 
     /// The curvature to add to the model's this frame.
@@ -225,7 +251,9 @@ impl Kova {
 /// Ok(true) when a swap happened.
 fn sync_profile(mode: ControlMode, params: &mut impl Parameters) -> Result<bool, Error> {
     let stored = params.string(profile::PROFILE_KEY)?;
-    let swap = profile::swap(stored.as_deref(), mode, |key| params.string(key).ok().flatten());
+    let swap = profile::swap(stored.as_deref(), mode, |key| {
+        params.string(key).ok().flatten()
+    });
     for (key, value) in &swap.writes {
         params.put_string(key, value)?;
     }
@@ -246,6 +274,9 @@ pub fn sync_mode(
     config: &Config,
     params: &mut impl Parameters,
 ) -> Result<bool, Error> {
+    if let Some(kova) = current.as_mut() {
+        kova.sync_learn_reset(params)?;
+    }
     let mode = control_mode(params);
     sync_profile(mode, params)?;
     let desired = if mode.is_kova() {
@@ -384,6 +415,30 @@ mod tests {
         input.model.left_prob = 0.9;
         input.model.right_prob = 0.9;
         input
+    }
+
+    #[test]
+    fn low_speed_reset_is_live_and_does_not_replace_the_controller() {
+        let mut params = Fake::new("2");
+        let mut current = Kova::new(&config(), &mut params).unwrap();
+        params.values.insert(LEARN_RESET, "request-1".to_owned());
+        assert!(!sync_mode(&mut current, &config(), &mut params).unwrap());
+        assert!(params.saved.is_some(), "reset must persist a zero record");
+        assert_eq!(
+            current.as_ref().unwrap().learn_reset_seen.as_deref(),
+            Some("request-1")
+        );
+        params.saved = None;
+        assert!(!sync_mode(&mut current, &config(), &mut params).unwrap());
+        assert!(params.saved.is_none(), "same request must not reset twice");
+        params.values.insert(LEARN_RESET, "request-2".to_owned());
+        sync_mode(&mut current, &config(), &mut params).unwrap();
+        assert!(
+            params.saved.is_some(),
+            "a second reset must not need a new drive"
+        );
+        assert!(openpilot_params::metadata(LEARN_RESET).is_some());
+        assert!(profile::BLACKLIST.contains(&LEARN_RESET));
     }
 
     #[test]

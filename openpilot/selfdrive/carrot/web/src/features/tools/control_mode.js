@@ -8,7 +8,7 @@
 // and the entering mode's saved keys (or defaults) are restored.
 //
 // 코바 세부 스위치 5개와 저속 학습 초기화 버튼은 ControlMode가 2(코바)일 때만
-// 보인다. 스위치 5개도 저장하면 바로 반영되고, 저속 학습 초기화는 다음 시동부터다.
+// 보인다. 스위치 5개도 저장하면 바로 반영되고, 저속 학습 초기화도 실행 중인 controlsd에 요청한다 (약 0.2초 주기).
 
 const PARAM_NAME = "ControlMode";
 const VALUES = new Set(["1", "2"]);
@@ -165,7 +165,7 @@ function initControlMode() {
     resetButton.addEventListener("click", async () => {
       const question = text(
         "kova_learned_reset_confirm",
-        "저속 학습값을 지울까요? 다음 시동부터 처음부터 다시 배워요.",
+        "저속 학습값을 지울까요? 실행 중에도 초기화를 요청해 다시 배워요.",
       );
       const accepted = typeof appConfirm === "function"
         ? await appConfirm(question)
@@ -180,7 +180,7 @@ function initControlMode() {
         }
         await removeParam(LEARNED_PARAM, { source: PARAM_SOURCE });
         toast(
-          text("kova_learned_reset_done", "저속 학습값을 지웠어요. 다음 시동부터 처음부터 다시 배워요."),
+          text("kova_learned_reset_done", "저속 학습값을 지웠어요. 실행 중에도 초기화를 요청해 다시 배워요."),
           "success",
         );
       } catch (error) {

@@ -429,6 +429,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // Kova low-speed lane centring learned shifts, JSON:
     // {version, carFingerprint, modelKey, s:[3], n:[3]}.
     {"KovaLaneCenteringLearned", {PERSISTENT, JSON}},
+    // Dedicated live reset of only the Kova low-speed learner.
+    {"KovaLaneCenteringReset", {PERSISTENT, STRING}},
     // 모드별 제어 설정 프로필 (controlsd가 ControlMode 전환을 감지하면 1회 스왑):
     // {applied: 1|2, kova: {키:값}, rust: {키:값}} (rust/crates/kova-control/src/profile.rs).
     {"ControlModeProfiles", {PERSISTENT, JSON}},
