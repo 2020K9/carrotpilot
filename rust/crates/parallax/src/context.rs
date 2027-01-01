@@ -1,6 +1,7 @@
-//! context/v4.py `V4Context`: what the head remembers of the drive, one entry
-//! per 20 Hz camera frame. `begin` needs only the car's state, so the head can
-//! run while the peer runs the camera model; `finish` adds that model's row.
+//! context/v4.py `V4Context` (rev425, V4.4.7): what the head remembers of the
+//! drive, one entry per 20 Hz camera frame. `begin` needs only the car's state,
+//! so the head can run while the peer runs the camera model; `finish` adds that
+//! model's row.
 use crate::{
     cells::{Occupancy, PastFrame, Pose, Slot, CELLS, WIDTH},
     head::{Head, Observation, Output, LAMPS, MEMORY, MEMORY_WIDTH, PAST, PAST_STRIDE, SLOTS},
@@ -19,6 +20,11 @@ const MEMORY_S: [f64; 3] = [3., 8., 20.];
 const BACK_M: [f64; 3] = [15., 40., 80.];
 const SLOT_S: [f64; 4] = [0.5, 1., 1.5, 3.];
 const SLACK_M: f64 = 8.;
+/// PoseBank `MARGIN`: (i + 3) / 20 rounding must not push an exact step back.
+const MARGIN: f64 = 1e-6;
+/// A frame older than both of these is no slot's any more.
+const SLOT_KEEP_S: f64 = 10.;
+const SLOT_KEEP_M: f64 = 200.;
 const LAMP_NEVER_S: f64 = 60.;
 const LAMP_NEVER_M: f64 = 500.;
 /// The camera grid the head reads is one frame old.
@@ -66,6 +72,8 @@ struct Memory {
     station: f64,
     ready: bool,
     values: Vec<f32>,
+    /// Entry number in the history's memory rows (never reused).
+    serial: u64,
 }
 /// `[tick, valid, pose]` of the eight history slots of one frame.
 type Slots = [Option<(u64, Pose)>; SLOTS];
@@ -118,7 +126,13 @@ struct State {
     distance: f64,
     station: f64,
     memory: VecDeque<Memory>,
+    /// Newest entry at or behind a place on the driven path (station,
+    /// serial), as `bank.Places`: stations rise in both numbers.
+    memory_places: Vec<(f64, u64)>,
+    memory_total: u64,
     rows: VecDeque<Row>,
+    /// `Places` of the pose rows' stations (station, tick).
+    row_places: Vec<(f64, u64)>,
     speed: f64,
     yaw_rate: f64,
     views: VecDeque<View>,
@@ -136,6 +150,9 @@ struct State {
     lamp_rows: VecDeque<LampRow>,
     lamp_s: f64,
     lamp_m: f64,
+    /// The car has reversed: the lamp metres no longer only rise, so the
+    /// distance rows are searched backwards.
+    lamp_falls: bool,
     past: BTreeMap<u64, PastFrame>,
     strips: BTreeMap<u64, Vec<u8>>,
     /// The side view of each frame as the head's cells.
@@ -199,7 +216,7 @@ impl Context {
         motion: Motion,
         wanted: bool,
     ) -> Result<Option<Forecast>, Error> {
-        if !motion.speed.is_finite() || motion.speed < 0. || !motion.curvature.is_finite() {
+        if !motion.speed.is_finite() || !motion.curvature.is_finite() {
             self.reset();
             return Err(Error("speed or curvature"));
         }
@@ -395,6 +412,21 @@ fn last_at_most<T>(rows: &VecDeque<T>, bound: f64, value: impl Fn(&T) -> f64) ->
         .checked_sub(1)
 }
 
+/// `bank.Places.add`: keep only entries whose stations strictly rise with
+/// their number, so a car driving backwards still finds the newest entry at
+/// or behind a place.
+fn places_add(items: &mut Vec<(f64, u64)>, station: f64, number: u64) {
+    while items.last().is_some_and(|&(s, _)| s >= station) {
+        items.pop();
+    }
+    items.push((station, number));
+}
+/// `bank.Places.newest`: the newest entry at or behind `station`.
+fn places_newest(items: &[(f64, u64)], station: f64) -> Option<u64> {
+    let k = items.partition_point(|&(s, _)| s <= station);
+    k.checked_sub(1).map(|i| items[i].1)
+}
+
 impl State {
     fn seconds(tick: u64) -> f64 {
         tick as f64 / RATE
@@ -406,16 +438,22 @@ impl State {
 
     /// `History.advance` and `PoseBank.step`.
     fn advance(&mut self, frame: u64, motion: Motion) -> Slots {
-        let (speed, yaw_rate) = (motion.speed.max(0.), motion.speed * motion.curvature);
+        // Reverse takes the metres back; the pose bank integrates along it.
+        let signed = motion.speed;
+        let (speed, yaw_rate) = (signed, signed * motion.curvature);
         self.tick = if self.started { self.tick + 1 } else { 0 };
         let now = Self::seconds(self.tick);
         self.station = self.distance;
-        self.distance += motion.speed.clamp(0., 45.) * 0.05;
-        while self.memory.front().is_some_and(|row| {
-            let (age, back) = (now - row.now, self.station - row.station);
-            age > MEMORY_S[2] + 0.215 && (age > TTL || back > BACK_M[2] + SLACK_M)
-        }) {
+        self.distance += signed.clamp(-45., 45.) * 0.05;
+        while self.memory.front().is_some_and(|row| now - row.now > TTL) {
             self.memory.pop_front();
+        }
+        let oldest = self
+            .memory
+            .front()
+            .map_or(self.memory_total, |row| row.serial);
+        if self.memory_places.first().is_some_and(|&(_, s)| s < oldest) {
+            self.memory_places.retain(|&(_, s)| s >= oldest);
         }
         let (station, pose) = match self.rows.back() {
             Some(last) if self.started => {
@@ -439,37 +477,27 @@ impl State {
             pose,
             slot: None,
         });
-        self.prune();
+        places_add(&mut self.row_places, station, self.tick);
+        self.prune(now, station);
         self.lookup()
     }
 
-    /// Drops the frames no later look-back can reach: past 80 m plus its
-    /// slack (and what one more frame drives, as the source is a frame old),
-    /// or older than the history's life. While the car stands, only the
-    /// newest of frames at one place can be read, four apart.
-    fn prune(&mut self) {
-        let Some(newest) = self.rows.back() else {
-            return;
-        };
-        let (tick, station) = (newest.tick, newest.station);
-        let recent = |row: &Row| Self::seconds(tick - row.tick) < SLOT_S[3] + 1.;
-        while self.rows.front().is_some_and(|row| {
-            !recent(row)
-                && (station - row.station > BACK_M[2] + SLACK_M + 5.
-                    || Self::seconds(tick - row.tick) > TTL + 1.)
-        }) {
-            self.rows.pop_front();
+    /// `PoseBank`'s kept window: a row older than both ten seconds and 200 m
+    /// behind, or older than the history's life, can be no slot's any more.
+    fn prune(&mut self, now: f64, station: f64) {
+        while let Some(front) = self.rows.front() {
+            let age = now - Self::seconds(front.tick);
+            if age > TTL || (age > SLOT_KEEP_S && station - front.station > SLOT_KEEP_M) {
+                self.rows.pop_front();
+            } else {
+                break;
+            }
         }
-        // The frame that just stopped being recent, if a later one replaces it.
-        let limit = tick.saturating_sub((RATE * (SLOT_S[3] + 1.)) as u64);
-        let at = self.rows.partition_point(|row| row.tick < limit);
-        if let (Some(row), Some(later)) = (self.rows.get(at), self.rows.get(at + 4)) {
-            if later.tick == row.tick + 4 && later.station == row.station {
-                // A frame without its own side view reads the one before.
-                if self.tokens.contains_key(&(row.frame + 1)) {
-                    self.tokens.remove(&row.frame);
-                }
-                self.rows.remove(at);
+        if let Some(front) = self.rows.front() {
+            let cutoff = front.tick;
+            let k = self.row_places.partition_point(|&(_, tick)| tick < cutoff);
+            if k > 0 {
+                self.row_places.drain(..k);
             }
         }
     }
@@ -481,17 +509,12 @@ impl State {
             return slots;
         };
         slots[0] = Some((now.tick, [0.; 4]));
-        // Frames of the training store are four apart.
-        let find = |bound: f64, slack: f64, value: &dyn Fn(&Row) -> f64| -> Option<(u64, Pose)> {
-            let mut at = last_at_most(&self.rows, bound + 1e-6, value)?;
-            while !(now.tick - self.rows[at].tick).is_multiple_of(4) {
-                at = at.checked_sub(1)?;
-            }
+        let finish = |at: usize, bound: f64, value: f64, slack: f64| -> Option<(u64, Pose)> {
             let row = &self.rows[at];
-            let age = Self::seconds(now.tick) - Self::seconds(row.tick);
-            if bound - value(row) > slack || age > TTL {
+            if bound - value > slack {
                 return None;
             }
+            let age = Self::seconds(now.tick) - Self::seconds(row.tick);
             let (dx, dy, turned) = (
                 row.pose[0] - now.pose[0],
                 row.pose[1] - now.pose[1],
@@ -506,13 +529,41 @@ impl State {
             ];
             Some((row.tick, pose.map(|x| x as f32)))
         };
+        // Frames of the training store are four apart.
         for (slot, back) in slots[1..5].iter_mut().zip(SLOT_S) {
-            *slot = find(Self::seconds(now.tick) - back, 0.62, &|row| {
-                Self::seconds(row.tick)
-            });
+            let bound = Self::seconds(now.tick) - back;
+            let at = last_at_most(&self.rows, bound + MARGIN, |row| Self::seconds(row.tick))
+                .and_then(|mut at| loop {
+                    let row = &self.rows[at];
+                    if (now.tick - row.tick).is_multiple_of(4)
+                        && Self::seconds(row.tick) <= bound + MARGIN
+                    {
+                        break Some(at);
+                    }
+                    at = at.checked_sub(1)?;
+                });
+            if let Some(at) = at {
+                *slot = finish(at, bound, Self::seconds(self.rows[at].tick), 0.62);
+            }
         }
         for (slot, back) in slots[5..].iter_mut().zip(BACK_M) {
-            *slot = find(now.station - back, SLACK_M, &|row| row.station);
+            let target = now.station - back;
+            let at = places_newest(&self.row_places, target + MARGIN).and_then(|tick| {
+                let mut at = self.rows.partition_point(|row| row.tick < tick);
+                if at >= self.rows.len() || self.rows[at].tick != tick {
+                    return None;
+                }
+                loop {
+                    let row = &self.rows[at];
+                    if (now.tick - row.tick).is_multiple_of(4) && row.station <= target + MARGIN {
+                        break Some(at);
+                    }
+                    at = at.checked_sub(1)?;
+                }
+            });
+            if let Some(at) = at {
+                *slot = finish(at, target, self.rows[at].station, SLACK_M);
+            }
         }
         slots
     }
@@ -520,12 +571,16 @@ impl State {
     /// `_advance_post`: the frame's camera data, and a memory row at 5 Hz.
     fn store(&mut self, view: View, slot: Arc<Slot>) {
         if view.frame % 4 == 2 {
+            let serial = self.memory_total;
+            self.memory_total += 1;
             self.memory.push_back(Memory {
                 now: Self::seconds(self.tick),
                 station: self.station,
                 ready: self.tick + 1 >= 136,
                 values: view.grid.summary.clone(),
+                serial,
             });
+            places_add(&mut self.memory_places, self.station, serial);
         }
         if let Some(row) = self.rows.back_mut() {
             row.slot = Some(slot);
@@ -552,9 +607,13 @@ impl State {
             let found = if i < 3 {
                 last_at_most(&self.memory, now - MEMORY_S[i], |row| row.now)
             } else {
-                last_at_most(&self.memory, self.station - BACK_M[i - 3], |row| {
-                    row.station
-                })
+                places_newest(&self.memory_places, self.station - BACK_M[i - 3]).and_then(
+                    |serial| {
+                        let front = self.memory.front()?.serial;
+                        let index = usize::try_from(serial.checked_sub(front)?).ok()?;
+                        (index < self.memory.len()).then_some(index)
+                    },
+                )
             };
             let Some(row) = found.map(|at| &self.memory[at]) else {
                 continue;
@@ -572,7 +631,7 @@ impl State {
                 out[..64].copy_from_slice(&row.values);
                 out[64 + i] = 1.;
                 out[70] = (age.ln_1p() / 3.) as f32;
-                out[71] = (back.ln_1p() / 5.) as f32;
+                out[71] = (back.max(0.).ln_1p() / 5.) as f32;
             }
         }
         (values, valid)
@@ -580,9 +639,12 @@ impl State {
 
     /// `_observe`: the signals of one frame.
     fn observe(&mut self, frame: u64, motion: Motion) {
-        let speed = motion.speed.max(0.);
+        let signed = motion.speed;
+        if signed < 0. {
+            self.lamp_falls = true;
+        }
         self.lamp_s += 1. / RATE;
-        self.lamp_m += speed / RATE;
+        self.lamp_m += signed / RATE;
         let on = motion.signals();
         let signals = self.signals.get_or_insert(
             [Lamp {
@@ -613,17 +675,17 @@ impl State {
         let side = i8::from(on[1]) - i8::from(on[0]);
         if side != 0 && side == self.side {
             self.side_ticks += 1;
-            self.side_distance += (self.lamp_speed + speed) / (2. * RATE);
+            self.side_distance += (self.lamp_speed + signed) / (2. * RATE);
         } else {
             self.side_ticks = 0;
             self.side_distance = 0.;
         }
-        (self.side, self.lamp_speed) = (side, speed);
+        (self.side, self.lamp_speed) = (side, signed);
         self.lamps.push_back([
             f32::from(u8::from(side < 0)),
             f32::from(u8::from(side > 0)),
             ((f64::from(self.side_ticks) / RATE).ln_1p() / 3.) as f32,
-            (self.side_distance.ln_1p() / 5.) as f32,
+            (self.side_distance.max(0.).ln_1p() / 5.) as f32,
             0.,
         ]);
         if self.lamps.len() > LAMP_TICKS {
@@ -644,7 +706,21 @@ impl State {
         let mut at: Vec<usize> = frames
             .map(|back| rows.partition_point(|row| row.frame + back < now.frame))
             .collect();
-        at.extend(BACK_M.map(|back| rows.partition_point(|row| row.station < now.station - back)));
+        if !self.lamp_falls {
+            at.extend(
+                BACK_M.map(|back| rows.partition_point(|row| row.station < now.station - back)),
+            );
+        } else {
+            // Reverse: the newest row after the car was last that far behind.
+            for back in BACK_M {
+                let target = now.station - back;
+                let after = rows
+                    .iter()
+                    .rposition(|row| row.station < target)
+                    .map_or(0, |i| i + 1);
+                at.push(after.min(rows.len() - 1));
+            }
+        }
         for pair in 0..2 {
             for row in &at {
                 let row = &rows[(*row).min(rows.len() - 1)];
@@ -657,7 +733,7 @@ impl State {
             for lamp in &signals[2 * pair..2 * pair + 2] {
                 history.extend([
                     (self.lamp_s - lamp.last_s).min(LAMP_NEVER_S).ln_1p() as f32,
-                    (self.lamp_m - lamp.last_m).min(LAMP_NEVER_M).ln_1p() as f32,
+                    (self.lamp_m - lamp.last_m).clamp(0., LAMP_NEVER_M).ln_1p() as f32,
                     lamp.lasted.ln_1p() as f32,
                 ]);
             }

@@ -1,5 +1,7 @@
-//! heads/v4.py V4.2.1. The motion mask is all zero, so that branch is
-//! constant. Missing or masked audio contributes exactly zero.
+//! heads/v4.py V4.4.7 (rev425). The motion mask is all zero, so that branch
+//! is constant. Missing or masked audio contributes exactly zero. The head
+//! runs without the wide-camera side net, driver-camera windows or map, as
+//! upstream's JetLink path does (`side_answer=None`, `cabin=None`, `nav=None`).
 use crate::{
     cells::{PastFrame, PastTable, Pose, CELLS, COMPONENTS, SPATIAL, WIDTH},
     math::{add_scaled, dot, softmax, Error, Linear, Norm, Weights},
@@ -52,6 +54,9 @@ pub struct Output {
     /// Left and right blinker on, now and 2, 4 ... 10 s ahead.
     pub blinkers: [[f32; 2]; 6],
     pub scene: Option<Scene>,
+    /// V4.4.7 weights carry `plan_own_speed`: the plan holds real speeds and
+    /// its forward distance follows from them (`distance_driven`).
+    own_speed: bool,
 }
 
 /// V4 scene coordinates are only for rendering. Lead velocity is relative
@@ -62,11 +67,58 @@ pub struct Scene {
     pub probability: [f32; 4],
     pub leads: [[f32; 25]; 3],
 }
+/// `heads.head.distance_driven`: x (m) at the horizons from speeds at 0 s and
+/// the horizons along headings (°, 0 at 0 s), straight lines between points
+/// of both, 8 steps between two points.
+fn distance_driven(horizons: &[f64], speeds: &[f64], heading: &[f64]) -> Vec<f64> {
+    let mut out = Vec::with_capacity(horizons.len());
+    let (mut x, mut last_t) = (0., 0.);
+    for k in 0..horizons.len() {
+        let (h0, h1) = (
+            if k == 0 {
+                0.
+            } else {
+                heading[k - 1].to_radians()
+            },
+            heading[k].to_radians(),
+        );
+        let mut sum = 0.;
+        for i in 0..8 {
+            let u = (i as f64 + 0.5) / 8.;
+            let s = speeds[k] * (1. - u) + speeds[k + 1] * u;
+            let h = h0 * (1. - u) + h1 * u;
+            sum += s * h.cos();
+        }
+        x += sum / 8. * (horizons[k] - last_t);
+        last_t = horizons[k];
+        out.push(x);
+    }
+    out
+}
 impl Output {
     #[must_use]
     pub fn plan(&self, speed: f32) -> [[f32; 6]; HORIZONS] {
-        self.plan
-            .map(|[t, x, y, v, a, heading]| [t, x + speed * t, y, v + speed, a, heading])
+        if !self.own_speed {
+            return self
+                .plan
+                .map(|[t, x, y, v, a, heading]| [t, x + speed * t, y, v + speed, a, heading]);
+        }
+        // The plan holds the real speeds, and the speed now in the first x.
+        // The measured speed only moves them.
+        let horizons: [f64; HORIZONS] = std::array::from_fn(|i| f64::from(self.plan[i][0]));
+        let first_x = f64::from(self.plan[0][1]);
+        let speed = f64::from(speed);
+        let mut speeds = [0f64; HORIZONS + 1];
+        speeds[0] = speed;
+        for i in 0..HORIZONS {
+            speeds[i + 1] = f64::from(self.plan[i][3]) + speed - first_x;
+        }
+        let heading: [f64; HORIZONS] = std::array::from_fn(|i| f64::from(self.plan[i][5]));
+        let xs = distance_driven(&horizons, &speeds, &heading);
+        std::array::from_fn(|i| {
+            let [t, _, y, _, a, h] = self.plan[i];
+            [t, xs[i] as f32, y, speeds[i + 1] as f32, a, h]
+        })
     }
 }
 
@@ -145,6 +197,14 @@ pub struct Head {
     read_score: Linear,
     read_where: Vec<f32>,
     read_out: (Norm, Linear),
+    /// Width of the content read's [saliency heads + peak groups] input.
+    read_width: usize,
+    /// V4.4.7: the gas / steering requests read from the plan .25 s ahead.
+    request_path: Option<Linear>,
+    /// V4.4.7: weights carry `side_new.*`; this head runs without its answer
+    /// (no wide-camera side net), so the slots hold main cells only.
+    side_net: bool,
+    plan_own_speed: bool,
     intent: [Linear; 2],
     branch: [[Linear; 3]; 2],
     query: (Norm, Linear),
@@ -198,6 +258,14 @@ impl Head {
             read_score: w.linear("read_score")?,
             read_where: w.values("read_where")?,
             read_out: (w.norm("read_out.0")?, w.linear("read_out.2")?),
+            read_width: w.get("read_out.0.weight")?.shape[0],
+            request_path: if w.get("request_path.weight").is_ok() {
+                Some(w.linear("request_path")?)
+            } else {
+                None
+            },
+            side_net: w.get("side_new.root.weight").is_ok(),
+            plan_own_speed: w.get("plan_own_speed").is_ok(),
             intent: [w.linear("intent.0")?, w.linear("intent.2")?],
             branch: [branch(0)?, branch(1)?],
             query: (w.norm("query.0")?, w.linear("query.1")?),
@@ -308,7 +376,9 @@ impl Head {
     /// The slots' camera cells, with the side view's after them when any slot
     /// has it, and which of them may be read.
     fn all_cells(&self, input: &Observation) -> (Vec<f32>, usize, Vec<bool>) {
-        let side = input.side.iter().any(Option::is_some);
+        // V4.4.7 weights have the side net of their own (side_new.*); without
+        // its answer the head reads no side cells, main cells only.
+        let side = !self.side_net && input.side.iter().any(Option::is_some);
         let per = if side { SEEN } else { CELLS };
         let mut cells = vec![0.; SLOTS * per * WIDTH];
         let mut open = vec![false; SLOTS * per];
@@ -318,6 +388,9 @@ impl Head {
                 .copy_from_slice(&input.cells[slot * CELLS * WIDTH..][..CELLS * WIDTH]);
             let open = &mut open[slot * per..][..per];
             open[..CELLS].fill(input.slot_valid[slot]);
+            if !side {
+                continue;
+            }
             let Some(learned) = &input.side[slot] else {
                 continue;
             };
@@ -356,7 +429,8 @@ impl Head {
 
     /// `content_read`: the strongest cells, so one car is not averaged away.
     fn strongest(&self, cells: &[f32], per: usize, open: &[bool]) -> Vec<f32> {
-        let mut x = vec![0.; (SALIENCY + 3) * WIDTH];
+        let mut x = vec![0.; self.read_width];
+        let stride = self.read_where.len() / (SALIENCY * SLOTS);
         let scores = self.read_score.apply(cells);
         for (head, seen) in x[..SALIENCY * WIDTH].chunks_exact_mut(WIDTH).enumerate() {
             let mut score: Vec<f32> = (0..SLOTS * per)
@@ -364,7 +438,7 @@ impl Head {
                     if !open[cell] {
                         return f32::NEG_INFINITY;
                     }
-                    let place = self.read_where[(head * SLOTS + cell / per) * SEEN + cell % per];
+                    let place = self.read_where[(head * SLOTS + cell / per) * stride + cell % per];
                     (scores[cell * SALIENCY + head] + place) / 0.25
                 })
                 .collect();
@@ -373,13 +447,18 @@ impl Head {
                 add_scaled(seen, *score, cell);
             }
         }
-        // The peak of each number over the newest two slots: ahead, left, right.
+        // The peak of each number over the newest two slots: ahead, left, right
+        // (V4.2.7); V4.4.7 has five groups (also the driver camera's windows)
+        // and this head runs without the side and cabin nets, so only the
+        // ahead group is filled and the other four stay 0.
+        let groups = if self.side_net { 1 } else { 3 };
         for (group, range) in [
             0..CELLS,
             CELLS..CELLS + TOKENS / 2,
             CELLS + TOKENS / 2..SEEN,
         ]
         .into_iter()
+        .take(groups)
         .enumerate()
         {
             let mut peak = [f32::NEG_INFINITY; WIDTH];
@@ -491,6 +570,11 @@ impl Head {
             (features, out) = self.decode(&looked, &signal);
         }
         let plan = self.plan.apply(&features);
+        if let Some(request) = &self.request_path {
+            let request = request.apply(&plan);
+            out[0] = request[0];
+            out[1] = request[1];
+        }
         let blinkers = self.blinkers.apply(&features);
         let values: [f32; 6] = std::array::from_fn(|i| out[i] * SCALE[i]);
         if !values
@@ -503,6 +587,7 @@ impl Head {
         }
         Ok(Output {
             scene: self.scene(&features),
+            own_speed: self.plan_own_speed,
             values,
             plan: std::array::from_fn(|t| {
                 let [x, y, v, a, heading] = std::array::from_fn(|k| {
@@ -514,5 +599,78 @@ impl Head {
                 std::array::from_fn(|side| crate::math::sigmoid(blinkers[t * 2 + side]))
             }),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v447_weights_use_the_wider_read_and_request_path() {
+        let w = Weights::embedded().unwrap();
+        let head = Head::load(&w).unwrap();
+        assert_eq!(crate::NAME, "V4.4.7");
+        assert_eq!(head.read_width, 324, "4 saliency heads + 5 peak groups");
+        assert_eq!(head.read_where.len(), SALIENCY * SLOTS * 343);
+        assert!(head.side_net, "V4.4.7 carries side_new.* weights");
+        assert!(head.plan_own_speed);
+        let request = head.request_path.as_ref().expect("request_path weights");
+        assert_eq!(request.out, 2);
+        let out = request.apply(&vec![0.25; 80]);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn own_speed_plan_integrates_speeds_and_headings() {
+        let horizons = [0.25f32, 0.5, 1., 1.5, 2., 3., 4., 6., 8., 10.];
+        let speeds = [11.5f32, 11., 10.5, 10., 9.5, 9., 9., 9., 9., 9.];
+        let headings = [0.0f32, 0.5, 1.5, 3., 5., 8., 10., 12., 13., 14.];
+        let (speed, first_x) = (12f32, 1f32);
+        let plan: [[f32; 6]; HORIZONS] = std::array::from_fn(|i| {
+            [
+                horizons[i],
+                if i == 0 { first_x } else { 0. },
+                0.,
+                speeds[i] - speed + first_x,
+                0.,
+                headings[i],
+            ]
+        });
+        let output = Output {
+            values: [0.; 6],
+            plan,
+            blinkers: [[0.; 2]; 6],
+            scene: None,
+            own_speed: true,
+        };
+        let got = output.plan(speed);
+        let want_x = [
+            2.9375f32, 5.7499645, 11.124085, 16.24501, 21.107943, 30.297691, 39.186443, 56.85485,
+            74.427956, 91.9304,
+        ];
+        for i in 0..HORIZONS {
+            assert!((got[i][1] - want_x[i]).abs() < 1e-4, "{i}: {}", got[i][1]);
+            assert!((got[i][3] - speeds[i]).abs() < 1e-5, "{i}: {}", got[i][3]);
+            assert_eq!(got[i][0], horizons[i]);
+            assert_eq!(got[i][5], headings[i]);
+        }
+    }
+
+    #[test]
+    fn older_plan_adds_the_measured_speed() {
+        let plan: [[f32; 6]; HORIZONS] =
+            std::array::from_fn(|i| [i as f32 + 0.25, 2., 0., 1., 0., 0.]);
+        let output = Output {
+            values: [0.; 6],
+            plan,
+            blinkers: [[0.; 2]; 6],
+            scene: None,
+            own_speed: false,
+        };
+        let got = output.plan(10.);
+        assert_eq!(got[0], [0.25, 2. + 2.5, 0., 11., 0., 0.]);
+        assert_eq!(got[9][3], 11.);
     }
 }

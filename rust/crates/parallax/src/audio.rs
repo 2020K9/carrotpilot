@@ -280,16 +280,16 @@ mod tests {
         let read = Reader::load(&Weights::embedded().unwrap()).unwrap();
         let out = read.read(&[1.; 32], &f);
         for (v, w) in out.iter().step_by(13).zip([
-            -3.0258927e-4,
-            5.550568e-4,
-            -3.294141e-4,
-            -6.0019374e-4,
-            9.430974e-5,
-            3.485369e-4,
-            -2.293611e-4,
-            1.966976e-4,
+            9.54122026e-2,
+            3.36886921e-1,
+            -4.21869329e-1,
+            -3.01682887e-1,
+            4.58572798e-3,
+            -3.64044660e-1,
+            -3.75257099e-1,
+            -1.60236360e-2,
         ]) {
-            assert!((v - w).abs() < 1e-7);
+            assert!((v - w).abs() < 1e-5);
         }
         assert!(audio.features(time + 151 * MS).is_none());
         audio.alert(time - 1600 * MS, 4);
