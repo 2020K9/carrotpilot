@@ -1,6 +1,7 @@
 # 04 주행 기록 보존 묶음 (94c53d6014)
 
-- 커밋: `981decf349` (loggerd 정상 종료 flush 포함)
+- 커밋: `981decf349` (loggerd 정상 종료 flush 포함) + 호환 수정 `408c7eaf73`
+- 호환 수정: `identifier(params,key)` 2인자 공개 API를 유지하고 새 `identifier_with_root(params,key,Option<&Path>)`를 추가(bootlog `BootCount` 호출 호환, ARM64 CI E0061 수정). `openpilot-bootlog`·`openpilot-jetlink` all-targets check 통과.
 - 반영:
   - **webapp platform**: `dashcam.rs`가 디렉터리 xattr `user.carrot.clock`(21B `"<start> <end>"`, 1704067200≤start<end<2051222400, ≤86400초)을 읽어 경로/세그먼트 시작·끝 보정(파일명·mtime 불변). `params/backup.rs` BACKUP_EXCLUDED에 `RouteCount`, `LastUpdateRouteCount`, `UptimeOnroad`, `UptimeOffroad`, `LastUpdateUptimeOnroad` 5키 추가(기존 연구모드 제외 유지), 시험 갱신. dashcam 시험 `late_clock_correction_updates_route_and_segment_without_renaming_files` 추가.
   - **loggerd**: `route_clock.rs`(신규) — `clocks` 이벤트를 받아 이번 부팅의 monotonic 기준 오프셋을 확인, 추정 오프셋과 10초 이상 차이나거나 보류 세그먼트가 있으면 provisional로 표시하고 `close_segment` 때 `lsetxattr user.carrot.clock`. `writer.rs` — `RouteCount`가 실제 세그먼트 폴더 이름(8hex--10hex--digits, 디렉터리)보다 뒤처지면 최고+1로 복구(`next_route_count`), strict u32 파싱. `daemon.rs`에서 clocks 샘플·회전/종료 시 close_segment 연결. (같은 파일에 d67f479dca 정상 종료 마지막 배치 flush·200건 상한 시 대기 생략 포함 — 07 참고)

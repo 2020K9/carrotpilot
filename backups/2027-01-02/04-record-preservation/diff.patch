@@ -736,20 +736,23 @@ index 0000000000..d899305020
 +    }
 +}
 diff --git a/rust/crates/loggerd/src/writer.rs b/rust/crates/loggerd/src/writer.rs
-index 998a954edd..08a68ce951 100644
+index 998a954edd..ea074fb699 100644
 --- a/rust/crates/loggerd/src/writer.rs
 +++ b/rust/crates/loggerd/src/writer.rs
-@@ -167,33 +167,118 @@ impl Logger {
+@@ -167,33 +167,126 @@ impl Logger {
      }
  }
  
 -pub fn route_name(params: &Params) -> Result<String, Error> {
 -    identifier(params, "RouteCount")
 +pub fn route_name(params: &Params, root: &Path) -> Result<String, Error> {
-+    identifier(params, "RouteCount", Some(root))
++    identifier_with_root(params, "RouteCount", Some(root))
  }
  
--pub fn identifier(params: &Params, key: &str) -> Result<String, Error> {
+ pub fn identifier(params: &Params, key: &str) -> Result<String, Error> {
++    identifier_with_root(params, key, None)
++}
++
 +/// `next_route_count`: a settings restore or missing Params store can put the
 +/// next counter behind realdata, so scan the segment folder names once per
 +/// route (including routes missing segment zero).
@@ -791,7 +794,11 @@ index 998a954edd..08a68ce951 100644
 +    count
 +}
 +
-+pub fn identifier(params: &Params, key: &str, root: Option<&Path>) -> Result<String, Error> {
++pub fn identifier_with_root(
++    params: &Params,
++    key: &str,
++    root: Option<&Path>,
++) -> Result<String, Error> {
      let count = match params.get(key) {
          Ok(value) => value.unwrap_or_default(),
          Err(openpilot_params::Error::Io(_)) => Vec::new(),

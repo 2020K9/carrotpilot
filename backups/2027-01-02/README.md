@@ -2,7 +2,8 @@
 
 - 기준 base: `8e3371fdc56aa853a002c9cb6719fbf4d26088e1`
 - 새 코드 커밋(웹 프리빌드 제외): `15953812567cd8179aeb466f03bd00094ee21c75`
-- 새 HEAD(웹 프리빌드 포함): `63547f23c2af6dd29952f2a2aba146036d3047e5`
+- 새 HEAD(호환 수정 포함): `408c7eaf73b4e44d52e7cc6a3d7fde9f20a124bd`
+- 웹 프리빌드 커밋: `63547f23c2af6dd29952f2a2aba146036d3047e5` (프리빌드 manifest `openpilot_commit`은 빌드 시점 코드 커밋 `1595381256…`)
 - 브랜치: `rust` (fast-forward `8e3371fdc5..63547f23c2`)
 - 이 백업은 `backups/2027-01-02/`에만 있으며 `rust` 빌드 입력과 무관합니다.
 
@@ -13,7 +14,7 @@
 | 01 | [01-parallax-v447](./01-parallax-v447/NOTE.md) | Parallax V4.4.7 로컬 러스트 이식(rev425, 225텐서·read stride 343·request_path·plan_own_speed·no-window 324) | `deb03ea11b` |
 | 02 | [02-kova-centering](./02-kova-centering/NOTE.md) | 코바 램프 가운데 맞춤 2커밋(흐린 바깥선·0.5초 램프다운·히스테리시스) | `5cfc3168d3` |
 | 03 | [03-webhook-removal](./03-webhook-removal/NOTE.md) | 내장 상류 디스코드 웹후크 제거(미설정 시 빈 값, 사용자 설정만 사용) | `0cd7f59f64` |
-| 04 | [04-record-preservation](./04-record-preservation/NOTE.md) | 기록 보존 묶음 94c53d6014(user.carrot.clock xattr·백업 제외 5키·timed ClockSync/last_synced_epoch·시작 하한·statsd 1% 회전·carrot-server dashcam xattr) + RouteCount 복구 | `981decf349` |
+| 04 | [04-record-preservation](./04-record-preservation/NOTE.md) | 기록 보존 묶음 94c53d6014(user.carrot.clock xattr·백업 제외 5키·timed ClockSync/last_synced_epoch·시작 하한·statsd 1% 회전·carrot-server dashcam xattr) + RouteCount 복구 + identifier API 호환 수정 | `981decf349`, `408c7eaf73` |
 | 05 | [05-upload-target](./05-upload-target/NOTE.md) | 기본 업로드 서버 제거 — web-upload/webapp 모두 기본 빈 값, 옛 기본 호스트 3종 무시 | `20d10681a7` |
 | 06 | [06-pandad-inline-can](./06-pandad-inline-can/NOTE.md) | pandad CAN Frame 인라인 `[u8;64]+len` (프레임당 Vec 할당 제거) | `1595381256` |
 | 07 | [07-loggerd-flush](./07-loggerd-flush/NOTE.md) | loggerd 정상 종료 마지막 부분 배치 1회 flush·200건 상한 시 10ms 대기 생략(daemon.rs는 04와 공유) | `981decf349` |
@@ -47,10 +48,10 @@
 | webapp `carrot-web --lib` 전체 | 330 passed, 10 failed — 모두 샌드박스 pty/proc/python 경로 환경 시험 |
 | webapp 프리빌드 검증 `validate-0103.py` | **ERRORS: NONE** |
 
-- ARM64 프리빌드 CI: workflow `Rust prebuild ARM64`, run https://github.com/2020K9/carrotpilot/actions/runs/53188987970 (head `63547f23c2`). 결과·릴리스 태그는 완료 후 이 문서에 반영 예정.
+- ARM64 프리빌드 CI: workflow `Rust prebuild ARM64`, run https://github.com/2020K9/carrotpilot/actions/runs/53190355420 (head `408c7eaf73`; 첫 실행 53188987970은 bootlog identifier 호출 3→2인자 컴파일 오류로 실패, `408c7eaf73`에서 수정). 결과·릴리스 태그는 완료 후 이 문서에 반영 예정.
 
 ## 롤백 방법
 
-1. **코드 되돌리기**: `git revert 63547f23c2 1595381256 981decf349 20d10681a7 0cd7f59f64 5cfc3168d3 deb03ea11b` (역순 적용) 또는 `git checkout 8e3371fdc56aa853a002c9cb6719fbf4d26088e1 -- <영역 경로>`로 base 파일 복원.
+1. **코드 되돌리기**: `git revert 408c7eaf73 63547f23c2 1595381256 981decf349 20d10681a7 0cd7f59f64 5cfc3168d3 deb03ea11b` (역순 적용) 또는 `git checkout 8e3371fdc56aa853a002c9cb6719fbf4d26088e1 -- <영역 경로>`로 base 파일 복원.
 2. **영역별**: 각 `NOTE.md`의 되돌리기 절과 `before/` 원본 사용.
 3. **기기 롤백**: 직전 릴리스 `rust-prebuilt-8e3371fdc56a`(에셋 91개)가 GitHub Releases에 남아 있어 이전 프리빌드로 복귀 가능. `rust` 브랜치를 base로 강제 되돌리는 대신 revert 커밋을 권장(이력 보존·CI 재빌드).
