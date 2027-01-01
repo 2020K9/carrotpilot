@@ -1,8 +1,9 @@
 //! Controller selection (rust controller or Kova) and the Kova switches.
 //!
-//! These are fixed Params keys read every control frame by controlsd, so a
-//! saved value applies once the car is parked and cruise is off. They are not
-//! part of the settings catalog.
+//! controlsd and plannerd read these Params keys every cycle, so a saved value
+//! is applied right away without waiting for the car to be parked or cruise to
+//! be off, and a mode change also swaps the per-mode settings profiles. They are
+//! not part of the settings catalog.
 use super::*;
 use carrot_protocol::control::{ControlModePatch, ControlModeStatus, KovaSwitchPatch};
 use std::collections::BTreeMap;
