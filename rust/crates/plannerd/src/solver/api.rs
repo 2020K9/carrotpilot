@@ -16,7 +16,7 @@ pub(super) type MatrixDimensions =
     unsafe extern "C" fn(Pointer, Pointer, Pointer, c_int, *const c_char, *mut c_int);
 
 pub(super) struct Api {
-    _library: Library,
+    pub(super) _library: Library,
     pub create_capsule: unsafe extern "C" fn() -> Pointer,
     pub create: CapsuleCall,
     pub free: CapsuleCall,

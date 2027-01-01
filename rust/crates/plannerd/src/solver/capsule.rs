@@ -35,8 +35,15 @@ impl Drop for OwnedCapsule {
 
 impl Acados {
     pub fn load(directory: &Path, kind: Kind) -> Result<Self, Error> {
+        #[cfg(test)]
+        if directory == Path::new(super::fake::DIRECTORY) {
+            return Self::create(super::fake::api(kind), kind);
+        }
         artifact::verify(directory)?;
-        let api = Api::load(directory, kind)?;
+        Self::create(Api::load(directory, kind)?, kind)
+    }
+
+    fn create(api: Api, kind: Kind) -> Result<Self, Error> {
         // SAFETY: allocator signature matches the generated solver header.
         let capsule = NonNull::new(unsafe { (api.create_capsule)() })
             .ok_or(Error::Contract("acados capsule allocation failed"))?;

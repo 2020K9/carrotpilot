@@ -354,8 +354,13 @@ mod tests {
         assert!(client.wifi_initial_wait(&changed));
         // A Springbok pick is pinned by springbok_host_release.json, not the default pin.
         crate::jetson_pick::save(cache.path(), "springbok-v1").unwrap();
-        assert!(client.wifi_initial_wait(&hello));
         let springbok: Value = serde_json::from_slice(SPRINGBOK_HOST).unwrap();
+        // Both pins may name one shared host bundle; only a different commit has to wait.
+        assert_eq!(
+            client.wifi_initial_wait(&hello),
+            springbok["source_commit"] != default_pin["source_commit"]
+        );
+        assert!(client.wifi_initial_wait(&changed));
         let springbok_hello = serde_json::json!({
             "carrot_host": "jetson",
             "carrot_boot_update_v1": false,
