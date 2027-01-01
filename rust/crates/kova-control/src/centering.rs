@@ -15,8 +15,11 @@
 //!
 //! KOVA keeps the car inside: when the car is already past the lane centre to
 //! the left (the centre line side) or, in a curve (road lateral acceleration
-//! over 0.5 m/s²), to its outside, the correction toward that side is cut to 0
-//! at once and the integral does not grow toward it.
+//! over 0.5 m/s²), to its outside, the correction toward that side is cut down
+//! to 0 over 0.5 s (`CUT_RAMP_S`, kova_rampfix_0101) from the force of the
+//! frame before, and the integral does not grow toward it. `both lines sure`
+//! has a hysteresis (on at 0.6, off below 0.5) and a curve whose outer line
+//! alone is faint counts as sure (kova_rampfix_1229).
 //!
 //! Below 30 km/h (`LowLearner`) it learns where the car stays in the lane per
 //! speed band (7.5, 15, 25 km/h; at most 0.30 m) on a straight road and moves
@@ -59,6 +62,9 @@ const CURVE_ACCEL_MAX: f64 = 3.;
 const CURVE_FULL: f64 = 1.5;
 const CURVATURE_MAX: f64 = 1. / 80.;
 const CONFIDENT_PROB: f64 = 0.6;
+/// KOVA kova_rampfix_0101: once both lines were at `CONFIDENT_PROB` they stay
+/// sure until one falls below this (`lines_sure`, `Centering.lines_sure`).
+const CONFIDENT_OFF_PROB: f64 = 0.5;
 const PATH_OFFSET_MAX_CONFIDENT: f64 = 2.0;
 const CAR_OFFSET_MAX_CONFIDENT: f64 = 1.5;
 const CURVATURE_MAX_CONFIDENT: f64 = 1. / 50.;
@@ -66,6 +72,9 @@ const LANE_JUMP: f64 = 0.7;
 const LANE_JUMP_HOLD_S: f64 = 1.;
 const ACCEL_TAU_S: f64 = 0.5;
 const ACCEL_RATE_MAX: f64 = 0.4;
+/// KOVA kova_rampfix_0101: the cut toward an outer side goes down to 0 over
+/// this from the force of the frame before the cut began, same step a frame.
+const CUT_RAMP_S: f64 = 0.5;
 /// `TURN_BACK_STEP_MIN`: the step where the path's x first stops increasing
 /// must be at least this long to count as the path turning back (a stop or a
 /// wobble ahead moves less). KOVA kova_rampinA_1224.
@@ -73,6 +82,14 @@ const TURN_BACK_STEP_MIN: f64 = 0.5;
 
 // KOVA: a side of the lane is the outside of a curve above this road lateral acceleration.
 const OUTSIDE_CURVE_ACCEL: f64 = 0.5;
+// KOVA kova_rampfix_1229: in a curve (over OUTSIDE_CURVE_ACCEL) the lines count
+// as sure also when only the outer line is faint: the inner line at least
+// FAINT_OUTER_INNER_PROB, the outer one at least FAINT_OUTER_OUTER_PROB and
+// the lane 5 m ahead (centre at CAR_POINT) this wide (outer_line_faint()).
+const FAINT_OUTER_INNER_PROB: f64 = 0.6;
+const FAINT_OUTER_OUTER_PROB: f64 = 0.2;
+const FAINT_OUTER_WIDTH_MIN: f64 = 2.8;
+const FAINT_OUTER_WIDTH_MAX: f64 = 3.8;
 const LEFT: f64 = -1.;
 
 // KOVA holds after the condition ends.
@@ -157,6 +174,7 @@ pub struct Inputs<'a> {
 }
 
 /// Internal sample (the `Sample` dataclass).
+#[derive(Clone, Copy)]
 pub struct Sample<'a> {
     strength: f64,
     allowed: bool,
@@ -169,6 +187,10 @@ pub struct Sample<'a> {
     right_prob: f64,
     path_x: &'a [f64],
     path_y: &'a [f64],
+    /// KOVA kova_rampfix_0101: `Centering`'s hysteresis holds the lines sure
+    /// this frame though one is under `CONFIDENT_PROB` (both at
+    /// `CONFIDENT_OFF_PROB` or more); `offsets()` counts them sure.
+    sure_held: bool,
 }
 
 fn finite_slice(values: &[f64]) -> bool {
@@ -263,11 +285,51 @@ fn car_offset(sample: &Sample<'_>) -> Option<f64> {
     Some(centre - sample.model_curvature * CAR_POINT * CAR_POINT / 2.)
 }
 
+/// `lines_sure`: `both lines sure` with a hysteresis — on with both lane lines
+/// at `CONFIDENT_PROB` or more, once on (`was_sure`) off only when one falls
+/// below `CONFIDENT_OFF_PROB`. NaN gives false.
+fn lines_sure(sample: &Sample<'_>, was_sure: bool) -> bool {
+    let low = if was_sure {
+        CONFIDENT_OFF_PROB
+    } else {
+        CONFIDENT_PROB
+    };
+    sample.left_prob >= low && sample.right_prob >= low
+}
+
+/// KOVA kova_rampfix_1229: a curve whose outer line alone is faint, counted as
+/// sure by `offsets()`: road lateral acceleration over `OUTSIDE_CURVE_ACCEL`,
+/// the inner line (right when the model curves right, else left) at
+/// `FAINT_OUTER_INNER_PROB` or more, the outer one at
+/// `FAINT_OUTER_OUTER_PROB` or more and the lane 5 m ahead between
+/// `FAINT_OUTER_WIDTH_MIN` and `FAINT_OUTER_WIDTH_MAX` wide.
+fn outer_line_faint(sample: &Sample<'_>) -> bool {
+    if !((sample.model_curvature * sample.speed * sample.speed).abs() > OUTSIDE_CURVE_ACCEL) {
+        return false;
+    }
+    let (inner, outer) = if sample.model_curvature > 0. {
+        (sample.right_prob, sample.left_prob)
+    } else {
+        (sample.left_prob, sample.right_prob)
+    };
+    if !(inner >= FAINT_OUTER_INNER_PROB && outer >= FAINT_OUTER_OUTER_PROB) {
+        return false;
+    }
+    centre(sample, CAR_POINT)
+        .is_some_and(|(_, width)| (FAINT_OUTER_WIDTH_MIN..=FAINT_OUTER_WIDTH_MAX).contains(&width))
+}
+
 /// The car's offset from the lane centre and the path's offset from it at the
 /// lookahead (both + when the centre is to the right), or None when the
 /// geometry or the conditions do not allow centring.
 fn offsets(sample: &Sample<'_>) -> Option<(f64, f64)> {
-    let sure = sample.left_prob >= CONFIDENT_PROB && sample.right_prob >= CONFIDENT_PROB;
+    // KOVA kova_rampfix_0101: the hysteresis may hold both lines sure.
+    let mut sure = (sample.left_prob >= CONFIDENT_PROB && sample.right_prob >= CONFIDENT_PROB)
+        || sample.sure_held;
+    // KOVA kova_rampfix_1229: a curve whose outer line alone is faint counts as
+    // sure, the 0.5 line test included; every other frame as before.
+    let faint_outer = !sure && outer_line_faint(sample);
+    sure = sure || faint_outer;
     let curvature_max = if sure {
         CURVATURE_MAX_CONFIDENT
     } else {
@@ -276,8 +338,7 @@ fn offsets(sample: &Sample<'_>) -> Option<(f64, f64)> {
     if !sample.allowed
         || sample.speed < MIN_SPEED
         || sample.model_curvature.abs() > curvature_max
-        || sample.left_prob < LINE_PROB_MIN
-        || sample.right_prob < LINE_PROB_MIN
+        || (!faint_outer && (sample.left_prob < LINE_PROB_MIN || sample.right_prob < LINE_PROB_MIN))
     {
         return None;
     }
@@ -330,7 +391,8 @@ fn outer_sides(sample: &Sample<'_>, car: Option<f64>) -> Vec<f64> {
 
 /// `Centering`: blend, integral, the lane centre last frame (lane swap), the
 /// hold after a swap and the lateral acceleration added (m/s², + right).
-/// KOVA adds `cut` and `integral_held`.
+/// KOVA adds `cut`, `integral_held`, the `both lines sure` hysteresis
+/// `lines_sure`, and the cut ramp (`cut_level`, `cut_step`, `cut_side`).
 pub struct Centering {
     dt: f64,
     blend: f64,
@@ -341,6 +403,10 @@ pub struct Centering {
     pub acting: bool,
     pub cut: bool,
     pub integral_held: bool,
+    lines_sure: bool,
+    cut_level: Option<f64>,
+    cut_step: f64,
+    cut_side: f64,
 }
 
 impl Centering {
@@ -355,6 +421,10 @@ impl Centering {
             acting: false,
             cut: false,
             integral_held: false,
+            lines_sure: false,
+            cut_level: None,
+            cut_step: 0.,
+            cut_side: 0.,
         }
     }
 
@@ -373,6 +443,22 @@ impl Centering {
         self.integral_held = false;
         let held = self.hold > 0.;
         self.hold = (self.hold - dt).max(0.);
+        // KOVA kova_rampfix_0101: the force of the frame before (a cut ramps
+        // down from it). `both lines sure` with its hysteresis every frame;
+        // only a frame it alone holds sure gives offsets() the lines sure.
+        let out_before = self.blend * self.accel;
+        self.lines_sure = lines_sure(sample, self.lines_sure);
+        let held_sample = Sample {
+            sure_held: true,
+            ..*sample
+        };
+        let sample = if self.lines_sure
+            && !(sample.left_prob >= CONFIDENT_PROB && sample.right_prob >= CONFIDENT_PROB)
+        {
+            &held_sample
+        } else {
+            sample
+        };
         let found = if sample.strength > 0. && !held {
             offsets(sample)
         } else {
@@ -383,7 +469,8 @@ impl Centering {
             self.blend = (self.blend + dt / RAMP_IN_S).min(1.);
             let scale = sample.strength.min(STRENGTH_MAX);
             let limit = INTEGRAL_MAX * scale;
-            let mut integral = (self.integral + INTEGRAL_GAIN * scale * car * dt).clamp(-limit, limit);
+            let mut integral =
+                (self.integral + INTEGRAL_GAIN * scale * car * dt).clamp(-limit, limit);
             if sides
                 .iter()
                 .any(|side| (integral - self.integral) * side > 0.)
@@ -410,10 +497,33 @@ impl Centering {
                 self.integral = 0.;
             }
         }
-        if self.blend > 0. && sides.iter().any(|side| self.accel * side > 0.) {
-            // KOVA: nothing further out, at once (not through the smoothing).
-            self.accel = 0.;
+        // KOVA: nothing further out. kova_rampfix_0101: not to 0 in one frame
+        // but down to 0 over CUT_RAMP_S from the force of the frame before the
+        // cut began, the same step every frame and never more than this
+        // frame's update gives; the pull back toward the centre as it is.
+        let side = if self.blend > 0. {
+            sides.iter().copied().find(|s| self.accel * s > 0.)
+        } else {
+            None
+        };
+        if let Some(side) = side {
+            if self.cut_level.is_none() || side != self.cut_side {
+                self.cut_side = side;
+                self.cut_level = Some((out_before * side).max(0.));
+                self.cut_step = self.cut_level.unwrap_or(0.) * dt / CUT_RAMP_S;
+            }
+            let current = self.cut_level.unwrap_or(0.);
+            let level = (current - self.cut_step).min(self.blend * self.accel * side);
+            self.cut_level = Some(if level > 1e-9 { level } else { 0. });
+            let level = self.cut_level.unwrap_or(0.);
+            self.accel = if level > 0. {
+                side * level / self.blend
+            } else {
+                0.
+            };
             self.cut = true;
+        } else {
+            self.cut_level = None;
         }
         if self.blend == 0. {
             self.accel = 0.;
@@ -750,9 +860,7 @@ impl LowLearner {
             }
         }
         // outer sides on the shifted target
-        let outside = if finite
-            && (sample.model_curvature * v * v).abs() > OUTSIDE_CURVE_ACCEL
-        {
+        let outside = if finite && (sample.model_curvature * v * v).abs() > OUTSIDE_CURVE_ACCEL {
             -sample.model_curvature.signum()
         } else {
             0.
@@ -790,7 +898,11 @@ impl LowLearner {
         }
         self.s_use = Some(s_use);
         // learn
-        let rc = if measured { road_curvature(sample) } else { None };
+        let rc = if measured {
+            road_curvature(sample)
+        } else {
+            None
+        };
         let lo_ok = kph >= LOW_LEARN_KPH_MIN && kph < LOW_LEARN_KPH_MAX;
         if measured
             && geo.as_ref().is_some_and(|g| g.3)
@@ -836,11 +948,7 @@ impl LowLearner {
 }
 
 /// The saved record: what was learned, for one car and one model key.
-pub fn learned_values(
-    record: &Value,
-    car: &str,
-    key: &str,
-) -> Option<([f64; 3], [f64; 3])> {
+pub fn learned_values(record: &Value, car: &str, key: &str) -> Option<([f64; 3], [f64; 3])> {
     let object = record.as_object()?;
     if object.get("version")?.as_i64()? != LEARNED_VERSION
         || object.get("carFingerprint")?.as_str()? != car
@@ -1053,7 +1161,12 @@ impl LaneCentering {
         };
     }
 
-    fn condition_reason(&self, i: &Inputs<'_>, change_held: bool, steer_held: bool) -> &'static str {
+    fn condition_reason(
+        &self,
+        i: &Inputs<'_>,
+        change_held: bool,
+        steer_held: bool,
+    ) -> &'static str {
         if i.returning {
             return "returning";
         }
@@ -1152,6 +1265,7 @@ impl LaneCentering {
             right_prob: i.right_prob,
             path_x: i.path_x,
             path_y: i.path_y,
+            sure_held: false,
         };
         let correction = self.centering.update(&sample);
         if !correction.is_finite() {
@@ -1189,6 +1303,7 @@ impl LaneCentering {
             right_prob: i.right_prob,
             path_x: i.path_x,
             path_y: i.path_y,
+            sure_held: false,
         };
         let blocked = !self.cond_reason.is_empty();
         let mut dk = self.learner.update(&sample, blocked, self.shape_ok);
@@ -1451,6 +1566,7 @@ mod tests {
             right_prob: 0.9,
             path_x: &XS,
             path_y: &geo.path,
+            sure_held: false,
         };
         let mut learner = LowLearner::with_values(DT_DEFAULT, c.learner().s(), c.learner().n());
         assert_eq!(learner.update(&sample, false, true), 0.);
@@ -1564,6 +1680,7 @@ mod tests {
             right_prob: 0.9,
             path_x: &XS,
             path_y: &left,
+            sure_held: false,
         };
         let rc = road_curvature(&sample).unwrap();
         assert!((rc - 1. / 300.).abs() < 2e-4, "{rc}");
@@ -1580,6 +1697,7 @@ mod tests {
             right_prob: 0.9,
             path_x: &XS,
             path_y: &geo.path,
+            sure_held: false,
         };
         assert!(road_curvature(&flat).unwrap().abs() < 1e-9);
     }
@@ -1627,9 +1745,14 @@ mod tests {
             right_prob: 0.9,
             path_x: &path_x,
             path_y: &path_y,
+            sure_held: false,
         };
         let look = lookahead(speed);
-        assert!(look < path_x[end], "lookahead {look} past the turn {}", path_x[end]);
+        assert!(
+            look < path_x[end],
+            "lookahead {look} past the turn {}",
+            path_x[end]
+        );
         // The old path_at refused the whole path; path_ahead finds the point.
         assert!(path_at(&sample, look).is_none());
         let point = path_ahead(&sample, look).expect("a point before the turn");
@@ -1674,6 +1797,7 @@ mod tests {
                 right_prob: 0.9,
                 path_x: &path_x,
                 path_y: &path_y,
+                sure_held: false,
             };
             let look = lookahead(speed);
             assert_eq!(path_ahead(&sample, look), path_at(&sample, look));
@@ -1699,5 +1823,131 @@ mod tests {
         }
         assert!(x[0..33].windows(2).any(|w| w[1] <= w[0]));
         assert!(turn_back_end(&x, &y).is_none());
+    }
+
+    fn sample<'a>(
+        geo: &'a Geometry,
+        speed: f64,
+        curvature: f64,
+        left_prob: f64,
+        right_prob: f64,
+    ) -> Sample<'a> {
+        Sample {
+            strength: 1.,
+            allowed: true,
+            speed,
+            model_curvature: curvature,
+            lane_x: &XS,
+            left_y: &geo.left,
+            right_y: &geo.right,
+            left_prob,
+            right_prob,
+            path_x: &XS,
+            path_y: &geo.path,
+            sure_held: false,
+        }
+    }
+
+    #[test]
+    fn a_faint_outer_line_in_a_curve_counts_as_sure() {
+        // Right curve, radius 55 m at 43 km/h (outside lateral acceleration).
+        let geo = straight(0., 0.);
+        let speed = 43. / 3.6;
+        let curvature = 1. / 55.;
+        let faint = sample(&geo, speed, curvature, 0.33, 0.91);
+        assert!(outer_line_faint(&faint));
+        assert!(offsets(&faint).is_some());
+        // Left curve: the left is the inner line.
+        let mirror = sample(&geo, speed, -curvature, 0.91, 0.33);
+        assert!(outer_line_faint(&mirror));
+        assert!(offsets(&mirror).is_some());
+        // Outer line too faint (under 0.2), inner line too faint, lane too
+        // wide, and a straight road stay blocked.
+        assert!(!outer_line_faint(&sample(
+            &geo, speed, curvature, 0.19, 0.91
+        )));
+        assert!(offsets(&sample(&geo, speed, curvature, 0.19, 0.91)).is_none());
+        assert!(!outer_line_faint(&sample(
+            &geo, speed, curvature, 0.33, 0.5
+        )));
+        let wide = Geometry {
+            left: XS.map(|_| -2.0),
+            right: XS.map(|_| 2.0),
+            path: XS.map(|_| 0.),
+        };
+        assert!(!outer_line_faint(&sample(
+            &wide, speed, curvature, 0.33, 0.91
+        )));
+        assert!(!outer_line_faint(&sample(&geo, speed, 0., 0.33, 0.91)));
+    }
+
+    #[test]
+    fn the_outer_cut_ramps_down_over_half_a_second() {
+        let dt = 0.05; // 10 frames = CUT_RAMP_S
+        let mut c = Centering::new(dt);
+        let ok = straight(0.45, 0.45);
+        let build = sample(&ok, 43. / 3.6, 0., 0.9, 0.9);
+        for _ in 0..60 {
+            c.update(&build);
+        }
+        let before = c.accel;
+        assert!(before > 0. && !c.cut, "{before}");
+        // The car is now past the centre to the right while a rightward pull
+        // is still asked: the cut starts from the frame before's force.
+        let outside = straight(-0.30, -0.75);
+        // A left curve (outer side right) with the car right of the centre.
+        let cut = sample(&outside, 43. / 3.6, -1. / 70., 0.9, 0.9);
+        let mut levels = Vec::new();
+        for _ in 0..10 {
+            c.update(&cut);
+            levels.push(c.accel);
+        }
+        assert!(
+            (levels[0] - 0.9 * before).abs() < 1e-9,
+            "{levels:?} from {before}"
+        );
+        assert!(
+            levels.windows(2).all(|w| w[1] <= w[0] + 1e-12),
+            "{levels:?}"
+        );
+        assert_eq!(levels[9], 0., "{levels:?}");
+        assert!(c.cut);
+        // Back on the centre side the pull comes back from 0.
+        for _ in 0..100 {
+            c.update(&build);
+        }
+        assert!(!c.cut);
+        assert!(c.accel > 0., "{}", c.accel);
+    }
+
+    #[test]
+    fn both_lines_sure_has_a_hysteresis() {
+        let geo = straight(0., 0.);
+        let speed = 43. / 3.6;
+        let curve = 1. / 70.; // above the 80 m limit, inside the 50 m one
+        let both = sample(&geo, speed, curve, 0.9, 0.9);
+        let held = sample(&geo, speed, curve, 0.55, 0.55);
+        let dropped = sample(&geo, speed, curve, 0.45, 0.45);
+        assert!(lines_sure(&both, false));
+        assert!(!lines_sure(&held, false));
+        assert!(lines_sure(&held, true));
+        assert!(!lines_sure(&dropped, true));
+        let nan = sample(&geo, speed, curve, f64::NAN, 0.9);
+        assert!(!lines_sure(&nan, true));
+        let mut c = Centering::new(DT_DEFAULT);
+        c.update(&both);
+        assert!(c.lines_sure && c.acting);
+        c.update(&held);
+        assert!(c.lines_sure && c.acting, "held sure");
+        let mut fresh = Centering::new(DT_DEFAULT);
+        fresh.update(&held);
+        assert!(!fresh.lines_sure && !fresh.acting);
+        c.update(&dropped);
+        assert!(!c.lines_sure && !c.acting);
+        // offsets() itself counts a held sample sure.
+        let mut held_sample = held;
+        held_sample.sure_held = true;
+        assert!(offsets(&held_sample).is_some());
+        assert!(offsets(&held).is_none());
     }
 }
