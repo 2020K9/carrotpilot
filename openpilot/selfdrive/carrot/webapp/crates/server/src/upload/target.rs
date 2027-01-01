@@ -4,7 +4,26 @@ use carrot_protocol::{ErrorCode, upload::UploadTarget};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-pub(super) const DEFAULT_ORIGIN: &str = "https://upload.shind0.synology.me";
+/// No built-in receiver: logs go only to the server the owner configured.
+/// A default of the original project or this port is never a choice of its own.
+pub(super) const DEFAULT_ORIGIN: &str = "";
+/// Defaults of the original project. A saved one reads as unset.
+const LEGACY_ORIGINS: [&str; 3] = [
+    "https://op.wjcloud.kr",
+    "https://shind0.synology.me",
+    "https://upload.shind0.synology.me",
+];
+
+/// Upstream defaults are never a choice of this port, so a device that
+/// switches back to carrot-wip follows that branch's default again. An empty
+/// stored address is kept: it marks a malformed override that must stay
+/// replaceable rather than looking unset.
+fn is_default(address: &str) -> bool {
+    let address = address.trim().trim_end_matches('/');
+    LEGACY_ORIGINS
+        .iter()
+        .any(|origin| address.eq_ignore_ascii_case(origin))
+}
 
 /// Only info may cross the API boundary. A private base path stays server-side.
 pub(super) struct Target {
@@ -36,6 +55,7 @@ impl Target {
     }
 
     fn resolve(stored: Option<String>, mut revision: String, managed: Option<&str>) -> Self {
+        let stored = stored.filter(|address| !is_default(address));
         if let Some(url) = managed {
             let digest = Sha256::new().chain_update(&revision).chain_update(url);
             revision = format!("{:x}", digest.finalize());
@@ -96,6 +116,24 @@ impl Target {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn logs_never_go_to_a_legacy_or_builtin_server_by_default() {
+        let dir =
+            std::env::temp_dir().join(format!("upload-default-{}", getrandom::u64().unwrap()));
+        fs::create_dir_all(dir.join("state")).unwrap();
+        let file = dir.join("state/web_settings.json");
+        assert_eq!(DEFAULT_ORIGIN, "");
+        for saved in LEGACY_ORIGINS {
+            for key in ["web_upload_url", "toss_upload_url"] {
+                fs::write(&file, format!(r#"{{"{key}":"{saved}"}}"#)).unwrap();
+                let target = Target::read(&dir, None).unwrap();
+                assert_eq!(target.address, "");
+                assert!(!target.info.stored);
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn target_redacts_paths_and_requires_explicit_reset_of_invalid_addresses() {

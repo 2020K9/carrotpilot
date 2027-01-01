@@ -364,6 +364,16 @@ mod tests {
         );
         add(1, &["qcamera.ts", "fcamera.hevc"]);
         add(2, &["rlog"]);
+        // There is no built-in receiver: configure a loopback target for bind.
+        let revision = carrot_platform::WebSettings::read_upload_target(&root)
+            .unwrap()
+            .revision;
+        carrot_platform::WebSettings::save_upload_target(
+            &root,
+            &revision,
+            Some("http://127.0.0.1:9"),
+        )
+        .unwrap();
         let uploads = Uploads::new(
             UploadConfig::loopback(None),
             root.clone(),

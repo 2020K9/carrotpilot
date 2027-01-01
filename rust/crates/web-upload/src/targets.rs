@@ -4,13 +4,14 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-/// This port's own receiver (tools/carrot_upload_server). Logs from devices
-/// running this port must not land on the original project's servers.
-pub const DEFAULT_WEB_UPLOAD_URL: &str = "https://lunabox.myqnapcloud.com:18443";
+/// No built-in receiver: logs go only to the server the owner configured
+/// (`CARROT_WEB_UPLOAD_URL` or a saved address). A device must not send logs
+/// of this port to the original project's or another port's server by default.
+pub const DEFAULT_WEB_UPLOAD_URL: &str = "";
 /// Carrot Logs is the original project's forum; it is only used when
 /// CARROT_TMUX_WEB_UPLOAD_URL names a destination.
 pub const DEFAULT_TMUX_WEB_UPLOAD_URL: &str = "";
-/// Saved settings holding one of these are moved to the current default.
+/// The original project's upload hosts; a saved one reads as unset.
 pub const LEGACY_WEB_UPLOAD_URLS: [&str; 3] = [
     "https://op.wjcloud.kr",
     "https://shind0.synology.me",
@@ -71,7 +72,11 @@ pub fn web_settings(
         DEFAULT_WEB_UPLOAD_URL,
     ]
     .into_iter()
-    .find(|value| !value.is_empty())
+    .find(|value| {
+        !value.is_empty()
+            && !LEGACY_WEB_UPLOAD_URLS
+                .contains(&value.trim_end_matches('/').to_lowercase().as_str())
+    })
     .unwrap_or(DEFAULT_WEB_UPLOAD_URL);
     Ok((
         normalize_base_url(base, "")?,
@@ -162,4 +167,37 @@ pub fn session_payload(metadata: &Fields, purpose: &str) -> Result<Fields, Error
     output.insert("deviceId".into(), Value::Text(device_id(metadata)?));
     output.insert("purpose".into(), Value::Text(purpose.into()));
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fields(pairs: &[(&str, &str)]) -> Fields {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), Value::Text((*value).to_owned())))
+            .collect()
+    }
+
+    #[test]
+    fn no_upload_server_is_used_by_default_or_from_an_old_default() {
+        let environment = Environment::default();
+        let none: Fields = std::iter::empty::<(String, Value)>().collect();
+        assert_eq!(
+            web_settings(&none, &environment).unwrap(),
+            (String::new(), String::new())
+        );
+        for legacy in LEGACY_WEB_UPLOAD_URLS {
+            let saved = fields(&[("toss_upload_url", legacy)]);
+            assert_eq!(web_settings(&saved, &environment).unwrap().0, "");
+        }
+        let chosen = fields(&[("web_upload_url", "https://mine.invalid/base/")]);
+        assert_eq!(
+            web_settings(&chosen, &environment).unwrap().0,
+            "https://mine.invalid/base"
+        );
+        assert!(api_url("", &["session"]).is_err());
+        assert!(tmux_target(&none, &environment, "").is_err());
+    }
 }
