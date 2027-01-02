@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated_at": "2027-01-02T09:22:40+09:00",
+ "updated_at": "2027-01-02T15:53:20+09:00",
  "repos": {
   "2020K9/carrotpilot": {
    "carrot-wip": "c6a23a5b35e193b30a289dc9956b4cfa2c3f219c",
@@ -10,17 +10,17 @@
   },
   "ajouatom/openpilot": {
    "apilot-c2": "1f67e47b21d6627ad96b79703b6ddf5f3bd7abab",
-   "bin9208/carrot-rust-dev": "b414bbaeb0384121b76ac9f29ebb52c81bd3d825",
+   "bin9208/carrot-rust-dev": "2c94d9e36296c7997f9a0e3b46e5fcf0788bd6f7",
    "bin9208/dev-n16-map": "a45b0e2b4987efb83ebca2feee36df9ac301bb6c",
    "c3-wip": "f2118063e379fa7f5e0d1c0364910b79864ca553",
    "carrot": "62d004320d5a8683b919379f16811a832a894cf5",
-   "carrot-wip": "abc3ad18e6a21e80a1fde19945d10d74f69cb1fb",
-   "happymaj11r/carrot-wip-model_selector": "b6213ca3dacbd18cc6702af88b94bb0a863c661a",
+   "carrot-wip": "3700ce513714f6d2ca52559d3d6614119c816360",
+   "happymaj11r/carrot-wip-model_selector": "fea682697ce7bdbca6c85fd2761083e68d95b872",
    "hoya/c3-atune": "0e9c589c1b83027146f909a9cdc306c2c665ceaf",
    "jetson-sd-early-read-20261218": "0d4b42bd83a61de3ee525c57e8e6b489ada6e969",
    "jominki354/cavdy-alpha": "441edc14b9ccfa62ed4286716d53dd0aeeb10015",
    "joongyu01/carrot-wip-dev": "988cd0593f75bb4d721ec1e2740fb23e63a56e64",
-   "joongyu01/carrot-wip-optimized": "221ad4f1ac97a2d2592e1e653d58138c692c1ae4",
+   "joongyu01/carrot-wip-optimized": "c7ee7013dc01bdde883f29bde93142ba10b5e442",
    "joongyu01/pr-wip-20261219": "57b7b4228944582123d34b67a2a53fe44663e925",
    "jominki354/workspace": "06ef3832461f67950aefdfb8faad49bc81c45d44",
    "codex/carrot-assist-native-1228": "dfbe9b514d2cfb5958af264dd1b1563bd0b50bfd"
@@ -120,7 +120,7 @@
    "codex/md-upstream-sync": "a6a28a39a1b40a95a4e40b33dc2adbf92cc3e06c",
    "dev": "482215f882ddb3c6ee702ba2bf883e7a2569bb09",
    "dev-md": "102caa849c2afe7eef08ea50c604555032a74680",
-   "prebuilt/carrot-rust-dev": "b414bbaeb0384121b76ac9f29ebb52c81bd3d825",
+   "prebuilt/carrot-rust-dev": "2c94d9e36296c7997f9a0e3b46e5fcf0788bd6f7",
    "prebuilt/md": "e86b7f66ac10d3810db270475e463ac8cbe68d73",
    "prebuilt/md-1219": "2c6728c653d457cdd2525a427f625346200a6f74",
    "prebuilt/md-extra-inputs": "1e0c1296cd5def8e1e6379635566c9b179a111ce",
@@ -186,7 +186,7 @@
   }
  },
  "prebuild": {
-  "updated_at": "2027-01-02T09:22:40+09:00",
+  "updated_at": "2027-01-02T15:53:20+09:00",
   "runs": {
    "53190355420": {
     "notified": "completed",
